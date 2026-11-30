@@ -174,8 +174,8 @@
   .row .label { color: var(--c-text-dim); font-size: var(--t-sm); }
   .row .push { margin-left: auto; }
   .empty { color: var(--c-text-dim); padding: var(--s-1) 0; }
-  #readouts .title { font-weight: 600; margin: var(--s-2) 0 var(--s-1); overflow-wrap: anywhere; }
-  #readouts .title:first-child { margin-top: 0; }
+  #readouts .title, #section-readings .title { font-weight: 600; margin: var(--s-2) 0 var(--s-1); overflow-wrap: anywhere; }
+  #readouts .title:first-child, #section-readings .title:first-child { margin-top: 0; }
   table { width: 100%; border-collapse: collapse; font-size: var(--t-sm); }
   td { padding: 3px var(--s-1); border-bottom: 1px solid var(--c-line); }
   td.num { text-align: right; white-space: nowrap; }
@@ -364,6 +364,7 @@
           <input id="section-offset" type="range" min="0" max="1" step="0.01" value="0" aria-label="Section offset">
           <span id="section-value" class="num"></span>
         </div>
+        <div id="section-readings" aria-live="polite"></div>
       </div>
     </details>
 
@@ -568,6 +569,46 @@ function render(st) {
   renderBodies(st.bodies);
   renderSelection(st.selection);
   renderReadouts(st.readouts);
+  renderSectionReadings(st.sectionReadings);
+  scheduleSettle(st.sectionReadings);
+}
+
+// renderSectionReadings lists the exact area and perimeter of each visible solid
+// body's cut by each section plane, with decad's bound as the other readings
+// show it.
+function renderSectionReadings(readings) {
+  const host = $("section-readings");
+  host.replaceChildren(...readings.flatMap((r) => {
+    const title = el("div", { className: "title", textContent: r.label + " · " + r.name });
+    if (r.status !== "ready") {
+      const text = r.status === "pending" ? "reading…" : r.note;
+      return [title, el("div", { className: "empty", textContent: text, title: r.note })];
+    }
+    if (r.loops === 0) return [title, el("div", { className: "empty", textContent: "the plane misses this body" })];
+    const rows = r.rows.map((row) => el("tr", {},
+      el("td", { textContent: row.name, title: row.note }),
+      el("td", { className: "num", textContent: fmt(row.value) + " " + row.unit, title: row.note }),
+      el("td", { className: "num", textContent: row.bound > 0 ? "± " + fmt(row.bound) : "" }),
+      el("td", { className: "src", textContent: row.source, title: row.note })));
+    const parts = [el("table", {}, ...rows)];
+    parts.push(el("div", { className: "empty", textContent: r.regions + (r.regions === 1 ? " region" : " regions") +
+      (r.holes ? ", " + r.holes + (r.holes === 1 ? " hole" : " holes") : ""), title: r.note }));
+    return [title, ...parts];
+  }));
+}
+
+// A large body's cut is read once the plane has rested, so dragging the offset
+// or animating a plane never waits for it.
+let settleTimer = 0;
+function scheduleSettle(readings) {
+  clearTimeout(settleTimer);
+  if (!readings.some((r) => r.status === "pending")) return;
+  settleTimer = setTimeout(() => {
+    if (api().settleSection()) {
+      lastState = null;
+      refresh();
+    }
+  }, 200);
 }
 
 function renderSection(sec) {

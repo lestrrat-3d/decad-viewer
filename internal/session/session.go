@@ -74,7 +74,9 @@ type Session struct {
 	display    drawlist.DisplayMode
 	background [4]float32
 	section    sectionState
-	measure    measureState
+	// cuts caches the exact section of each body by each plane offset read.
+	cuts    sectionCache
+	measure measureState
 
 	mode      PickMode
 	selection []Selection
@@ -257,5 +259,6 @@ func (s *Session) Frame() drawlist.DrawList {
 	if o := s.measureOverlay(); o != nil {
 		overlays = append(overlays, o)
 	}
+	overlays = append(overlays, s.sectionOverlays()...)
 	return s.builder.BuildStyled(s.sc.Camera, s.vp, s.style(), overlays...)
 }

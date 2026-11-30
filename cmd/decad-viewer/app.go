@@ -282,6 +282,7 @@ func (a *app) install() {
 	api.Set("load", a.callbackValue(func(_ js.Value, args []js.Value) any { return a.loadPromise(args) }))
 	api.Set("run", a.callbackValue(func(_ js.Value, args []js.Value) any { return a.run(args) }))
 	api.Set("screenshot", a.callbackValue(func(js.Value, []js.Value) any { return a.screenshot() }))
+	api.Set("settleSection", a.callbackValue(func(js.Value, []js.Value) any { return a.settleSection() }))
 	api.Set("state", a.callbackValue(func(js.Value, []js.Value) any { return a.stateJSON() }))
 	api.Set("spacemouse", spacemouseAPI(a))
 	js.Global().Set("decadViewer", api)
@@ -371,6 +372,21 @@ func (a *app) screenshot() js.Value {
 	out.Set("height", h)
 	out.Set("png", arr)
 	return out
+}
+
+// settleSection reads the section cuts of large bodies that State left waiting,
+// draws again when it read any, and reports whether it did.
+func (a *app) settleSection() bool {
+	a.mu.Lock()
+	read, err := a.s.SettleSection(context.Background())
+	a.mu.Unlock()
+	if err != nil {
+		js.Global().Get("console").Call("error", err.Error())
+	}
+	if read {
+		a.schedule()
+	}
+	return read
 }
 
 // stateJSON returns the session snapshot as JSON text.
