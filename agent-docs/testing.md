@@ -320,6 +320,7 @@ Lands with `web/index.html`. The tests run the shipped page and the shipped, hoo
 | Explode | the slider and the axis menu set the factor and direction in the state, and the label follows | explode controls dead |
 | Open and drop | the Open input replaces, the Add input appends a STEP file, a drop replaces, a Shift drop appends; a junk file is an error in the status line and the scene stays | file paths not loading |
 | Chord field | the field at 2 then 0.5 mm on one `.dcs` gives bodies reporting those chords and more triangles at 0.5; a STEP file reports 0.01 whatever the field says; 100 is an error in the status line and the scene stays | chord never reaching the decoder; STEP shown at a chord it was not read at |
+| Chrome | the empty-state card shows only with no bodies; fit-selection and clear-selection are disabled until a click selects; the panel toggle flips `aria-expanded` and hides the panel | page chrome out of step with the scene |
 | Downloads | Screenshot gives a PNG blob, Save view a JSON blob named for the format; Load view restores the saved eye | exports that never become files |
 
 Page text from files reaches the DOM only as `textContent`; there is no `innerHTML` in the page.
