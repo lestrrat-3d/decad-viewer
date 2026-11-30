@@ -36,6 +36,8 @@ var presetNames = map[string]scene.ViewPreset{
 //	remove-body <index>
 //	isolate <index>
 //	show-all
+//	save-view                 returns the view as JSON
+//	restore-view <json>       applies a saved view; returns {"warnings": [...]}
 //	measure <off|distance|clear>
 //	density <g/cm3>
 //	section <on|off|toggle>
@@ -125,6 +127,16 @@ func (s *Session) Command(name, arg string) (string, error) {
 		s.Isolate(i)
 	case "show-all":
 		s.ShowAll()
+	case "save-view":
+		out, err := s.SaveView()
+		return string(out), err
+	case "restore-view":
+		warnings, err := s.RestoreView([]byte(arg))
+		if err != nil {
+			return "", err
+		}
+		out, merr := json.Marshal(map[string][]string{"warnings": append([]string{}, warnings...)})
+		return string(out), merr
 	case "measure", "density":
 		if err := s.measureCommand(name, arg); err != nil {
 			return "", err

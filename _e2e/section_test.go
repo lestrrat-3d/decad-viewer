@@ -10,9 +10,10 @@ import (
 // capRGB is the cap colour of the viewer (agent-docs/design.md) in 8-bit.
 var capRGB = [3]byte{byte(math.Round(0.875 * 255)), byte(math.Round(0.375 * 255)), byte(math.Round(0.25 * 255))}
 
-// topDown looks straight down at (x, y) from 60 mm above z = zc, 8 px per mm,
-// with +Y up the screen so (x, y) is the frame centre.
-func topDown(x, y, zc float64) view {
+// topDown looks straight down at (10, y) from 60 mm above z = zc, 8 px per mm,
+// with +Y up the screen so (10, y) is the frame centre.
+func topDown(y, zc float64) view {
+	const x = 10
 	return view{
 		Projection: "ortho", Eye: [3]float64{x, y, zc + 60}, Target: [3]float64{x, y, zc}, Up: [3]float64{0, 1, 0},
 		HalfHeightMM: frameSize / 2 / pxPerMM, FovYDeg: 45,
@@ -28,7 +29,7 @@ func topDown(x, y, zc float64) view {
 func TestViewerSectionCap(t *testing.T) {
 	v := openViewer(t)
 	_, _ = v.load(t, corpus(t, "box"))
-	v.draw(t, topDown(10, 5, 2.5))
+	v.draw(t, topDown(5, 2.5))
 	top := lambert(solid, [3]float64{0, 0, 1})
 	inside := [][2]int{{frameSize / 2, frameSize / 2}, {52, 92}, {204, 164}, {52, 164}, {204, 92}}
 	outside := [][2]int{{44, 92}, {212, 92}, {128, 84}, {128, 172}}
@@ -69,7 +70,7 @@ func TestViewerSectionCavity(t *testing.T) {
 	_, _ = v.load(t, corpus(t, "cavity"))
 	require.Empty(t, v.run(t, "section-axis", "z"))
 	require.Empty(t, v.run(t, "section", "on"))
-	v.draw(t, topDown(10, 10, 10))
+	v.draw(t, topDown(10, 10))
 	f := v.render(t)
 
 	wall := int(frameSize/2 - 7.5*pxPerMM) // x = 2.5 mm

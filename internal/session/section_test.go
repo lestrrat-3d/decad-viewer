@@ -10,8 +10,9 @@ import (
 
 // The section commands the tests repeat.
 const (
-	cmdSection     = "section"
-	cmdSectionAxis = "section-axis"
+	cmdSection       = "section"
+	cmdSectionAxis   = "section-axis"
+	cmdSectionOffset = "section-offset"
 )
 
 // stencilCalls counts the surface-pass calls that use the stencil buffer.
@@ -39,13 +40,13 @@ func TestSectionCommands(t *testing.T) {
 	require.Equal(t, session.SectionInfo{On: true, Axis: "z", Offset: 2.5, Min: 0, Max: 5, Flip: false}, s.State().Section)
 	require.Equal(t, 3, stencilCalls(s.Frame()))
 
-	_, err := s.Command("section-offset", "4")
+	_, err := s.Command(cmdSectionOffset, "4")
 	require.NoError(t, err)
 	require.Equal(t, 4.0, s.State().Section.Offset)
-	_, err = s.Command("section-offset", "99")
+	_, err = s.Command(cmdSectionOffset, "99")
 	require.NoError(t, err)
 	require.Equal(t, 5.0, s.State().Section.Offset)
-	_, err = s.Command("section-offset", "-99")
+	_, err = s.Command(cmdSectionOffset, "-99")
 	require.NoError(t, err)
 	require.Equal(t, 0.0, s.State().Section.Offset)
 
@@ -53,7 +54,7 @@ func TestSectionCommands(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, s.State().Section.Flip)
 
-	for _, bad := range [][2]string{{cmdSection, "maybe"}, {cmdSectionAxis, "w"}, {"section-offset", "NaN"}, {"section-offset", "x"}} {
+	for _, bad := range [][2]string{{cmdSection, "maybe"}, {cmdSectionAxis, "w"}, {cmdSectionOffset, "NaN"}, {cmdSectionOffset, "x"}} {
 		_, err = s.Command(bad[0], bad[1])
 		require.ErrorIs(t, err, session.ErrCommand, "%v", bad)
 	}
@@ -72,7 +73,7 @@ func TestSectionCommands(t *testing.T) {
 // middle.
 func TestSectionDrawSides(t *testing.T) {
 	s := boxTopDown(t)
-	for _, c := range [][2]string{{cmdSectionAxis, "z"}, {cmdSection, "on"}, {"section-offset", "1.5"}} {
+	for _, c := range [][2]string{{cmdSectionAxis, "z"}, {cmdSection, "on"}, {cmdSectionOffset, "1.5"}} {
 		_, err := s.Command(c[0], c[1])
 		require.NoError(t, err)
 	}
@@ -112,7 +113,7 @@ func TestSectionSheet(t *testing.T) {
 	s.SetViewport(boxTopDown(t).Viewport())
 	require.NoError(t, s.Load(t.Context(), decodeFixture(t, "sheet-open"), nil))
 	s.SetCamera(orthoTopDown())
-	for _, c := range [][2]string{{cmdSectionAxis, "z"}, {cmdSection, "on"}, {"section-offset", "4"}} {
+	for _, c := range [][2]string{{cmdSectionAxis, "z"}, {cmdSection, "on"}, {cmdSectionOffset, "4"}} {
 		_, err := s.Command(c[0], c[1])
 		require.NoError(t, err)
 	}
