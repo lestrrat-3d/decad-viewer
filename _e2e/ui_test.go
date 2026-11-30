@@ -398,23 +398,27 @@ func TestAppChord(t *testing.T) {
 	step := filepath.Join(dir, "plate.step")
 	require.NoError(t, os.WriteFile(step, corpusFile(t, "plate-hole", "step"), 0o600))
 
-	open := func(chord, file, want string) {
+	// open sets the field, uploads file and waits until the first body reports
+	// wantChord. The status text alone cannot tell a second identical load from
+	// the first.
+	open := func(chord, file string, wantChord float64) {
 		a.eval(t, fmt.Sprintf(`document.getElementById("chord").value = %q`, chord), nil)
 		require.NoError(t, chromedp.Run(a.ctx, chromedp.SetUploadFiles("#file-open", []string{file}, chromedp.ByID)))
-		a.waitStatus(t, want)
+		require.NoError(t, chromedp.Run(a.ctx, chromedp.Poll(
+			fmt.Sprintf(`(JSON.parse(decadViewer.state()).bodies[0] || {}).chordMM === %v`, wantChord), nil,
+			chromedp.WithPollingTimeout(10*time.Second))))
 	}
-	open("2", plate, "plate.dcs: 1 body loaded")
+	open("2", plate, 2)
 	coarse := a.state(t).Bodies[0]
-	require.Equal(t, 2.0, coarse.Chord)
-	open("0.5", plate, "plate.dcs: 1 body loaded")
+	open("0.5", plate, 0.5)
 	fine := a.state(t).Bodies[0]
-	require.Equal(t, 0.5, fine.Chord)
 	require.Greater(t, fine.Tris, coarse.Tris)
 
-	open("2", step, "plate.step: 1 body loaded")
-	require.Equal(t, 0.01, a.state(t).Bodies[0].Chord)
+	open("2", step, 0.01)
 
-	open("100", plate, "plate.dcs: load: limit exceeded")
+	a.eval(t, `document.getElementById("chord").value = "100"`, nil)
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.SetUploadFiles("#file-open", []string{plate}, chromedp.ByID)))
+	a.waitStatus(t, "plate.dcs: load: limit exceeded")
 	var cls string
 	a.eval(t, `document.getElementById("status").className`, &cls)
 	require.Equal(t, "error", cls)
