@@ -51,11 +51,26 @@ type Style struct {
 	// two-sided with half-strength insides and get a flat cap in CapColor
 	// where the plane cuts them; sheets are only clipped.
 	Section *Section
+	// ExtraSections are further clip planes kept together with Section: the
+	// kept part is the intersection of every plane's kept side. At most
+	// MaxSections planes count in all; the rest are ignored.
+	ExtraSections []Section
 	// Offsets is the displacement of item i from its placement, in world mm, at
 	// Offsets[i]; an item beyond the slice has none. It moves the item's model
 	// matrix, its overlays and its cap, and the Section stays a plane in world
 	// space. No buffer changes.
 	Offsets []r3.Vec
+}
+
+// planes returns every clip plane: Section, then ExtraSections, at most
+// MaxSections of them.
+func (s Style) planes() []Section {
+	var out []Section
+	if s.Section != nil {
+		out = append(out, *s.Section)
+	}
+	out = append(out, s.ExtraSections...)
+	return out[:min(len(out), MaxSections)]
 }
 
 // offset returns the displacement of item i.
@@ -71,7 +86,7 @@ func DefaultItemStyle() ItemStyle { return ItemStyle{Color: SolidColor, Visible:
 
 // DefaultStyle is shaded with edges on the default background.
 func DefaultStyle() Style {
-	return Style{Display: DisplayShadedEdges, Background: ClearColor, Items: nil, Section: nil, Offsets: nil}
+	return Style{Display: DisplayShadedEdges, Background: ClearColor, Items: nil, Section: nil, ExtraSections: nil, Offsets: nil}
 }
 
 func (s Style) item(i int) ItemStyle {

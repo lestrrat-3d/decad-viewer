@@ -53,11 +53,23 @@ type cameraFile struct {
 	FovYDeg      float64   `json:"fovYDeg"`
 }
 
+// sectionFile is the section: on or off and the first plane. Planes are the
+// further planes, if any.
 type sectionFile struct {
-	On     bool    `json:"on"`
-	Axis   string  `json:"axis"`
-	Offset float64 `json:"offset"`
-	Flip   bool    `json:"flip"`
+	On      bool        `json:"on"`
+	Axis    string      `json:"axis"`
+	Offset  float64     `json:"offset"`
+	Flip    bool        `json:"flip"`
+	Animate bool        `json:"animate,omitempty"`
+	Planes  []planeFile `json:"planes,omitempty"`
+}
+
+// planeFile is one further section plane.
+type planeFile struct {
+	Axis    string  `json:"axis"`
+	Offset  float64 `json:"offset"`
+	Flip    bool    `json:"flip"`
+	Animate bool    `json:"animate,omitempty"`
 }
 
 type explodeFile struct {
@@ -86,15 +98,22 @@ func (s *Session) SaveView() ([]byte, error) {
 			HalfHeightMM: c.HalfHeight, FovYDeg: c.FovY * 180 / math.Pi,
 		},
 		Display: DisplayName(s.display), Background: HexColor(s.background), PickMode: s.mode.String(),
-		Section: sectionFile{On: s.section.on, Axis: axisNames[s.section.axis], Offset: 0, Flip: s.section.flip},
+		Section: sectionFile{On: s.section.on, Axis: "", Offset: 0, Flip: false, Animate: false, Planes: nil},
 		Explode: &explodeFile{Factor: s.explode.factor, Axis: s.explode.axisName()},
 		Bodies:  make([]bodyFile, 0, len(s.bodies)),
 	}
 	if c.Projection == scene.Orthographic {
 		f.Camera.Projection = "ortho"
 	}
-	if finiteAll(s.section.offset) {
-		f.Section.Offset = s.section.offset
+	for i, p := range s.section.planes {
+		if i == 0 {
+			f.Section.Axis, f.Section.Offset = axisNames[p.axis], finiteOrZero(p.offset)
+			f.Section.Flip, f.Section.Animate = p.flip, p.animate
+			continue
+		}
+		f.Section.Planes = append(f.Section.Planes, planeFile{
+			Axis: axisNames[p.axis], Offset: finiteOrZero(p.offset), Flip: p.flip, Animate: p.animate,
+		})
 	}
 	for _, b := range s.bodies {
 		f.Bodies = append(f.Bodies, bodyFile{Name: b.Name, Visible: b.Visible, Color: HexColor(b.Color)})
@@ -127,15 +146,19 @@ func (s *Session) RestoreView(data []byte) ([]string, error) {
 	// Everything is valid: apply.
 	s.sc.SetCamera(plan.camera)
 	s.display, s.background, s.mode = plan.display, plan.background, plan.mode
-	s.section.on, s.section.axis, s.section.flip = f.Section.On, plan.axis, f.Section.Flip
+	s.section.on, s.section.planes, s.section.cur = f.Section.On, plan.planes, 0
 	if plan.explode != nil {
 		s.explode = *plan.explode
 		s.place()
 		s.sc.Bounds = s.allBounds()
 	}
-	s.section.offset = math.NaN()
-	s.section.fit(s.allBounds())
-	s.section.offset = max(s.section.lo, min(s.section.hi, f.Section.Offset))
+	s.section.bounds = s.allBounds()
+	for i := range s.section.planes {
+		p := &s.section.planes[i]
+		lo, hi := s.section.span(p.axis)
+		p.offset = max(lo, min(hi, p.offset))
+		p.phase = s.section.phaseOf(*p)
+	}
 	for _, a := range plan.bodies {
 		s.bodies[a.index].Visible, s.bodies[a.index].Color = a.visible, a.color
 	}
@@ -156,7 +179,7 @@ type restorePlan struct {
 	display    drawlist.DisplayMode
 	background [4]float32
 	mode       PickMode
-	axis       int
+	planes     []sectionPlane
 	explode    *explodeState
 	bodies     []bodyAssign
 	warnings   []string
@@ -223,12 +246,21 @@ func (s *Session) planRestore(f viewFile) (restorePlan, error) {
 		return bad("unknown pick mode %q", f.PickMode)
 	}
 	p.mode = mode
-	p.axis = slices.Index(axisNames[:], f.Section.Axis)
-	if p.axis < 0 {
-		return bad("unknown section axis %q", f.Section.Axis)
+	if len(f.Section.Planes)+1 > drawlist.MaxSections {
+		return bad("%d section planes is over the %d limit", len(f.Section.Planes)+1, drawlist.MaxSections)
 	}
-	if !finiteAll(f.Section.Offset) {
-		return bad("the section offset is not finite")
+	specs := append([]planeFile{{
+		Axis: f.Section.Axis, Offset: f.Section.Offset, Flip: f.Section.Flip, Animate: f.Section.Animate,
+	}}, f.Section.Planes...)
+	for _, sp := range specs {
+		axis := slices.Index(axisNames[:], sp.Axis)
+		if axis < 0 {
+			return bad("unknown section axis %q", sp.Axis)
+		}
+		if !finiteAll(sp.Offset) {
+			return bad("the section offset is not finite")
+		}
+		p.planes = append(p.planes, sectionPlane{axis: axis, offset: sp.Offset, flip: sp.Flip, animate: sp.Animate, phase: 0})
 	}
 	if f.Explode != nil {
 		a := slices.Index(explodeAxisNames[:], f.Explode.Axis)

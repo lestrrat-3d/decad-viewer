@@ -210,10 +210,30 @@ type Clip struct {
 // Keeps reports whether the point is on the kept side of the plane.
 func (c Clip) Keeps(p r3.Vec) bool { return c.Normal.Dot(p) >= c.D }
 
+// Keeper says which points a clip keeps. A nil Keeper keeps everything. Clip
+// and ClipSet are Keepers; pass a nil interface, not a nil *Clip, for none.
+type Keeper interface {
+	Keeps(p r3.Vec) bool
+}
+
+// ClipSet is several clip planes at once: a point is kept when every plane keeps
+// it. The empty set keeps everything.
+type ClipSet []Clip
+
+// Keeps reports whether the point is on the kept side of every plane.
+func (cs ClipSet) Keeps(p r3.Vec) bool {
+	for _, c := range cs {
+		if !c.Keeps(p) {
+			return false
+		}
+	}
+	return true
+}
+
 // RayClip is Ray against the part of the bodies that clip keeps. A nil clip
 // keeps everything. A triangle hit on the cut-away side does not count, and
 // the ray goes on to the next surface behind it.
-func (ix *Index) RayClip(r scene.Ray, f Filter, clip *Clip) (Hit, bool) {
+func (ix *Index) RayClip(r scene.Ray, f Filter, clip Keeper) (Hit, bool) {
 	return ix.cast(r, f, clip, false)
 }
 
@@ -224,11 +244,11 @@ func (ix *Index) RayBrute(r scene.Ray, f Filter) (Hit, bool) {
 }
 
 // RayBruteClip is RayClip without the BVH.
-func (ix *Index) RayBruteClip(r scene.Ray, f Filter, clip *Clip) (Hit, bool) {
+func (ix *Index) RayBruteClip(r scene.Ray, f Filter, clip Keeper) (Hit, bool) {
 	return ix.cast(r, f, clip, true)
 }
 
-func (ix *Index) cast(r scene.Ray, f Filter, clip *Clip, brute bool) (Hit, bool) {
+func (ix *Index) cast(r scene.Ray, f Filter, clip Keeper, brute bool) (Hit, bool) {
 	dir, ok := usableRay(r)
 	if !ok {
 		return noHit, false

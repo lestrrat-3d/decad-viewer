@@ -27,8 +27,9 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 - Output: an interactive WebGL2 view with orbit, pan, zoom to the cursor, standard views, fit, keyboard shortcuts,
   and touch and trackpad gestures; picking of bodies, faces and feature edges with hover, selection, highlight and
   a selection list; display modes (shaded, shaded with edges, wireframe, hidden line), a colour and visibility per
-  body, the background colour, and several bodies from several files; an interactive clip plane perpendicular to a
-  world axis, with an offset and a flip, and a capped cross-section for solids; an exploded view that moves each
+  body, the background colour, and several bodies from several files; up to six clip planes, each perpendicular to a
+  world axis with an offset and a flip, that keep the part all of them keep, with a capped cross-section for solids, and
+  an animated offset that sweeps a plane through the scene bounds; an exploded view that moves each
   body away from the scene centre by a factor.
 - Measuring: the distance between two clicked points (snapped to a corner within 8 px), the area of a selected face, the
   length of a selected edge, and a selected body's bounds, area, volume, mass, centre and inertia.
@@ -185,9 +186,16 @@ A failed load leaves the previous meshes and camera in place.
   edge within 8 px, else the surface point under the cursor. The third click starts again, Escape clears. Its markers
   and line are a segment overlay on top. `State.Readouts` lists, for the distance and for each selected item, rows of
   `{name, value, unit, bound, source, note}`; a body's mass uses the density set with `density` (default 1 g/cm³).
-- The section is a plane perpendicular to x, y or z at an offset (clamped to the scene bounds along the axis); the
-  part with coordinate at most the offset stays, or at least it when flipped. A click whose ray meets the inside of a
-  cut solid is a click on the cap and selects nothing. The key `c` toggles it.
+- The section is up to `drawlist.MaxSections` (6) planes, each perpendicular to x, y or z at an offset (clamped to the
+  scene bounds along the axis); the part with coordinate at most the offset stays, or at least it when flipped, and the
+  kept part is what every plane keeps. `section-add <axis>` adds a plane and makes it current; `section-select`,
+  `section-remove` and `section-animate <on|off|toggle>` act on planes, and `section-axis`, `section-offset` and
+  `section-flip` change the current plane. `State.Section` is the current plane; `State.Planes` lists all. An
+  animated plane sweeps its axis's range there and back, `SweepSeconds` (4) each way, as a triangle wave of time from
+  where it stands. `Advance(dt)` moves the animated planes by the time since the last frame (at most one second a
+  step, nothing while the section is off) and reports whether to draw again; `Animating` says whether to keep asking
+  for frames. A click whose ray meets the inside of a cut solid is a click on the cap and selects nothing. The key `c`
+  toggles the section.
 - The exploded view is `explode <factor>` and `explode-axis <radial|x|y|z>`. The session keeps a factor and an axis,
   derives the offsets from the bodies' bounds centres, and gives them to the pick index and the draw style. Mesh data
   is not changed. The scene bounds, the clip distances and the section range follow the displaced bodies, and the
@@ -195,14 +203,15 @@ A failed load leaves the previous meshes and camera in place.
   exploded scene. Distances are measured between the points as shown.
 - `SaveView() ([]byte, error)` and `RestoreView([]byte) (warnings, error)`. The view file is JSON with
   `format` "decad-viewer-view", `version` 1, `camera` (`projection`, `eye`, `target`, `up`, `halfHeightMM`, `fovYDeg`),
-  `display`, `background` (#rrggbb), `pickMode`, `section` (`on`, `axis`, `offset`, `flip`), `explode` (`factor`, `axis`; optional on restore, where a view without it
+  `display`, `background` (#rrggbb), `pickMode`, `section` (`on`, `axis`, `offset`, `flip`, optional `animate`, and optional `planes`, the further planes as
+  `{axis, offset, flip, animate}`), `explode` (`factor`, `axis`; optional on restore, where a view without it
   leaves the exploded view as it is) and `bodies` (`name`,
   `visible`, `color`). Numbers are written at full precision. A restore reads at most `MaxViewBytes` (1 MiB), refuses
   unknown members, checks every value, and changes nothing unless all are valid (`ErrView`). Bodies match by name; a
   saved body with no loaded namesake is a warning. The section offset is clamped to the scene bounds.
 - `Command(name, arg) (json, error)` runs `view`, `fit`, `projection`, `zoom`, `pickmode`, `clear-selection`,
   `deselect`, `fit-selection`, `display`, `background`, `body-visible`, `body-color`, `remove-body`, `isolate` and
-  `show-all`, `section`, `section-axis`, `section-offset`, `section-flip`, `explode`, `explode-axis`, `measure`, `density`, `save-view` (returns the JSON) and `restore-view <json>` (returns `{"warnings": [...]}`); `State` and `StateJSON` give the
+  `show-all`, `section`, `section-axis`, `section-offset`, `section-flip`, `section-add`, `section-remove`, `section-select`, `section-animate`, `explode`, `explode-axis`, `measure`, `density`, `save-view` (returns the JSON) and `restore-view <json>` (returns `{"warnings": [...]}`); `State` and `StateJSON` give the
   page what it draws its panels from.
 
 ### `internal/meshprep`
@@ -225,12 +234,17 @@ A failed load leaves the previous meshes and camera in place.
   test and no surfaces; hidden-line draws the surfaces flat in the background colour with depth, and the feature
   edges in `ContrastColor(background)`. The wire buffer of an item is built on first use. Hidden items add no calls,
   overlays included.
-- `Style.Section` (`Section{Normal, D}`, the part with `dot(Normal, p) >= D` stays) clips every call: each call's
-  `Uniforms.Clip` is the plane in the call's mesh coordinates, and the shaders discard fragments on the cut side. With a
-  section, solids draw two-sided with `ColorInterior` half-strength insides and get three more calls in the surfaces
-  pass: a stencil count of back faces (cull front, increment), one of front faces (cull back, decrement), and a cap quad
-  in `CapColor` drawn where the stencil is not zero, then reset. The count handles cavities. A sheet is clipped and not
-  capped. The cap quad is a square of the bounding sphere's diameter in the plane and is cached by plane.
+- `Style.Section` (`Section{Normal, D}`, the part with `dot(Normal, p) >= D` stays) and `Style.ExtraSections` clip
+  every call, at most `MaxSections` planes in all: each call's `Uniforms.Clip` and `ClipMore` are the planes in the
+  call's mesh coordinates, and the shaders discard fragments on the cut side of any. With a section, solids draw
+  two-sided with `ColorInterior` half-strength insides and get, for each plane, calls in the surfaces pass: a stencil
+  count of back faces (cull front, increment), one of front faces (cull back, decrement), and a cap quad in `CapColor`
+  drawn where the stencil is not zero, then reset. The count handles cavities. A count is clipped by its own plane
+  only, since whether a point of the plane is inside the solid does not depend on the other planes; the cap is clipped
+  by the other planes, which cut the cross-section. With two or more planes a `StencilReset` call follows each cap: it
+  draws the quad, unclipped, with no colour and no depth, and zeroes the counts the clipped cap left. A sheet is
+  clipped and not capped. The cap quad is a square of the bounding sphere's diameter in the plane and is cached by
+  planes and offsets.
 - `Style.Offsets` displaces item i by `Offsets[i]` in world mm: the model matrix, the item's overlays and its clip
   uniform follow, buffers are shared unchanged. The section plane stays in world space. The cap quad of a displaced
   item is built for the plane in the item's own frame (`D - dot(Normal, offset)`) and cached by plane and offsets.
@@ -314,7 +328,7 @@ click, a key or a command.
 - The toolbar holds Open, Add, the view buttons, Fit, Fit selection, the projection toggle, the display and pick
   menus, the Section and Distance toggles, Screenshot, Save view and Load view. Buttons with `data-cmd` run that
   command with `data-arg`.
-- The panel lists the bodies (visibility, colour, isolate, remove), the selection, the readings, the section controls,
+- The panel lists the bodies (visibility, colour, isolate, remove), the selection, the readings, the section controls and planes,
   the exploded view factor and direction, the density and the background colour. It re-reads `state()` on `onchange` and updates rows in place, so a colour
   picker or a slider in use is not rebuilt.
 - The Open options block holds the chord field in mm. It is read when a file opens, applies to `.dcs` files and is

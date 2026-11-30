@@ -137,6 +137,18 @@
       <span id="section-value" class="num"></span>
     </div>
 
+    <div id="planes-block">
+      <h2>Section planes</h2>
+      <div class="row">
+        <select id="plane-select" aria-label="Section plane"></select>
+        <button id="plane-add" title="Add a plane on the axis chosen above">Add plane</button>
+        <button id="plane-remove">Remove</button>
+      </div>
+      <div class="row">
+        <label><input id="section-animate" type="checkbox"> Animate offset</label>
+      </div>
+    </div>
+
     <div id="explode-block">
       <h2>Exploded view</h2>
       <div class="row">
@@ -229,6 +241,7 @@ function render(st) {
   $("background").value = st.background;
   if (document.activeElement !== $("density")) $("density").value = st.measure.density;
   renderSection(st.section);
+  renderPlanes(st.sectionPlanes);
   renderExplode(st.explode);
   renderBodies(st.bodies);
   renderSelection(st.selection);
@@ -245,6 +258,19 @@ function renderSection(sec) {
   range.step = (sec.max - sec.min) / 200 || 1;
   if (document.activeElement !== range) range.value = sec.offset;
   $("section-value").textContent = fmt(sec.offset) + " mm";
+}
+
+function renderPlanes(pl) {
+  const sel = $("plane-select");
+  const labels = pl.planes.map((p, i) =>
+    (i + 1) + ": " + p.axis.toUpperCase() + (p.flip ? " ≥ " : " ≤ ") + fmt(p.offset) + (p.animate ? " ~" : ""));
+  if (document.activeElement !== sel) {
+    sel.replaceChildren(...labels.map((text, i) => el("option", {value: String(i), textContent: text})));
+    sel.value = String(pl.current);
+  }
+  $("section-animate").checked = pl.planes[pl.current].animate;
+  $("plane-add").disabled = pl.planes.length >= pl.max;
+  $("plane-remove").disabled = pl.planes.length <= 1;
 }
 
 function renderExplode(ex) {
@@ -397,6 +423,10 @@ function wire() {
   $("section-on").addEventListener("change", (ev) => run("section", ev.target.checked ? "on" : "off"));
   $("section-flip").addEventListener("change", () => run("section-flip"));
   $("section-offset").addEventListener("input", (ev) => run("section-offset", ev.target.value));
+  $("plane-select").addEventListener("change", (ev) => run("section-select", ev.target.value));
+  $("plane-add").addEventListener("click", () => run("section-add", $("section-axis").value));
+  $("plane-remove").addEventListener("click", () => run("section-remove", $("plane-select").value));
+  $("section-animate").addEventListener("change", (ev) => run("section-animate", ev.target.checked ? "on" : "off"));
   $("explode-factor").addEventListener("input", (ev) => run("explode", ev.target.value));
   $("explode-axis").addEventListener("change", (ev) => run("explode-axis", ev.target.value));
   $("btn-distance").addEventListener("click", () => {
