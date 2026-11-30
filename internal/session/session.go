@@ -85,6 +85,9 @@ type Session struct {
 	hasHover               bool
 	hoverX, hoverY         float64
 	hoverValid, hoverDirty bool
+	hoverPoint             r3.Vec
+	hoverHasPoint          bool
+	hoverCamera            scene.Camera
 	overlays               map[overlayKey]*drawlist.Overlay
 }
 

@@ -204,12 +204,19 @@ func (s *Session) PointerLeave() {
 // resolveHover picks under the last cursor position if it moved since the
 // last frame.
 func (s *Session) resolveHover() {
+	// A wheel zoom or a key moves the view under a resting cursor. While a
+	// pointer is down the view is being dragged, and picking waits for release.
+	if s.hoverValid && len(s.in.down) == 0 && s.sc.Camera != s.hoverCamera {
+		s.hoverDirty = true
+	}
 	if !s.hoverDirty {
 		return
 	}
 	s.hoverDirty = false
-	sel, _, _, found := s.PickAt(s.hoverX, s.hoverY)
+	s.hoverCamera = s.sc.Camera
+	sel, surface, hasSurface, found := s.PickAt(s.hoverX, s.hoverY)
 	s.hover, s.hasHover = sel, found
+	s.hoverPoint, s.hoverHasPoint = surface.Point, hasSurface
 }
 
 // ClearSelection empties the selection.
