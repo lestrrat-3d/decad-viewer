@@ -351,6 +351,6 @@ func TestCommands(t *testing.T) {
 
 	js, err := s.StateJSON()
 	require.NoError(t, err)
-	require.JSONEq(t, `{"bodies":[{"name":"box","sheet":false,"format":"DCS1","chordMM":0.1,"triangles":12}],`+
-		`"projection":"persp","pickMode":"auto","selection":[]}`, js)
+	require.JSONEq(t, `{"bodies":[{"name":"box","sheet":false,"format":"DCS1","chordMM":0.1,"triangles":12,"color":"#9fbfdf","visible":true}],`+
+		`"projection":"persp","pickMode":"auto","display":"shaded-edges","background":"#102040","selection":[]}`, js)
 }

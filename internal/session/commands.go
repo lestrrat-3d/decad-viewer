@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
 )
 
@@ -28,6 +29,13 @@ var presetNames = map[string]scene.ViewPreset{
 //	fit
 //	projection <persp|ortho|toggle>
 //	zoom <in|out>
+//	display <shaded-edges|shaded|wireframe|hidden-line>
+//	background <#rrggbb>
+//	body-visible <index> <0|1>
+//	body-color <index> <#rrggbb>
+//	remove-body <index>
+//	isolate <index>
+//	show-all
 //	pickmode <auto|body|face|edge>
 //	clear-selection
 //	deselect <index in the selection list>
@@ -69,6 +77,48 @@ func (s *Session) Command(name, arg string) (string, error) {
 		s.selection = slices.Delete(s.selection, i, i+1)
 	case "fit-selection":
 		s.fitSelection()
+	case "display":
+		i := slices.Index(displayNames[:], arg)
+		if i < 0 {
+			return "", fmt.Errorf("%w: unknown display mode %q", ErrCommand, arg)
+		}
+		s.SetDisplay(drawlist.DisplayMode(i))
+	case "background":
+		c, err := ParseHexColor(arg)
+		if err != nil {
+			return "", err
+		}
+		s.SetBackground(c)
+	case "body-visible":
+		i, v, err := s.bodyArg(arg, true)
+		if err != nil || (v != "0" && v != "1") {
+			return "", fmt.Errorf("%w: body-visible wants an index and 0 or 1, got %q", ErrCommand, arg)
+		}
+		s.SetVisible(i, v == "1")
+	case "body-color":
+		i, v, err := s.bodyArg(arg, true)
+		if err != nil {
+			return "", err
+		}
+		c, err := ParseHexColor(v)
+		if err != nil {
+			return "", err
+		}
+		s.SetColor(i, c)
+	case "remove-body":
+		i, _, err := s.bodyArg(arg, false)
+		if err != nil {
+			return "", err
+		}
+		s.Remove(i)
+	case "isolate":
+		i, _, err := s.bodyArg(arg, false)
+		if err != nil {
+			return "", err
+		}
+		s.Isolate(i)
+	case "show-all":
+		s.ShowAll()
 	case "zoom":
 		key := map[string]string{"in": "+", "out": "-"}[arg]
 		if key == "" {
@@ -88,6 +138,8 @@ type BodyInfo struct {
 	Format    string  `json:"format"`
 	ChordMM   float64 `json:"chordMM"`
 	Triangles int     `json:"triangles"`
+	Color     string  `json:"color"`
+	Visible   bool    `json:"visible"`
 }
 
 // SelectionInfo describes one selected item in State.
@@ -103,6 +155,8 @@ type State struct {
 	Bodies     []BodyInfo      `json:"bodies"`
 	Projection string          `json:"projection"`
 	PickMode   string          `json:"pickMode"`
+	Display    string          `json:"display"`
+	Background string          `json:"background"`
 	Selection  []SelectionInfo `json:"selection"`
 }
 
@@ -110,6 +164,7 @@ type State struct {
 func (s *Session) State() State {
 	st := State{
 		Bodies: make([]BodyInfo, 0, len(s.bodies)), Projection: "persp", PickMode: s.mode.String(),
+		Display: DisplayName(s.display), Background: HexColor(s.background),
 		Selection: make([]SelectionInfo, 0, len(s.selection)),
 	}
 	for _, sel := range s.selection {
@@ -123,6 +178,7 @@ func (s *Session) State() State {
 	for _, b := range s.bodies {
 		st.Bodies = append(st.Bodies, BodyInfo{
 			Name: b.Name, Sheet: b.Sheet, Format: b.Magic, ChordMM: b.ChordMM, Triangles: len(b.Mesh.Indices) / 3,
+			Color: HexColor(b.Color), Visible: b.Visible,
 		})
 	}
 	return st

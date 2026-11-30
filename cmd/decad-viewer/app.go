@@ -108,9 +108,9 @@ func (a *app) schedule() {
 }
 
 // loadBytes decodes data and, only if every step succeeds, replaces the shown
-// scene. A failure leaves the previous scene and camera untouched. name labels
-// the bodies.
-func (a *app) loadBytes(data []byte, name string) (int, error) {
+// scene, or appends to it when add is set. A failure leaves the previous scene
+// and camera untouched. name labels the bodies.
+func (a *app) loadBytes(data []byte, name string, add bool) (int, error) {
 	ctx := context.Background()
 	bodies, err := load.Decode(ctx, bytes.NewReader(data), load.DefaultLimits())
 	if err != nil {
@@ -125,7 +125,11 @@ func (a *app) loadBytes(data []byte, name string) (int, error) {
 	}
 	a.mu.Lock()
 	a.s.SetViewport(a.viewport())
-	err = a.s.Load(ctx, bodies, names)
+	if add {
+		err = a.s.Add(ctx, bodies, names)
+	} else {
+		err = a.s.Load(ctx, bodies, names)
+	}
 	a.mu.Unlock()
 	if err != nil {
 		return 0, err
@@ -191,8 +195,8 @@ func (a *app) promise(fn func() (js.Value, error)) js.Value {
 // loadPromise is the JS-facing load: Uint8Array in, {bodies} out.
 func (a *app) loadPromise(args []js.Value) js.Value {
 	return a.promise(func() (js.Value, error) {
-		if len(args) < 1 || len(args) > 2 {
-			return js.Undefined(), fmt.Errorf("load takes bytes and an optional name")
+		if len(args) < 1 || len(args) > 3 {
+			return js.Undefined(), fmt.Errorf("load takes bytes, an optional name and an optional add flag")
 		}
 		data, err := bytesFromJS(args[0], load.DefaultLimits().MaxInputBytes)
 		if err != nil {
@@ -202,7 +206,8 @@ func (a *app) loadPromise(args []js.Value) js.Value {
 		if len(args) > 1 && args[1].Type() == js.TypeString {
 			name = args[1].String()
 		}
-		n, err := a.loadBytes(data, name)
+		add := len(args) > 2 && args[2].Type() == js.TypeBoolean && args[2].Bool()
+		n, err := a.loadBytes(data, name, add)
 		if err != nil {
 			return js.Undefined(), err
 		}

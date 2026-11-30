@@ -91,7 +91,7 @@ const (
 )
 
 // bodyVisible reports whether body i can be picked.
-func (s *Session) bodyVisible(i int) bool { return i >= 0 && i < len(s.bodies) }
+func (s *Session) bodyVisible(i int) bool { return i >= 0 && i < len(s.bodies) && s.bodies[i].Visible }
 
 // PickAt returns what the pixel (x, y) selects under the pick mode, the
 // triangle under it, and whether anything was found.

@@ -9,7 +9,7 @@ rendering or UI dependencies.
 ## Status
 
 The viewer loads binary body frames written by decad's `bodywire.Write`, and STEP files written by decad's
-`export.STEP`, and shows them in a browser with WebGL2. It has no sections or measuring yet.
+`export.STEP`, and shows them in a browser with WebGL2. It shows several bodies with a colour and visibility each. It has no sections or measuring yet.
 
 Controls:
 
@@ -18,7 +18,8 @@ Controls:
 - Click selects the edge near the cursor, else the face; shift or ctrl-click adds, a click on nothing clears. The
   cursor highlights what a click would select. Z fits the selection, Escape clears it.
 - Keys: 1 to 7 front, back, left, right, top, bottom, iso. F or Home fits. P toggles perspective and orthographic.
-  Arrows orbit, shift plus arrows pan, plus and minus zoom.
+  Arrows orbit, shift plus arrows pan, plus and minus zoom. M cycles shaded with edges, shaded, wireframe and
+  hidden line.
 
 To try it, from the repository root:
 
