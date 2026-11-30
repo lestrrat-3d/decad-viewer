@@ -163,8 +163,9 @@ on generated arrays (allowed here because decad's constructor is the real produc
 | Outward normals | closed fixture: signed volume Σ(area × (n · centroid))/3 from the prepared normals and source vertices is positive and within `vtest.Bound` of source `MeshBody.Volume` | normals flipped for solids |
 | Crease split | cylinder wall vertices smooth; cap–wall edge split; fixture dihedral angles ≥ 10° away from the threshold | faceted curved walls; smoothed hard edges |
 | Feature edges | `box` → 12 edges; sheet boundary segments = source `Report.BoundaryEdges` | missing or extra outline lines |
-| Index width (only if L3 picks uint16) | generated mesh with 65 535 and 65 536 vertices | index wrap-around |
-| Limit | over-limit triangle count → `load.ErrLimit` before allocating | out-of-memory on huge meshes |
+| Index width (only if L3 picks uint16; `meshprep` uses uint32) | generated mesh with 65 535 and 65 536 vertices | index wrap-around |
+| Limit | over-limit triangle count, or coordinates that overflow float32 relative to the centre → `load.ErrLimit` before allocating | out-of-memory on huge meshes; infinite coordinates on the GPU |
+| Degenerate | zero-area triangles are dropped and counted; no NaN normal | NaN normals from degenerate input |
 | Determinism | twice → equal `vtest.Hash` | map iteration order changing edges per run |
 | `FuzzMeshPrep` | see "Hostile input and fuzzing" | panics on odd meshes |
 
