@@ -145,6 +145,11 @@
     font-size: var(--t-xl); }
   #drop small { font-size: var(--t-md); color: var(--c-text-dim); }
   #drop svg { width: 36px; height: 36px; color: var(--c-accent); }
+  #explode-banner { position: absolute; top: var(--s-3); left: 50%; transform: translateX(-50%); display: flex;
+    gap: var(--s-3); align-items: center; padding: var(--s-1) var(--s-2) var(--s-1) var(--s-3);
+    border: 1px solid var(--c-accent); border-radius: var(--r-3); background: var(--c-surface);
+    box-shadow: var(--e-2); z-index: 3; }
+  #explode-banner[hidden] { display: none; }
   body.dragging #drop { display: flex; }
   body.dragging #empty-state { display: none; }
 
@@ -284,6 +289,10 @@
 
   <div id="viewbox">
     <canvas id="view" tabindex="0" aria-label="3D view"></canvas>
+    <div id="explode-banner" role="status" hidden>
+      <span>Exploded view: measuring, sections and position readings are off</span>
+      <button id="explode-exit" data-tip="Leave the exploded view" data-key="E">Exit</button>
+    </div>
     <div id="empty-state" class="overlay">
       <div class="card">
         <svg class="i big" aria-hidden="true"><use href="#i-cube"/></svg>
@@ -400,7 +409,7 @@
 
   <footer id="statusbar">
     <span id="status" role="status">loading viewer</span>
-    <span id="hint">1-7 views · F fit · Z fit selection · P projection · M display · C section · D distance · Esc clear</span>
+    <span id="hint">1-7 views · F fit · Z fit selection · P projection · M display · C section · D distance · E leave exploded view · Esc clear</span>
   </footer>
 </div>
 
@@ -494,7 +503,17 @@ function renderPlanes(pl) {
   $("plane-remove").disabled = pl.planes.length <= 1;
 }
 
+// explodeLocked are the controls that need the assembled scene; they are
+// disabled while the exploded view is on.
+const explodeLocked = ["btn-section", "btn-distance", "btn-clear-points", "section-on", "section-axis",
+  "section-flip", "section-offset", "plane-select", "section-animate"];
+// The plane buttons are enabled by their own rules; the mode only adds to them.
+const explodeLockedMore = ["plane-add", "plane-remove"];
+
 function renderExplode(ex) {
+  $("explode-banner").hidden = !ex.active;
+  for (const id of explodeLocked) $(id).disabled = ex.active;
+  if (ex.active) for (const id of explodeLockedMore) $(id).disabled = true;
   const range = $("explode-factor");
   range.max = ex.max;
   if (document.activeElement !== range) range.value = ex.factor;
@@ -655,6 +674,7 @@ function wire() {
   $("plane-add").addEventListener("click", () => run("section-add", $("section-axis").value));
   $("plane-remove").addEventListener("click", () => run("section-remove", $("plane-select").value));
   $("section-animate").addEventListener("change", (ev) => run("section-animate", ev.target.checked ? "on" : "off"));
+  $("explode-exit").addEventListener("click", () => run("explode", "0"));
   $("explode-factor").addEventListener("input", (ev) => run("explode", ev.target.value));
   $("explode-axis").addEventListener("change", (ev) => run("explode-axis", ev.target.value));
   $("btn-distance").addEventListener("click", () => {

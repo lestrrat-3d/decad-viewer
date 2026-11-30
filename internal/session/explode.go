@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -8,6 +9,10 @@ import (
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
 	"github.com/lestrrat-3d/r3"
 )
+
+// ErrExploded marks a command that needs the assembled scene and is refused
+// while the exploded view is on. It is always wrapped in ErrCommand.
+var ErrExploded = errors.New("unavailable in the exploded view; leave it with explode 0")
 
 // explodeRadial is the explode axis value for "away from the scene centre".
 const explodeRadial = -1
@@ -68,17 +73,37 @@ func (s *Session) place() {
 	s.index = s.baseIndex.WithOffsets(s.offsets)
 }
 
-// replace is place plus what depends on the offsets: points measured in world
-// space no longer lie on the bodies, and the scene bounds, the clip distances
-// and the section range follow the displaced bodies.
+// Exploded reports whether the exploded view is on, which is a special mode:
+// the bodies are away from their places, so what assumes the assembled scene is
+// off. Measuring (the distance tool and its readout and overlay), the section
+// (planes, caps, the sweep) and the position readings of a body (its bounds and
+// centre) are unavailable. Nothing is cleared: the measured points, the planes
+// and the tool's state wait and come back when the factor returns to zero.
+// Picking, selection, highlights and the camera work as usual.
+func (s *Session) Exploded() bool { return s.explode.factor > 0 }
+
+// sectionActive reports whether the section cuts: it is on and the scene is
+// assembled.
+func (s *Session) sectionActive() bool { return s.section.on && !s.Exploded() }
+
+// unavailable returns the error for a command the exploded view turns off.
+func (s *Session) unavailable(name string) error {
+	if !s.Exploded() {
+		return nil
+	}
+	return fmt.Errorf("%w: %s is %w", ErrCommand, name, ErrExploded)
+}
+
+// replace is place plus what depends on the offsets: the scene bounds, the clip
+// distances and the section range follow the displaced bodies. Measured points
+// stay as they are; they are hidden while the mode lasts.
 func (s *Session) replace() {
 	s.place()
-	s.measure.clearPoints()
 	s.hasHover, s.hasLast = false, false
 	s.hoverDirty = s.hoverValid
 	if len(s.bodies) > 0 {
 		s.sc.Bounds = s.allBounds()
-		s.section.fit(s.allBounds())
+		s.section.fit(s.restBounds())
 		s.sc.SetCamera(s.sc.Camera)
 	}
 }
@@ -106,13 +131,16 @@ func (s *Session) SetExplodeAxis(axis int) {
 
 // ExplodeInfo is the exploded view in State.
 type ExplodeInfo struct {
+	// Active is true while the exploded view is on (Factor above zero), which
+	// turns off measuring, the section and position readings.
+	Active bool    `json:"active"`
 	Factor float64 `json:"factor"`
 	Axis   string  `json:"axis"`
 	Max    float64 `json:"max"`
 }
 
 func (s *Session) explodeInfo() ExplodeInfo {
-	return ExplodeInfo{Factor: s.explode.factor, Axis: s.explode.axisName(), Max: scene.MaxExplodeFactor}
+	return ExplodeInfo{Active: s.Exploded(), Factor: s.explode.factor, Axis: s.explode.axisName(), Max: scene.MaxExplodeFactor}
 }
 
 // explodeCommand runs the explode and explode-axis commands.

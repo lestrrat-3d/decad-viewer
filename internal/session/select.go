@@ -104,7 +104,7 @@ func (s *Session) PickAt(x, y float64) (sel Selection, surface pick.Hit, hasSurf
 		return Selection{Kind: KindBody, Body: 0, Index: 0}, surface, false, false
 	}
 	surface, hasSurface = s.index.RayClip(ray, s.bodyVisible, s.clip())
-	if hasSurface && s.section.on && surface.Back && !s.bodies[surface.Body].Sheet {
+	if hasSurface && s.sectionActive() && surface.Back && !s.bodies[surface.Body].Sheet {
 		// Through a cut solid the ray meets an inner face: the pixel shows the
 		// cut surface, which is not selectable.
 		return Selection{Kind: KindBody, Body: 0, Index: 0}, noSurface, false, false
@@ -151,7 +151,7 @@ func (s *Session) worldPerPixel() float64 {
 // the item and a click on nothing changes nothing. It reports whether the
 // selection changed.
 func (s *Session) click(x, y float64, m Mods) bool {
-	if s.measure.tool == MeasureDistance {
+	if s.measure.tool == MeasureDistance && !s.Exploded() {
 		return s.measurePoint(x, y)
 	}
 	sel, surface, hasSurface, found := s.PickAt(x, y)

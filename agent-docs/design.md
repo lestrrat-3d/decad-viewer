@@ -198,9 +198,18 @@ A failed load leaves the previous meshes and camera in place.
   toggles the section.
 - The exploded view is `explode <factor>` and `explode-axis <radial|x|y|z>`. The session keeps a factor and an axis,
   derives the offsets from the bodies' bounds centres, and gives them to the pick index and the draw style. Mesh data
-  is not changed. The scene bounds, the clip distances and the section range follow the displaced bodies, and the
-  measured points are cleared, since they no longer lie on the bodies. The camera is not moved: Fit frames the
-  exploded scene. Distances are measured between the points as shown.
+  is not changed. The scene bounds and the clip distances follow the displaced bodies; the section range stays the
+  assembled bounds. The camera is not moved: Fit frames the exploded scene.
+- A factor above zero is the exploded mode (`Exploded()`, `State.Explode.Active`), and the mode is a special mode: what
+  assumes the assembled scene is off, and nothing is cleared, so leaving it (`explode 0`, key `e`, or the banner's exit
+  button) brings every tool back as it was. In the mode the measure commands, the section commands, the keys `d` and
+  `c`, the section's cuts, caps and sweep (`Animating` is false, `Advance` does nothing), the distance tool's clicks
+  (a click selects), its markers and readout, and a body's position rows (bounds and centre) are unavailable. A
+  refused command is `ErrCommand` wrapping `ErrExploded`. The measured points, the tool, the planes and their
+  animation state are kept and reported unchanged. Picking, selection, highlights, the camera, density and the
+  size, area, volume, mass and inertia readings work as usual. The mode is saved with the view, since it is the
+  factor; the section and the measure tool are saved as they are, also in the mode. The page shows a banner with an
+  exit button and disables the controls the mode turns off.
 - `SaveView() ([]byte, error)` and `RestoreView([]byte) (warnings, error)`. The view file is JSON with
   `format` "decad-viewer-view", `version` 1, `camera` (`projection`, `eye`, `target`, `up`, `halfHeightMM`, `fovYDeg`),
   `display`, `background` (#rrggbb), `pickMode`, `section` (`on`, `axis`, `offset`, `flip`, optional `animate`, and optional `planes`, the further planes as
