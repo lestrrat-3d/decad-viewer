@@ -94,7 +94,7 @@ func TestClipFollowsZoom(t *testing.T) {
 	for _, p := range []scene.Projection{scene.Perspective, scene.Orthographic} {
 		for _, wheel := range []float64{-1024, 1024} {
 			s := scene.Fit(b, vp.Aspect(), p)
-			s.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: wheel}, vp)
+			s.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: wheel, X: 0, Y: 0}, vp)
 			require.Less(t, s.Camera.Near, s.Camera.Far)
 			require.Positive(t, s.Camera.Far)
 			if p == scene.Perspective {
@@ -113,13 +113,13 @@ func orbitTol() float64 { return vtest.Bound(10, 16) }
 func TestEventOrbit(t *testing.T) {
 	vp := scene.Viewport{Width: 640, Height: 480}
 	s := scene.Scene{Bounds: boxBounds(1), Camera: orbitStart()}
-	s.Apply(scene.Event{Kind: scene.EventOrbit, DX: 256, DY: 0}, vp)
+	s.Apply(scene.Event{Kind: scene.EventOrbit, DX: 256, DY: 0, X: 0, Y: 0}, vp)
 	require.InDelta(t, 10*math.Cos(1), s.Camera.Eye.X, orbitTol())
 	require.InDelta(t, -10*math.Sin(1), s.Camera.Eye.Y, orbitTol())
 	require.InDelta(t, 0, s.Camera.Eye.Z, orbitTol())
 
 	s = scene.Scene{Bounds: boxBounds(1), Camera: orbitStart()}
-	s.Apply(scene.Event{Kind: scene.EventOrbit, DX: 0, DY: 256}, vp)
+	s.Apply(scene.Event{Kind: scene.EventOrbit, DX: 0, DY: 256, X: 0, Y: 0}, vp)
 	require.InDelta(t, 10*math.Cos(1), s.Camera.Eye.X, orbitTol())
 	require.InDelta(t, 0, s.Camera.Eye.Y, orbitTol())
 	require.InDelta(t, 10*math.Sin(1), s.Camera.Eye.Z, orbitTol())
@@ -131,7 +131,7 @@ func TestEventOrbit(t *testing.T) {
 func TestEventPan(t *testing.T) {
 	vp := scene.Viewport{Width: 512, Height: 512}
 	s := scene.Scene{Bounds: boxBounds(1), Camera: topDown()}
-	s.Apply(scene.Event{Kind: scene.EventPan, DX: 64, DY: 32}, vp)
+	s.Apply(scene.Event{Kind: scene.EventPan, DX: 64, DY: 32, X: 0, Y: 0}, vp)
 	// Right is +X and screen up is +Y. Dragging right and down moves the
 	// target left (-2 mm in X) and up (+1 mm in Y), so the model follows the
 	// pointer.
@@ -147,15 +147,15 @@ func TestEventZoom(t *testing.T) {
 	b := scene.Bounds{Min: r3.Vec{X: -8, Y: -8, Z: -8}, Max: r3.Vec{X: 8, Y: 8, Z: 8}}
 
 	o := scene.Scene{Bounds: b, Camera: topDown()}
-	o.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: scene.WheelUnit}, vp)
+	o.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: scene.WheelUnit, X: 0, Y: 0}, vp)
 	require.Equal(t, 16.0, o.Camera.HalfHeight)
-	o.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: -2 * scene.WheelUnit}, vp)
+	o.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: -2 * scene.WheelUnit, X: 0, Y: 0}, vp)
 	require.Equal(t, 4.0, o.Camera.HalfHeight)
 
 	p := scene.Scene{Bounds: b, Camera: orbitStart()}
-	p.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: scene.WheelUnit}, vp)
+	p.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: scene.WheelUnit, X: 0, Y: 0}, vp)
 	require.Equal(t, 20.0, p.Camera.Distance())
-	p.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: -2 * scene.WheelUnit}, vp)
+	p.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: -2 * scene.WheelUnit, X: 0, Y: 0}, vp)
 	require.Equal(t, 5.0, p.Camera.Distance())
 }
 
@@ -167,11 +167,11 @@ func TestZoomLimits(t *testing.T) {
 	r := b.Radius()
 	s := scene.Fit(b, vp.Aspect(), scene.Perspective)
 	for range 100 {
-		s.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: -1 << 20}, vp)
+		s.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: -1 << 20, X: 0, Y: 0}, vp)
 	}
 	require.InDelta(t, r*0x1p-6, s.Camera.Distance(), vtest.Bound(r, 8))
 	for range 100 {
-		s.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: 1 << 20}, vp)
+		s.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: 1 << 20, X: 0, Y: 0}, vp)
 	}
 	require.InDelta(t, r*0x1p+6, s.Camera.Distance(), vtest.Bound(r*64, 8))
 	requireOrthonormal(t, s.Camera, 64)
@@ -185,10 +185,10 @@ func TestNonFiniteEvents(t *testing.T) {
 		for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
 			s := scene.Fit(boxBounds(1), vp.Aspect(), scene.Perspective)
 			before := s
-			s.Apply(scene.Event{Kind: kind, DX: bad, DY: 1}, vp)
-			s.Apply(scene.Event{Kind: kind, DX: 1, DY: bad}, vp)
-			s.Apply(scene.Event{Kind: kind, DX: 1, DY: 1}, scene.Viewport{Width: 0, Height: 480})
-			s.Apply(scene.Event{Kind: kind, DX: 1, DY: 1}, scene.Viewport{Width: math.NaN(), Height: 480})
+			s.Apply(scene.Event{Kind: kind, DX: bad, DY: 1, X: 0, Y: 0}, vp)
+			s.Apply(scene.Event{Kind: kind, DX: 1, DY: bad, X: 0, Y: 0}, vp)
+			s.Apply(scene.Event{Kind: kind, DX: 1, DY: 1, X: 0, Y: 0}, scene.Viewport{Width: 0, Height: 480})
+			s.Apply(scene.Event{Kind: kind, DX: 1, DY: 1, X: 0, Y: 0}, scene.Viewport{Width: math.NaN(), Height: 480})
 			require.Equal(t, before, s, "kind %d value %v", kind, bad)
 		}
 	}
@@ -200,9 +200,9 @@ func TestDeterminism(t *testing.T) {
 	vp := scene.Viewport{Width: 640, Height: 480}
 	run := func() scene.Mat4 {
 		s := scene.Fit(boxBounds(1), vp.Aspect(), scene.Perspective)
-		s.Apply(scene.Event{Kind: scene.EventOrbit, DX: 37, DY: -11}, vp)
-		s.Apply(scene.Event{Kind: scene.EventPan, DX: 5, DY: 9}, vp)
-		s.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: 100}, vp)
+		s.Apply(scene.Event{Kind: scene.EventOrbit, DX: 37, DY: -11, X: 0, Y: 0}, vp)
+		s.Apply(scene.Event{Kind: scene.EventPan, DX: 5, DY: 9, X: 0, Y: 0}, vp)
+		s.Apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: 100, X: 0, Y: 0}, vp)
 		return s.Camera.ViewProj(vp.Aspect())
 	}
 	require.Equal(t, run(), run())

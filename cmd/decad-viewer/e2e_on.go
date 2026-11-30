@@ -46,9 +46,26 @@ func (a *app) setView(text string) error {
 		return fmt.Errorf("unknown projection %q", v.Projection)
 	}
 	a.mu.Lock()
-	a.sc.SetCamera(cam)
+	a.s.SetCamera(cam)
 	a.mu.Unlock()
 	return nil
+}
+
+// getView returns the camera in the shape setView takes.
+func (a *app) getView() string {
+	a.mu.Lock()
+	c := a.s.Camera()
+	a.mu.Unlock()
+	v := viewJSON{
+		Projection: "persp", Eye: [3]float64{c.Eye.X, c.Eye.Y, c.Eye.Z},
+		Target: [3]float64{c.Target.X, c.Target.Y, c.Target.Z}, Up: [3]float64{c.Up.X, c.Up.Y, c.Up.Z},
+		HalfHeightMM: c.HalfHeight, FovYDeg: c.FovY * 180 / math.Pi,
+	}
+	if c.Projection == scene.Orthographic {
+		v.Projection = "ortho"
+	}
+	text, _ := json.Marshal(v)
+	return string(text)
 }
 
 // registerTestHook installs globalThis.decadViewerTest. Functions that can fail
@@ -62,6 +79,7 @@ func registerTestHook(a *app) {
 		}
 		return ""
 	}))
+	hook.Set("getView", a.callbackValue(func(js.Value, []js.Value) any { return a.getView() }))
 	hook.Set("render", a.callbackValue(func(js.Value, []js.Value) any {
 		if err := a.render(); err != nil {
 			return err.Error()

@@ -19,7 +19,7 @@ import (
 // viewerHTML hosts the viewer program in a 256 x 256 CSS pixel canvas.
 const viewerHTML = `<!doctype html>
 <html><body style="margin:0">
-<canvas id="view" style="width:256px;height:256px;display:block"></canvas>
+<canvas id="view" style="width:256px;height:256px;display:block;touch-action:none"></canvas>
 <script src="wasm_exec.js"></script>
 <script>
 const go = new Go();

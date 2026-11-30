@@ -69,31 +69,50 @@ const (
 var defaultViewDir = r3.Vec{X: 1, Y: -1.25, Z: 0.75}
 
 // Fit returns a scene whose camera frames the whole bounding sphere of b in a
-// viewport of the given aspect (width over height). A non-finite b, or one whose
-// diagonal overflows, gives the unit box.
+// viewport of the given aspect (width over height), seen from the default
+// direction. A non-finite b, or one whose diagonal overflows, gives the unit
+// box.
 func Fit(b Bounds, aspect float64, p Projection) Scene {
-	if !finite(b.Min.X, b.Min.Y, b.Min.Z, b.Max.X, b.Max.Y, b.Max.Z) || !finite(b.Radius()) ||
-		!(aspect > 0) || math.IsInf(aspect, 0) {
-		b = Bounds{Min: r3.Vec{X: -0.5, Y: -0.5, Z: -0.5}, Max: r3.Vec{X: 0.5, Y: 0.5, Z: 0.5}}
-		aspect = 1
-	}
-	radius := max(b.Radius(), 0x1p-10)
-	dir, _ := defaultViewDir.Normalize()
+	b, aspect = sanitize(b, aspect)
 	s := Scene{Bounds: b, Camera: Camera{
 		Projection: p, Eye: zero, Target: b.Center(), Up: r3.Vec{X: 0, Y: 0, Z: 1},
 		HalfHeight: 0, FovY: defaultFovY, Near: 0, Far: 0,
 	}}
+	dir, _ := defaultViewDir.Normalize()
+	s.frame(b, aspect, dir)
+	return s
+}
+
+// sanitize replaces a non-finite or overflowing box, or an unusable aspect,
+// with the unit box and aspect 1.
+func sanitize(b Bounds, aspect float64) (Bounds, float64) {
+	if !finite(b.Min.X, b.Min.Y, b.Min.Z, b.Max.X, b.Max.Y, b.Max.Z) || !finite(b.Radius()) ||
+		!(aspect > 0) || math.IsInf(aspect, 0) {
+		return Bounds{Min: r3.Vec{X: -0.5, Y: -0.5, Z: -0.5}, Max: r3.Vec{X: 0.5, Y: 0.5, Z: 0.5}}, 1
+	}
+	return b, aspect
+}
+
+// frame points the camera at the centre of b from direction dir (from the
+// target toward the eye, unit) and sizes the view so the bounding sphere of b
+// fits, then refreshes the clip distances. Projection, Up and FovY are kept.
+func (s *Scene) frame(b Bounds, aspect float64, dir r3.Vec) {
+	radius := max(b.Radius(), 0x1p-10)
+	c := &s.Camera
+	if !(c.FovY > 0) {
+		c.FovY = defaultFovY
+	}
+	c.Target = b.Center()
 	var dist float64
-	if p == Orthographic {
-		s.Camera.HalfHeight = radius * fitMargin * max(1, 1/aspect)
+	if c.Projection == Orthographic {
+		c.HalfHeight = radius * fitMargin * max(1, 1/aspect)
 		dist = radius * 3
 	} else {
-		half := min(s.Camera.FovY/2, math.Atan(math.Tan(s.Camera.FovY/2)*aspect))
+		half := min(c.FovY/2, math.Atan(math.Tan(c.FovY/2)*aspect))
 		dist = radius * fitMargin / math.Sin(half)
 	}
-	s.Camera.Eye = s.Camera.Target.Add(dir.Scale(dist))
+	c.Eye = c.Target.Add(dir.Scale(dist))
 	s.clip()
-	return s
 }
 
 // SetCamera replaces the camera with c and recomputes its clip distances from
@@ -144,6 +163,9 @@ const (
 	EventPan
 	// EventZoom is a wheel step. DY is the wheel delta; positive zooms out.
 	EventZoom
+	// EventZoomAt is a wheel step that keeps the world point under the cursor
+	// (X, Y in pixels) under it. DY is the wheel delta; positive zooms out.
+	EventZoomAt
 )
 
 // Event is one pointer or wheel input, in CSS or framebuffer pixels as long as
@@ -151,6 +173,8 @@ const (
 type Event struct {
 	Kind   EventKind
 	DX, DY float64
+	// X and Y are the cursor position in pixels, used by EventZoomAt.
+	X, Y float64
 }
 
 // Apply changes the camera as the event says and refreshes the clip distances.
@@ -158,7 +182,7 @@ type Event struct {
 // dragging down tilts the eye up. A pan drags the model with the pointer. A
 // non-finite event, or a viewport under 1 px on a side, changes nothing.
 func (s *Scene) Apply(ev Event, vp Viewport) {
-	if !finite(ev.DX, ev.DY) || !(vp.Width >= 1) || !(vp.Height >= 1) || !finite(vp.Width, vp.Height) {
+	if !finite(ev.DX, ev.DY, ev.X, ev.Y) || !(vp.Width >= 1) || !(vp.Height >= 1) || !finite(vp.Width, vp.Height) {
 		return
 	}
 	ev.DX = max(-maxDelta, min(maxDelta, ev.DX))
@@ -171,6 +195,8 @@ func (s *Scene) Apply(ev Event, vp Viewport) {
 		s.Camera.Pan(-ev.DX*perPixel, ev.DY*perPixel)
 	case EventZoom:
 		s.zoom(math.Exp2(max(-64, min(64, ev.DY/WheelUnit))))
+	case EventZoomAt:
+		s.ZoomAt(math.Exp2(max(-64, min(64, ev.DY/WheelUnit))), ev.X, ev.Y, vp)
 	}
 	s.clip()
 }

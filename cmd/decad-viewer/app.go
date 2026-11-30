@@ -10,32 +10,24 @@ import (
 	"sync"
 	"syscall/js"
 
-	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
 	"github.com/lestrrat-3d/decad-viewer/internal/load"
-	"github.com/lestrrat-3d/decad-viewer/internal/meshprep"
 	"github.com/lestrrat-3d/decad-viewer/internal/present/guard"
 	"github.com/lestrrat-3d/decad-viewer/internal/present/webgl"
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
-	"github.com/lestrrat-3d/r3"
+	"github.com/lestrrat-3d/decad-viewer/internal/session"
 )
 
-// app is the viewer's state. The scene, builder and body count change only
-// under mu; DOM handlers and the load goroutine both take it.
+// app is the browser program: it forwards DOM events to the session and draws
+// what the session returns. It holds no geometry, camera or gesture math. The
+// session changes only under mu; DOM handlers and the load goroutine both take
+// it.
 type app struct {
 	g      guard.Guard
 	canvas js.Value
 	r      *webgl.Renderer
 
-	mu      sync.Mutex
-	sc      scene.Scene
-	builder *drawlist.Builder
-	bodies  int
-
-	// Pointer state, touched only by DOM handlers on the event loop.
-	dragging bool
-	panning  bool
-	lastX    float64
-	lastY    float64
+	mu sync.Mutex
+	s  *session.Session
 
 	frame        js.Func
 	framePending bool
@@ -49,8 +41,7 @@ func newApp(canvas js.Value) (*app, error) {
 	a := new(app)
 	a.canvas = canvas
 	a.r = r
-	a.sc = scene.Fit(unitBounds(), 1, scene.Perspective)
-	a.builder = drawlist.NewBuilder(nil)
+	a.s = session.New()
 	a.frame = js.FuncOf(func(js.Value, []js.Value) any {
 		a.framePending = false
 		if msg := a.g.Do(func() {
@@ -63,10 +54,6 @@ func newApp(canvas js.Value) (*app, error) {
 		return nil
 	})
 	return a, nil
-}
-
-func unitBounds() scene.Bounds {
-	return scene.Bounds{Min: r3.Vec{X: -0.5, Y: -0.5, Z: -0.5}, Max: r3.Vec{X: 0.5, Y: 0.5, Z: 0.5}}
 }
 
 // dpr returns the device pixel ratio, or 1 when the browser reports nonsense.
@@ -107,7 +94,8 @@ func (a *app) render() error {
 	a.resize()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.r.Draw(a.builder.Build(a.sc.Camera, a.viewport()))
+	a.s.SetViewport(a.viewport())
+	return a.r.Draw(a.s.Frame())
 }
 
 // schedule asks for a frame on the next animation tick.
@@ -120,38 +108,32 @@ func (a *app) schedule() {
 }
 
 // loadBytes decodes data and, only if every step succeeds, replaces the shown
-// scene. A failure leaves the previous scene and camera untouched.
-func (a *app) loadBytes(data []byte) (int, error) {
+// scene. A failure leaves the previous scene and camera untouched. name labels
+// the bodies.
+func (a *app) loadBytes(data []byte, name string) (int, error) {
 	ctx := context.Background()
 	bodies, err := load.Decode(ctx, bytes.NewReader(data), load.DefaultLimits())
 	if err != nil {
 		return 0, err
 	}
-	items := make([]drawlist.Item, 0, len(bodies))
-	var bounds scene.Bounds
-	for i, b := range bodies {
-		mesh, err := meshprep.Prepare(ctx, b.Mesh, meshprep.DefaultOptions())
-		if err != nil {
-			return 0, err
-		}
-		items = append(items, drawlist.Item{Mesh: mesh, Sheet: b.Sheet})
-		box := scene.Bounds{Min: mesh.Min, Max: mesh.Max}
-		if i == 0 {
-			bounds = box
-		} else {
-			bounds = bounds.Union(box)
+	names := make([]string, len(bodies))
+	for i := range names {
+		names[i] = name
+		if name != "" && len(bodies) > 1 {
+			names[i] = fmt.Sprintf("%s #%d", name, i+1)
 		}
 	}
-
 	a.mu.Lock()
-	a.sc = scene.Fit(bounds, a.viewport().Aspect(), scene.Perspective)
-	a.builder = drawlist.NewBuilder(items)
-	a.bodies = len(items)
+	a.s.SetViewport(a.viewport())
+	err = a.s.Load(ctx, bodies, names)
 	a.mu.Unlock()
+	if err != nil {
+		return 0, err
+	}
 	if err := a.render(); err != nil {
 		return 0, err
 	}
-	return len(items), nil
+	return len(bodies), nil
 }
 
 // bytesFromJS copies a Uint8Array into Go memory, refusing one longer than limit
@@ -209,14 +191,18 @@ func (a *app) promise(fn func() (js.Value, error)) js.Value {
 // loadPromise is the JS-facing load: Uint8Array in, {bodies} out.
 func (a *app) loadPromise(args []js.Value) js.Value {
 	return a.promise(func() (js.Value, error) {
-		if len(args) != 1 {
-			return js.Undefined(), fmt.Errorf("load takes one argument")
+		if len(args) < 1 || len(args) > 2 {
+			return js.Undefined(), fmt.Errorf("load takes bytes and an optional name")
 		}
 		data, err := bytesFromJS(args[0], load.DefaultLimits().MaxInputBytes)
 		if err != nil {
 			return js.Undefined(), err
 		}
-		n, err := a.loadBytes(data)
+		name := ""
+		if len(args) > 1 && args[1].Type() == js.TypeString {
+			name = args[1].String()
+		}
+		n, err := a.loadBytes(data, name)
 		if err != nil {
 			return js.Undefined(), err
 		}
@@ -230,6 +216,8 @@ func (a *app) loadPromise(args []js.Value) js.Value {
 func (a *app) install() {
 	api := js.Global().Get("Object").New()
 	api.Set("load", a.callbackValue(func(_ js.Value, args []js.Value) any { return a.loadPromise(args) }))
+	api.Set("run", a.callbackValue(func(_ js.Value, args []js.Value) any { return a.run(args) }))
+	api.Set("state", a.callbackValue(func(js.Value, []js.Value) any { return a.stateJSON() }))
 	js.Global().Set("decadViewer", api)
 
 	opts := js.Global().Get("Object").New()
@@ -238,13 +226,52 @@ func (a *app) install() {
 		target.Call("addEventListener", name, a.callback(func(_ js.Value, args []js.Value) { fn(args[0]) }), opts)
 	}
 	win := js.Global()
-	listen(a.canvas, "pointerdown", a.onPointerDown)
-	listen(a.canvas, "pointermove", a.onPointerMove)
-	listen(a.canvas, "pointerup", a.onPointerUp)
-	listen(a.canvas, "pointercancel", a.onPointerUp)
+	for name, kind := range map[string]session.PointerKind{
+		"pointerdown": session.PointerDown, "pointermove": session.PointerMove,
+		"pointerup": session.PointerUp, "pointercancel": session.PointerCancel,
+	} {
+		listen(a.canvas, name, func(ev js.Value) { a.onPointer(kind, ev) })
+	}
 	listen(a.canvas, "wheel", a.onWheel)
 	listen(a.canvas, "contextmenu", func(ev js.Value) { ev.Call("preventDefault") })
+	listen(win, "keydown", a.onKey)
 	listen(win, "resize", func(js.Value) { a.schedule() })
+}
+
+// run is the JS-facing command bridge: run(name, arg) returns {result} or
+// {error}, where result is the command's JSON text.
+func (a *app) run(args []js.Value) js.Value {
+	out := js.Global().Get("Object").New()
+	if len(args) < 1 || args[0].Type() != js.TypeString {
+		out.Set("error", "run takes a command name and an optional argument")
+		return out
+	}
+	arg := ""
+	if len(args) > 1 && args[1].Type() == js.TypeString {
+		arg = args[1].String()
+	}
+	a.mu.Lock()
+	a.s.SetViewport(a.viewport())
+	res, err := a.s.Command(args[0].String(), arg)
+	a.mu.Unlock()
+	a.schedule()
+	if err != nil {
+		out.Set("error", err.Error())
+		return out
+	}
+	out.Set("result", res)
+	return out
+}
+
+// stateJSON returns the session snapshot as JSON text.
+func (a *app) stateJSON() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	text, err := a.s.StateJSON()
+	if err != nil {
+		return `{"error":` + fmt.Sprintf("%q", err.Error()) + `}`
+	}
+	return text
 }
 
 // callbackValue is like callback for a function that returns a value to JS.
@@ -260,58 +287,95 @@ func (a *app) callbackValue(fn func(this js.Value, args []js.Value) any) js.Func
 	})
 }
 
-// framebufferPoint converts a pointer event's CSS position to framebuffer
-// pixels: the one coordinate conversion the presentation layer owns.
-func framebufferPoint(ev js.Value) (x, y float64) {
-	ratio := dpr()
-	return ev.Get("clientX").Float() * ratio, ev.Get("clientY").Float() * ratio
-}
-
-func (a *app) onPointerDown(ev js.Value) {
-	a.dragging = true
-	// Shift, or any button but the primary one, pans.
-	a.panning = ev.Get("shiftKey").Bool() || ev.Get("button").Int() != 0
-	a.lastX, a.lastY = framebufferPoint(ev)
-	a.canvas.Call("setPointerCapture", ev.Get("pointerId"))
-	ev.Call("preventDefault")
-}
-
-func (a *app) onPointerMove(ev js.Value) {
-	if !a.dragging {
-		return
+// canvasPoint converts a pointer event's position to framebuffer pixels of the
+// canvas, the one coordinate conversion the presentation layer owns: the
+// offset from the canvas's CSS box, scaled by the framebuffer to box ratio.
+func (a *app) canvasPoint(ev js.Value) (x, y float64) {
+	rect := a.canvas.Call("getBoundingClientRect")
+	w, h := rect.Get("width").Float(), rect.Get("height").Float()
+	if !(w > 0) || !(h > 0) {
+		return 0, 0
 	}
-	x, y := framebufferPoint(ev)
-	kind := scene.EventOrbit
-	if a.panning {
-		kind = scene.EventPan
-	}
-	a.apply(scene.Event{Kind: kind, DX: x - a.lastX, DY: y - a.lastY})
-	a.lastX, a.lastY = x, y
+	sx := float64(a.canvas.Get("width").Int()) / w
+	sy := float64(a.canvas.Get("height").Int()) / h
+	return (ev.Get("clientX").Float() - rect.Get("left").Float()) * sx,
+		(ev.Get("clientY").Float() - rect.Get("top").Float()) * sy
 }
 
-func (a *app) onPointerUp(js.Value) { a.dragging = false }
+func mods(ev js.Value) session.Mods {
+	return session.Mods{
+		Shift: ev.Get("shiftKey").Bool(), Ctrl: ev.Get("ctrlKey").Bool(),
+		Alt: ev.Get("altKey").Bool(), Meta: ev.Get("metaKey").Bool(),
+	}
+}
+
+func (a *app) onPointer(kind session.PointerKind, ev js.Value) {
+	x, y := a.canvasPoint(ev)
+	pe := session.PointerEvent{
+		Kind: kind, ID: ev.Get("pointerId").Int(), Touch: ev.Get("pointerType").String() == "touch",
+		X: x, Y: y, Button: ev.Get("button").Int(), Mods: mods(ev),
+	}
+	switch kind {
+	case session.PointerDown:
+		a.canvas.Call("setPointerCapture", ev.Get("pointerId"))
+		ev.Call("preventDefault")
+	case session.PointerMove, session.PointerUp, session.PointerCancel:
+	}
+	a.mu.Lock()
+	a.s.SetViewport(a.viewport())
+	changed := a.s.Pointer(pe)
+	a.mu.Unlock()
+	if changed {
+		a.schedule()
+	}
+}
 
 func (a *app) onWheel(ev js.Value) {
-	delta := ev.Get("deltaY").Float()
-	// deltaMode 1 counts lines and 2 counts pages; convert both to pixels.
-	switch ev.Get("deltaMode").Int() {
-	case 1:
-		delta *= lineHeightPx
-	case 2:
-		delta *= pageHeightPx
+	x, y := a.canvasPoint(ev)
+	we := session.WheelEvent{
+		X: x, Y: y, DX: ev.Get("deltaX").Float(), DY: ev.Get("deltaY").Float(),
+		Mode: session.WheelMode(ev.Get("deltaMode").Int()), Mods: mods(ev),
 	}
-	a.apply(scene.Event{Kind: scene.EventZoom, DX: 0, DY: delta})
+	we.PixelScale = a.canvasScale()
+	a.mu.Lock()
+	a.s.SetViewport(a.viewport())
+	a.s.Wheel(we)
+	a.mu.Unlock()
+	a.schedule()
 	ev.Call("preventDefault")
 }
 
-const (
-	lineHeightPx = 16
-	pageHeightPx = 800
-)
+// canvasScale returns the framebuffer pixels per CSS pixel of the canvas.
+func (a *app) canvasScale() float64 {
+	w := a.canvas.Call("getBoundingClientRect").Get("width").Float()
+	if !(w > 0) {
+		return 1
+	}
+	return float64(a.canvas.Get("width").Int()) / w
+}
 
-func (a *app) apply(ev scene.Event) {
+// editable reports whether a key event's target takes text input.
+func editable(target js.Value) bool {
+	if !target.Truthy() {
+		return false
+	}
+	switch target.Get("tagName").String() {
+	case "INPUT", "TEXTAREA", "SELECT":
+		return true
+	}
+	return target.Get("isContentEditable").Bool()
+}
+
+func (a *app) onKey(ev js.Value) {
+	if editable(ev.Get("target")) {
+		return
+	}
 	a.mu.Lock()
-	a.sc.Apply(ev, a.viewport())
+	a.s.SetViewport(a.viewport())
+	handled := a.s.Key(session.KeyEvent{Key: ev.Get("key").String(), Mods: mods(ev)})
 	a.mu.Unlock()
-	a.schedule()
+	if handled {
+		ev.Call("preventDefault")
+		a.schedule()
+	}
 }

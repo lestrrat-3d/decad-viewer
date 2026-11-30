@@ -9,8 +9,14 @@ rendering or UI dependencies.
 ## Status
 
 The viewer loads binary body frames written by decad's `bodywire.Write`, and STEP files written by decad's
-`export.STEP`, and shows them in a browser with WebGL2: orbit, pan and zoom. It has no picking, sections or
-measuring.
+`export.STEP`, and shows them in a browser with WebGL2. It has no picking, sections or measuring.
+
+Controls:
+
+- Drag orbits. Shift-drag, middle-drag or right-drag pans. The wheel zooms about the cursor.
+- Touch: one finger orbits, two fingers pinch-zoom and pan. Trackpad: two-finger scroll pans, pinch zooms.
+- Keys: 1 to 7 front, back, left, right, top, bottom, iso. F or Home fits. P toggles perspective and orthographic.
+  Arrows orbit, shift plus arrows pan, plus and minus zoom.
 
 To try it, from the repository root:
 
