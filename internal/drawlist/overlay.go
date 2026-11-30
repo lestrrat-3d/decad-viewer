@@ -21,6 +21,9 @@ type Overlay struct {
 	vertexBuffer int
 	vertices     Buffer
 	indices      Buffer
+	// own is the plane an outline lies in, or nil. The overlay is clipped by
+	// every other plane but not by this one, which it lies on.
+	own *Section
 }
 
 // thickStride is position, the other end and the side sign, as floats.
@@ -122,6 +125,41 @@ func NewSegmentOverlay(segments [][2]r3.Vec, colour [4]float32, width float32, o
 	c.Uniforms.BackColor = colour
 	c.Uniforms.Width = width
 	return o
+}
+
+// SectionOutlineColor is the colour of a section's outline: the cap colour
+// mixed three quarters toward white, so it reads on the cap.
+var SectionOutlineColor = [4]float32{
+	CapColor[0]*0.25 + 0.75, CapColor[1]*0.25 + 0.75, CapColor[2]*0.25 + 0.75, 1,
+}
+
+// SectionOutlineWidthPx is the width of a section outline in pixels.
+const SectionOutlineWidthPx = 2
+
+// NewOutlineOverlay returns an overlay of the outline segments of a section
+// whose plane has the given normal (either sign) and offset D. It is clipped by
+// every section plane except that one, and tests depth with a small offset so it
+// shows on the cap it lies in. It returns nil for an empty list.
+func NewOutlineOverlay(segments [][2]r3.Vec, plane Section) *Overlay {
+	o := NewSegmentOverlay(segments, SectionOutlineColor, SectionOutlineWidthPx, false)
+	if o == nil {
+		return nil
+	}
+	o.call.State.PolygonOffset = true
+	o.call.State.OffsetFactor, o.call.State.OffsetUnits = -2, -2
+	own := plane
+	o.own = &own
+	return o
+}
+
+// onPlane reports whether p is the plane the outline lies in, with either
+// orientation.
+func (o *Overlay) onPlane(p Section) bool {
+	if o.own == nil {
+		return false
+	}
+	return (p.Normal == o.own.Normal && p.D == o.own.D) ||
+		(p.Normal == o.own.Normal.Scale(-1) && p.D == -o.own.D)
 }
 
 func finiteVec(v r3.Vec) bool {

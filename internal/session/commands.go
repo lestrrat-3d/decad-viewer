@@ -242,10 +242,12 @@ type State struct {
 	Selection  []SelectionInfo `json:"selection"`
 	Section    SectionInfo     `json:"section"`
 	Planes     PlanesInfo      `json:"sectionPlanes"`
-	Explode    ExplodeInfo     `json:"explode"`
-	Measure    MeasureInfo     `json:"measure"`
-	Readouts   []Readout       `json:"readouts"`
-	History    HistoryInfo     `json:"history"`
+	// SectionReadings is the cut of each visible solid body by each plane.
+	SectionReadings []SectionReading `json:"sectionReadings"`
+	Explode         ExplodeInfo      `json:"explode"`
+	Measure         MeasureInfo      `json:"measure"`
+	Readouts        []Readout        `json:"readouts"`
+	History         HistoryInfo      `json:"history"`
 }
 
 // State returns a snapshot of the session for the page.
@@ -253,7 +255,7 @@ func (s *Session) State() State {
 	st := State{
 		Bodies: make([]BodyInfo, 0, len(s.bodies)), Projection: "persp", PickMode: s.mode.String(),
 		Display: DisplayName(s.display), Background: HexColor(s.background),
-		Selection: make([]SelectionInfo, 0, len(s.selection)), Section: s.sectionInfo(), Planes: s.planesInfo(), Explode: s.explodeInfo(),
+		Selection: make([]SelectionInfo, 0, len(s.selection)), Section: s.sectionInfo(), Planes: s.planesInfo(), SectionReadings: s.sectionReadings(), Explode: s.explodeInfo(),
 		Measure: s.measureInfo(), Readouts: s.readouts(), History: s.historyInfo(),
 	}
 	for _, sel := range s.selection {

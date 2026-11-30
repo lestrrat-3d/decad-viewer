@@ -427,7 +427,11 @@ func (b *Builder) BuildStyled(cam scene.Camera, vp scene.Viewport, style Style, 
 		if c.Item >= 0 {
 			origin = b.items[c.Item].Mesh.Origin.Add(style.offset(c.Item))
 		}
-		emitAt(2, c, c.Uniforms.Color, origin, planes)
+		clips := planes
+		if o.own != nil {
+			clips = slices.DeleteFunc(slices.Clone(planes), o.onPlane)
+		}
+		emitAt(2, c, c.Uniforms.Color, origin, clips)
 	}
 	return list
 }
