@@ -23,7 +23,8 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 
 - Input: files of one or more concatenated `DCS1`, `DCS2` or `DCS3` frames, where a frame holds one body, or one STEP
   file that decad wrote, which holds one body.
-- Output: an interactive WebGL2 view with orbit, pan and zoom.
+- Output: an interactive WebGL2 view with orbit, pan, zoom to the cursor, standard views, fit, keyboard shortcuts,
+  and touch and trackpad gestures.
 - Not included: picking, sections, measuring, selection, saving.
 - Input that starts with neither a frame magic nor the STEP header is `load.ErrMalformed`. A STEP assembly or a STEP
   surface decad's reader does not support is `decad.ErrUnsupported`.
@@ -36,6 +37,7 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 | `internal/scene` | L2 | camera, matrices, fit-to-bounds, input events to camera changes |
 | `internal/meshprep` | L3 | `decad.MeshBody` to recentred float32 positions, normals, indices, edge segments |
 | `internal/drawlist` | L4 | camera and prepared meshes to a plain-value draw list |
+| `internal/session` | above L4 | loaded bodies, scene, input gestures, shortcuts and commands; the one owner of viewer state |
 | `internal/present/webgl` | L5 | executes a draw list on a WebGL2 context |
 | `internal/present/guard` | L5 | recovers panics from JS callbacks and counts them; all GOOS |
 | `cmd/decad-viewer` | L5 | wasm program: canvas, DOM events, file input, render loop |
@@ -45,24 +47,27 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 | `internal/fixture`, `internal/vtest` | test support | producer fixtures, corpus, bounded comparison helpers |
 | `_e2e` | browser tests | nested module, headless Chrome |
 
-L1 to L4 import no `syscall/js` and no cgo. Imports point down the table only: `drawlist` imports `scene` and
-`meshprep`; `meshprep` imports `load` for `load.ErrLimit`; `scene` imports nothing from the viewer.
+L1 to L4 and `session` import no `syscall/js` and no cgo. Imports point down the table only: `session` imports
+`load`, `meshprep`, `scene` and `drawlist`; `drawlist` imports `scene` and `meshprep`; `meshprep` imports `load` for
+`load.ErrLimit`; `scene` imports nothing from the viewer.
 
 ## Data flow
 
 ```
-bytes --load.Decode--> []load.Body --meshprep.Prepare--> []*meshprep.Mesh --drawlist.NewBuilder--> Builder
-                                                                                                       |
-DOM events --scene.Scene.Apply--> scene.Scene ------------------------------Builder.Build--> drawlist.DrawList
-                                                                                                       |
-                                                                                           webgl.Renderer.Draw
+bytes --load.Decode--> []load.Body --Session.Load (meshprep.Prepare, scene.Fit, drawlist.NewBuilder)--> Session
+                                                                                                          |
+DOM events --Session.Pointer, Wheel, Key, Command--> scene.Scene (camera)                                 |
+                                                                                    Session.Frame --> drawlist.DrawList
+                                                                                                          |
+                                                                                              webgl.Renderer.Draw
 ```
 
 1. L5 hands the file bytes to `load.Decode`. Decode returns every body or none.
-2. L5 calls `meshprep.Prepare` once per body, then `scene.Fit` on the union of the body bounds and
-   `drawlist.NewBuilder` on the meshes. These replace the shown scene together.
-3. On each frame L5 calls `Builder.Build` with the camera and the framebuffer size, then `Renderer.Draw`.
-4. A DOM event becomes a `scene.Event`; `Scene.Apply` changes the camera; L5 requests a new frame.
+2. L5 calls `Session.Load`, which prepares every mesh, fits the camera to the union of the body bounds and lays out
+   the draw buffers. These replace the shown scene together.
+3. On each frame L5 sets the framebuffer size on the session, calls `Session.Frame` and then `Renderer.Draw`.
+4. A DOM event becomes a `session` event value in framebuffer pixels; the session changes the camera; L5 requests a
+   new frame. The page's buttons call `Session.Command`.
 
 A failed load leaves the previous meshes and camera in place.
 
@@ -88,9 +93,34 @@ A failed load leaves the previous meshes and camera in place.
 - `Camera.View()`, `Camera.Proj(aspect)`, `Camera.ViewProj(aspect)`, `Camera.ToPixel(point, Viewport)`.
 - `Scene{Bounds, Camera}` keeps the clip distances around the bounds. `Fit(Bounds, aspect, Projection) Scene`
   frames the bounding sphere; `Scene.SetCamera` replaces the camera and refreshes the clip distances.
-- `Scene.Apply(Event, Viewport)` maps drag and wheel events: orbit about world +Z, pan, zoom about the target.
+- `Scene.Apply(Event, Viewport)` maps drag and wheel events: orbit about world +Z, pan, zoom about the target, and
+  `EventZoomAt`, which zooms about the cursor pixel `Event.X, Event.Y`.
+- `Scene.ZoomAt(factor, x, y, vp)` keeps the point of the target plane under the cursor in place, orthographic or
+  perspective. A cursor more than four viewports from the centre is clamped.
+- `Scene.SetPreset(ViewPreset, aspect)` frames the whole scene from front, back, left, right, top, bottom or iso.
+  Front looks along +Y with +X right; top looks down -Z with +X right and +Y up.
+- `Scene.Fit(aspect)` and `Scene.FitBounds(Bounds, aspect)` reframe along the current view direction.
+  `Scene.SetProjection` switches projection and keeps the apparent size of the target plane.
+- `Camera.Ray(x, y, Viewport) (Ray, bool)` is the pixel's world ray, built from the basis and field of view
+  independently of the projection matrix.
 - Non-finite event values are ignored, event deltas are capped, and zoom stays between fixed fractions of the
   bounds radius. Elevation is clamped below the pole, so the basis stays orthonormal.
+
+### `internal/session`
+
+- `New()`, `SetViewport`, `Load(ctx, []load.Body, names)`, `Frame() drawlist.DrawList`, `Camera`, `SetCamera`,
+  `Bodies`, `State`. A failed `Load` leaves the previous scene and camera in place; a successful one keeps the
+  projection.
+- `Pointer(PointerEvent)`: one pointer orbits, or pans with shift or a non-primary button; two touches pinch-zoom
+  about their midpoint and pan with it. Positions are framebuffer pixels.
+- `Wheel(WheelEvent)`: ctrl plus wheel is a pinch and zooms about the cursor. A pixel-mode delta that has a horizontal
+  part, is fractional or is under 50 px is a trackpad scroll and pans. Other wheel events zoom about the cursor.
+  Deltas are CSS pixels and `PixelScale` converts a scroll pan to framebuffer pixels.
+- `Key(KeyEvent) bool`: 1 to 7 front, back, left, right, top, bottom, iso; f or Home fit; p toggles the projection;
+  arrows orbit 15 degrees, with shift they pan; plus and minus zoom about the centre. Keys held with ctrl, alt or meta
+  return false.
+- `Command(name, arg) (json, error)` runs `view`, `fit`, `projection` and `zoom`; `State` and `StateJSON` give the
+  page what it draws its panels from.
 
 ### `internal/meshprep`
 
@@ -130,9 +160,12 @@ A failed load leaves the previous meshes and camera in place.
 
 ### `cmd/decad-viewer`
 
-- Registers `globalThis.decadViewer.load(Uint8Array)` (frames or STEP), a promise for `{bodies}` that rejects with the error text.
+- Registers `globalThis.decadViewer.load(Uint8Array, name?)` (frames or STEP), a promise for `{bodies}` that rejects with
+  the error text, `decadViewer.run(name, arg)` returning `{result}` or `{error}`, and `decadViewer.state()` returning
+  the session state as JSON text.
 - A failed load leaves the previous meshes and camera in place.
-- Pointer drag orbits, shift-drag or a non-primary button pans, and the wheel zooms about the target.
+- It converts pointer, wheel and key events to session events and does nothing else with them. Pointer positions
+  are relative to the canvas and scaled to framebuffer pixels.
 
 ## Coordinates and units
 

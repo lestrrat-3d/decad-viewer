@@ -9,8 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// eventSize is one fuzz event: a kind byte and two float64 deltas.
-const eventSize = 17
+// eventSize is one fuzz event: a kind byte, two float64 deltas and a float64
+// cursor position.
+const eventSize = 33
 
 // decodeEvents turns bytes into events. The floats are taken bit-for-bit, so
 // NaN, infinities and huge values all occur.
@@ -18,9 +19,11 @@ func decodeEvents(data []byte) []scene.Event {
 	var out []scene.Event
 	for len(data) >= eventSize {
 		out = append(out, scene.Event{
-			Kind: scene.EventKind(data[0] % 3),
+			Kind: scene.EventKind(data[0] % 4),
 			DX:   math.Float64frombits(binary.LittleEndian.Uint64(data[1:])),
 			DY:   math.Float64frombits(binary.LittleEndian.Uint64(data[9:])),
+			X:    math.Float64frombits(binary.LittleEndian.Uint64(data[17:])),
+			Y:    math.Float64frombits(binary.LittleEndian.Uint64(data[25:])),
 		})
 		data = data[eventSize:]
 	}
@@ -28,10 +31,16 @@ func decodeEvents(data []byte) []scene.Event {
 }
 
 func encodeEvent(kind scene.EventKind, dx, dy float64) []byte {
+	return encodeEventAt(kind, dx, dy, 0, 0)
+}
+
+func encodeEventAt(kind scene.EventKind, dx, dy, x, y float64) []byte {
 	b := make([]byte, eventSize)
 	b[0] = byte(kind)
 	binary.LittleEndian.PutUint64(b[1:], math.Float64bits(dx))
 	binary.LittleEndian.PutUint64(b[9:], math.Float64bits(dy))
+	binary.LittleEndian.PutUint64(b[17:], math.Float64bits(x))
+	binary.LittleEndian.PutUint64(b[25:], math.Float64bits(y))
 	return b
 }
 
@@ -43,6 +52,9 @@ func FuzzCameraEvents(f *testing.F) {
 	f.Add(encodeEvent(scene.EventOrbit, 0, 1e9))
 	f.Add(encodeEvent(scene.EventPan, math.NaN(), 3))
 	f.Add(encodeEvent(scene.EventZoom, 0, math.Inf(1)))
+	f.Add(encodeEventAt(scene.EventZoomAt, 0, -256, 100, 50))
+	f.Add(encodeEventAt(scene.EventZoomAt, 0, 1e300, math.NaN(), math.Inf(-1)))
+	f.Add(append(encodeEventAt(scene.EventZoomAt, 0, -1<<30, 1e300, 2), encodeEvent(scene.EventOrbit, 3, 3)...))
 	f.Add(append(encodeEvent(scene.EventZoom, 0, -1<<30), encodeEvent(scene.EventOrbit, 1e300, 1e300)...))
 
 	vp := scene.Viewport{Width: 640, Height: 480}

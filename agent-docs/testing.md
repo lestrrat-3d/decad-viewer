@@ -125,8 +125,8 @@ STEP input goes through `decad.ReadSTEP`, which samples curves at its own fixed 
 Lands with `internal/scene`. Use exact arithmetic wherever the scene allows it (see "Floating point across
 platforms").
 
-The viewer has no picking, unproject or zoom-to-cursor. Rows for those apply when they exist. Zoom is about the
-target.
+The viewer has no picking. Rows for it apply when it exists. `Camera.Ray` is the unproject. The ortho zoom row's
+expected values are worked by hand from the formula, so the test does not use the code under test as its oracle.
 
 | Test class | Oracle | Catches |
 |---|---|---|
@@ -146,7 +146,26 @@ target.
 | Differential pick | accelerated vs brute force over 256 rays per fixture: same body, triangle and bit-equal hit parameter | acceleration structure bugs |
 | Tie-break | dyadic ray through a shared edge → lower triangle index | nondeterministic picks |
 | Determinism | same scene twice → identical matrices | hidden state, map order |
+| Zoom to cursor, perspective | after a zoom, the target-plane point under the cursor (by `Camera.Ray`) is unchanged within `vtest.Bound`, at the size limits too | zoom drifting off the cursor |
+| View presets | bounds with an exactly representable diagonal: eye offset and screen-right vector of each preset equal the hand-worked values | wrong axis, sign or handedness |
+| Fit, fit bounds, projection switch | direction kept; corners inside the viewport; the target plane keeps its screen size across a projection switch | model clipped after zoom; jump on switch |
+| Ray | top-down ortho: the ray through a pixel centre starts at the analytic point; ray points projected with `ToPixel` land on their pixel | half-pixel offset; unproject not inverting the projection |
 | `FuzzCameraEvents`, `FuzzPick` | see "Hostile input and fuzzing" | NaN propagation, panics |
+
+## Session contract: gestures and commands
+
+Lands with `internal/session`. Tests drive the session with event values, use fixture bodies and power-of-two
+cameras, and compute expected cameras by hand.
+
+| Test class | Oracle | Catches |
+|---|---|---|
+| Load | the camera targets the box centre exactly; a cancelled load leaves the camera and bodies unchanged | failed load disturbing the scene |
+| Mouse orbit and pan | azimuth changes by `-dx / 256` rad within `vtest.Bound`; a 16 px shift, middle or right drag moves the ortho target by exactly 2 mm | wrong axis, sign or scale |
+| Touch pinch | after both fingers move apart along their line, each finger still holds its starting world point and the half height is halved | content slipping under the fingers |
+| Wheel | mouse wheel in pixels, lines and ctrl-pinch give the exact zoom-to-cursor result; trackpad scroll pans by the delta times `PixelScale` | wheel kinds mixed up; wrong pan direction |
+| Keys | each shortcut gives its preset direction, fit, projection toggle, arrow step; ctrl, alt and meta chords return false | wrong binding; swallowed browser shortcuts |
+| Commands | each command equals its shortcut; unknown commands are `session.ErrCommand` and change nothing; `StateJSON` is exact | table disagreeing with shortcuts |
+| `FuzzSessionInput` | see "Hostile input and fuzzing" | NaN, gimbal flip, division by zero in gestures |
 
 ## L3 contract: mesh preparation
 
@@ -194,6 +213,7 @@ Lands with `internal/present/webgl`. Tests live in `_e2e/` and run in the `brows
 | `pixels()` | `{width, height, rgba: Uint8Array}`, rows top-down (the hook flips `readPixels` output) |
 | `lastPick()` | `{body: number, triangle: number}` or `null`; the viewer has no picking, so it is always `null` |
 | `panics()` | number of panics recovered since load |
+| `getView()` | the camera as JSON text, in the shape `setView` takes |
 | `rendererInfo()` | `UNMASKED_RENDERER_WEBGL` string |
 | `crash()` | `Promise` whose callback panics: rejects with the panic text and raises `panics()` by 1 |
 
@@ -212,6 +232,7 @@ evaluated in the test.
 | Edge overlay | some pixel in the 3×3 window on a projected box edge = edge colour | edge pass missing or hidden |
 | Guard recovers | `crash()` rejects with `panic: ` text; `panics()` = 1; the next `render()` is unchanged | a panic ending the page or going uncounted |
 | HiDPI framebuffer | `deviceScaleFactor` 2: frame is twice the CSS size; probes land on doubled positions | CSS px vs framebuffer px errors |
+| Pointer through DOM | CDP mouse drag, wheel at device scale 1 and 2, touch pinch and key presses → `getView()` equals the hand-worked camera; key 5 renders the top face colour at the centre | events lost between DOM and session; CSS px vs framebuffer px |
 | Pick through DOM (applies when picking exists) | CDP mouse click at a CSS point with `deviceScaleFactor` 2 → `lastPick()` = expected body | CSS px vs framebuffer px errors; DPR bugs |
 | Load failure | corrupt bytes → `load` rejects with L1's error text; a following `render()` still shows the previous scene; `panics()` = 0 | L1 errors lost in the JS bridge; a failed load clearing or corrupting the scene |
 
@@ -328,6 +349,7 @@ Fuzz targets:
 | `FuzzLoadSTEP` | `internal/load` | bytes; seeds = every `.step` in the corpus | same, with triangle limit via `decad.WithMaxMeshTriangles` | STEP parser panics, recursion |
 | `FuzzMeshPrep` | `internal/meshprep` | bytes → vertex and index arrays → `decad.NewMeshBody`; refusal ends the case | no panic; output invariants | prep panics on degenerate meshes |
 | `FuzzCameraEvents` | `internal/scene` | bytes → event sequence | camera finite; basis orthonormal within `vtest.Bound` | NaN propagation, gimbal flips |
+| `FuzzSessionInput` | `internal/session` | bytes → pointer, wheel and key events on both projections | camera finite; basis orthonormal within `vtest.Bound` for the sequence length | NaN propagation, gimbal flips, gesture state corruption |
 | `FuzzPick` | `internal/scene` | ray floats incl. NaN/Inf | no panic; any hit parameter finite and ≥ 0 | NaN hits |
 
 - `FuzzLoadWire` passes a small `Limits.MaxTriangles`. decad refuses a mesh past it before sampling, which bounds the
