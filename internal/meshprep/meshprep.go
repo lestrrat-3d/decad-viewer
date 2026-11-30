@@ -51,6 +51,23 @@ type Mesh struct {
 	EdgeSegments []float32
 	// Degenerate counts source triangles without area, which Prepare drops.
 	Degenerate int
+	// TriFace is the face id of each output triangle. A face is a connected
+	// set of triangles that meet across edges at less than the crease angle,
+	// so a box has 6 faces and a cylinder wall is one face. The mesh has no
+	// source faces: a tangent fillet merges with its neighbours. Face ids run
+	// from 0 in order of each face's first triangle.
+	TriFace []int32
+	// Faces is the number of faces.
+	Faces int
+	// EdgeChain is the chain id of each feature edge segment, in segment
+	// order. A chain is a run of segments that continue each other at
+	// vertices where exactly two feature edges meet and the direction turns by
+	// less than 60 degrees, so a box edge is one chain and a circle's rim is one
+	// closed chain. Chain ids run from 0 in order of each chain's first
+	// segment.
+	EdgeChain []int32
+	// Chains is the number of chains.
+	Chains int
 }
 
 // Prepare builds the GPU arrays for m. ctx and m must not be nil. A mesh with
@@ -67,6 +84,7 @@ func Prepare(ctx context.Context, m *decad.MeshBody, opt Options) (*Mesh, error)
 	out := &Mesh{
 		Origin: box.Min.Add(box.Max).Scale(0.5), Min: box.Min, Max: box.Max,
 		Positions: nil, Normals: nil, Indices: nil, EdgeSegments: nil, Degenerate: 0,
+		TriFace: nil, Faces: 0, EdgeChain: nil, Chains: 0,
 	}
 	if err := checkRange(box.Min, box.Max, out.Origin); err != nil {
 		return nil, err
@@ -229,7 +247,9 @@ type edge struct {
 	tri    int32
 }
 
-// buildEdges fills EdgeSegments.
+// buildEdges fills EdgeSegments, EdgeChain, TriFace and Faces. Triangles that
+// share a smooth edge belong to one face; feature edges that continue each
+// other belong to one chain.
 func (m *Mesh) buildEdges(verts []r3.Vec, tris [][3]int, faces []face, cosCrease float64) {
 	edges := make([]edge, 0, 3*(len(tris)-m.Degenerate))
 	for i, t := range tris {
@@ -250,6 +270,8 @@ func (m *Mesh) buildEdges(verts []r3.Vec, tris [][3]int, faces []face, cosCrease
 		}
 		return int(a.tri) - int(b.tri)
 	})
+	faceSets := newDisjointSet(len(tris))
+	var featureEdges [][2]int32
 	for i := 0; i < len(edges); {
 		j := i + 1
 		for j < len(edges) && edges[j].lo == edges[i].lo && edges[j].hi == edges[i].hi {
@@ -258,11 +280,127 @@ func (m *Mesh) buildEdges(verts []r3.Vec, tris [][3]int, faces []face, cosCrease
 		run := edges[i:j]
 		i = j
 		if len(run) == 2 && faces[run[0].tri].unit.Dot(faces[run[1].tri].unit) >= cosCrease {
+			faceSets.union(int(run[0].tri), int(run[1].tri))
 			continue
 		}
+		featureEdges = append(featureEdges, [2]int32{run[0].lo, run[0].hi})
 		for _, v := range [2]int32{run[0].lo, run[0].hi} {
 			local := verts[v].Sub(m.Origin)
 			m.EdgeSegments = append(m.EdgeSegments, float32(local.X), float32(local.Y), float32(local.Z))
 		}
 	}
+	m.assignFaces(faceSets, faces)
+	m.assignChains(verts, featureEdges)
+}
+
+// assignFaces numbers the faces in order of each face's first output triangle.
+func (m *Mesh) assignFaces(sets *disjointSet, faces []face) {
+	ids := map[int]int32{}
+	m.TriFace = make([]int32, 0, len(m.Indices)/3)
+	for i := range faces {
+		if !faces[i].ok {
+			continue
+		}
+		root := sets.find(i)
+		id, ok := ids[root]
+		if !ok {
+			id = int32(len(ids))
+			ids[root] = id
+		}
+		m.TriFace = append(m.TriFace, id)
+	}
+	m.Faces = len(ids)
+}
+
+// assignChains numbers the feature edge chains. Two segments continue each
+// other at a vertex that exactly two feature edges share, when the direction
+// turns by less than chainTurn.
+func (m *Mesh) assignChains(verts []r3.Vec, feature [][2]int32) {
+	sets := newDisjointSet(len(feature))
+	// at[v] holds the feature edges at vertex v, up to three, since only a
+	// count of exactly two matters.
+	type incident struct {
+		n   int
+		ids [2]int32
+	}
+	at := map[int32]*incident{}
+	for k, e := range feature {
+		for _, v := range e {
+			in := at[v]
+			if in == nil {
+				in = new(incident)
+				at[v] = in
+			}
+			if in.n < 2 {
+				in.ids[in.n] = int32(k)
+			}
+			in.n++
+		}
+	}
+	cosTurn := math.Cos(chainTurn)
+	for v, in := range at {
+		if in.n != 2 {
+			continue
+		}
+		d0, ok0 := edgeDirAway(verts, feature[in.ids[0]], v)
+		d1, ok1 := edgeDirAway(verts, feature[in.ids[1]], v)
+		// Continuing edges leave the vertex in opposite directions.
+		if ok0 && ok1 && -d0.Dot(d1) >= cosTurn {
+			sets.union(int(in.ids[0]), int(in.ids[1]))
+		}
+	}
+	ids := map[int]int32{}
+	m.EdgeChain = make([]int32, len(feature))
+	for k := range feature {
+		root := sets.find(k)
+		id, ok := ids[root]
+		if !ok {
+			id = int32(len(ids))
+			ids[root] = id
+		}
+		m.EdgeChain[k] = id
+	}
+	m.Chains = len(ids)
+}
+
+// chainTurn is the largest direction change at a vertex that still joins two
+// feature edges into one chain: a hexagon's corners join, a box corner does not.
+const chainTurn = math.Pi / 3
+
+// edgeDirAway returns the unit direction of the edge e leaving its vertex v.
+func edgeDirAway(verts []r3.Vec, e [2]int32, v int32) (r3.Vec, bool) {
+	other := e[0]
+	if other == v {
+		other = e[1]
+	}
+	return verts[other].Sub(verts[v]).Normalize()
+}
+
+// disjointSet is a union-find over 0..n-1.
+type disjointSet struct{ parent []int32 }
+
+func newDisjointSet(n int) *disjointSet {
+	p := make([]int32, n)
+	for i := range p {
+		p[i] = int32(i)
+	}
+	return &disjointSet{parent: p}
+}
+
+func (d *disjointSet) find(i int) int {
+	for int(d.parent[i]) != i {
+		d.parent[i] = d.parent[d.parent[i]]
+		i = int(d.parent[i])
+	}
+	return i
+}
+
+// union joins the sets of a and b under the smaller root, so ids do not depend
+// on the order of unions.
+func (d *disjointSet) union(a, b int) {
+	ra, rb := d.find(a), d.find(b)
+	if ra == rb {
+		return
+	}
+	d.parent[max(ra, rb)] = int32(min(ra, rb))
 }

@@ -39,7 +39,15 @@ var (
 	SheetBackColor = [4]float32{0.875, 0.5, 0.25, 1}
 	// EdgeColor is the colour of feature edge lines.
 	EdgeColor = [4]float32{0.125, 0.125, 0.125, 1}
+	// SelectColor tints selected faces and bodies and colours selected edges.
+	// A face or body overlay blends it at its alpha over the shaded surface.
+	SelectColor = [4]float32{1, 0.75, 0.25, 0.5}
+	// HoverColor is SelectColor's counterpart for the item under the cursor.
+	HoverColor = [4]float32{0.5, 1, 1, 0.25}
 )
+
+// HighlightWidthPx is the width in pixels of a highlighted edge.
+const HighlightWidthPx = 4
 
 // LightDir is the unit direction from the surface toward the light, in view
 // space: up, right and toward the viewer.
@@ -85,8 +93,10 @@ type Program uint8
 const (
 	// ProgramSurface shades triangles with the model above.
 	ProgramSurface Program = iota
-	// ProgramLine draws flat-coloured lines.
+	// ProgramLine draws flat-coloured lines, or flat-coloured triangles.
 	ProgramLine
+	// ProgramThickLine draws line segments of a width in pixels as quads.
+	ProgramThickLine
 )
 
 // Mode is the primitive type.
@@ -97,6 +107,8 @@ const (
 	Triangles Mode = iota
 	// Lines draws non-indexed line segments, two vertices each.
 	Lines
+	// TriangleList draws non-indexed triangles, three vertices each.
+	TriangleList
 )
 
 // State is the pipeline state of one draw call.
@@ -112,6 +124,9 @@ type State struct {
 	PolygonOffset bool
 	OffsetFactor  float32
 	OffsetUnits   float32
+	// Overlay blends the call's colour over what is drawn, tests depth with
+	// less-or-equal and does not write depth.
+	Overlay bool
 }
 
 // Uniforms are the per-call shader inputs.
@@ -130,6 +145,10 @@ type Uniforms struct {
 	BackColor [4]float32
 	// Ambient and Diffuse are the shading model's factors.
 	Ambient, Diffuse float32
+	// Viewport is the framebuffer size in pixels and Width the line width in
+	// pixels; only ProgramThickLine reads them.
+	Viewport [2]float32
+	Width    float32
 }
 
 // Call is one draw.
@@ -141,8 +160,11 @@ type Call struct {
 	// VertexBuffer indexes DrawList.Buffers.
 	VertexBuffer int
 	// PositionOffset, NormalOffset and Stride are in bytes. A line call has no
-	// normals: NormalOffset is -1.
+	// normals: NormalOffset is -1. OtherOffset and SideOffset locate the other
+	// end of the segment and the side sign of a thick line vertex, and are -1
+	// for every other call.
 	PositionOffset, NormalOffset, Stride int
+	OtherOffset, SideOffset              int
 	// IndexBuffer indexes DrawList.Buffers, or is -1 for a non-indexed draw.
 	IndexBuffer int
 	// IndexOffset is in bytes.
@@ -170,6 +192,8 @@ type DrawList struct {
 const (
 	PassSurfaces = "surfaces"
 	PassEdges    = "edges"
+	// PassOverlays holds highlights, drawn after the edges.
+	PassOverlays = "overlays"
 )
 
 const (
@@ -189,18 +213,25 @@ type Builder struct {
 	// their matrices zero.
 	surfaces, edges []Call
 	items           []Item
+	// vertexBuffer is the index in buffers of each item's surface vertex
+	// buffer, or -1 for an item without triangles.
+	vertexBuffer []int
 }
 
 // NewBuilder lays out the buffers and calls for items. Items with a nil Mesh
 // are skipped.
 func NewBuilder(items []Item) *Builder {
-	b := &Builder{buffers: nil, surfaces: nil, edges: nil, items: slices.Clone(items)}
+	b := &Builder{
+		buffers: nil, surfaces: nil, edges: nil, items: slices.Clone(items), vertexBuffer: make([]int, len(items)),
+	}
 	for i, item := range items {
+		b.vertexBuffer[i] = -1
 		if item.Mesh == nil {
 			continue
 		}
 		if len(item.Mesh.Indices) > 0 {
 			vb := len(b.buffers)
+			b.vertexBuffer[i] = vb
 			b.buffers = append(b.buffers,
 				Buffer{Target: ArrayBuffer, Data: interleave(item.Mesh.Positions, item.Mesh.Normals)},
 				Buffer{Target: ElementArrayBuffer, Data: indexBytes(item.Mesh.Indices)})
@@ -217,7 +248,7 @@ func NewBuilder(items []Item) *Builder {
 
 // Build returns the draw list for the builder's items seen through cam on a
 // viewport vp.
-func (b *Builder) Build(cam scene.Camera, vp scene.Viewport) DrawList {
+func (b *Builder) Build(cam scene.Camera, vp scene.Viewport, overlays ...*Overlay) DrawList {
 	viewProj := cam.ViewProj(vp.Aspect())
 	view := cam.View()
 	fill := func(calls []Call) []Call {
@@ -225,17 +256,39 @@ func (b *Builder) Build(cam scene.Camera, vp scene.Viewport) DrawList {
 		for i := range out {
 			model := scene.Translation(b.items[out[i].Item].Mesh.Origin)
 			out[i].Uniforms = uniforms(viewProj.Mul(model), view.Mul(model), out[i].Uniforms)
+			out[i].Uniforms.Viewport = [2]float32{float32(vp.Width), float32(vp.Height)}
 		}
 		return out
 	}
-	return DrawList{
+	list := DrawList{
 		ClearColor: ClearColor,
 		Buffers:    b.buffers,
 		Passes: []Pass{
 			{Name: PassSurfaces, Calls: fill(b.surfaces)},
 			{Name: PassEdges, Calls: fill(b.edges)},
+			{Name: PassOverlays, Calls: nil},
 		},
 	}
+	if len(overlays) > 0 {
+		list.Buffers = slices.Clone(b.buffers)
+	}
+	for _, o := range overlays {
+		c := o.call
+		c.VertexBuffer = o.vertexBuffer
+		if c.VertexBuffer < 0 {
+			c.VertexBuffer = len(list.Buffers)
+			list.Buffers = append(list.Buffers, o.vertices)
+		}
+		if o.indices.Data != nil {
+			c.IndexBuffer = len(list.Buffers)
+			list.Buffers = append(list.Buffers, o.indices)
+		}
+		model := scene.Translation(b.items[c.Item].Mesh.Origin)
+		c.Uniforms = uniforms(viewProj.Mul(model), view.Mul(model), c.Uniforms)
+		c.Uniforms.Viewport = [2]float32{float32(vp.Width), float32(vp.Height)}
+		list.Passes[2].Calls = append(list.Passes[2].Calls, c)
+	}
+	return list
 }
 
 // Build returns the draw list for items seen through cam on a viewport vp. It
@@ -248,12 +301,13 @@ func surfaceCall(item Item, index, vertexBuffer int) Call {
 	var c Call
 	c.State = State{
 		Program: ProgramSurface, CullBack: !item.Sheet, TwoSided: item.Sheet, DepthTest: true,
-		PolygonOffset: true, OffsetFactor: offsetFactor, OffsetUnits: offsetUnits,
+		PolygonOffset: true, OffsetFactor: offsetFactor, OffsetUnits: offsetUnits, Overlay: false,
 	}
 	c.Mode = Triangles
 	c.Item = index
 	c.VertexBuffer = vertexBuffer
 	c.PositionOffset, c.NormalOffset, c.Stride = 0, 3*float32Size, surfaceStride
+	c.OtherOffset, c.SideOffset = -1, -1
 	c.IndexBuffer = vertexBuffer + 1
 	c.IndexOffset = 0
 	c.Count = len(item.Mesh.Indices)
@@ -266,12 +320,13 @@ func edgeCall(item Item, index, vertexBuffer int) Call {
 	var c Call
 	c.State = State{
 		Program: ProgramLine, CullBack: false, TwoSided: false, DepthTest: true,
-		PolygonOffset: false, OffsetFactor: 0, OffsetUnits: 0,
+		PolygonOffset: false, OffsetFactor: 0, OffsetUnits: 0, Overlay: false,
 	}
 	c.Mode = Lines
 	c.Item = index
 	c.VertexBuffer = vertexBuffer
 	c.PositionOffset, c.NormalOffset, c.Stride = 0, -1, lineStride
+	c.OtherOffset, c.SideOffset = -1, -1
 	c.IndexBuffer = -1
 	c.IndexOffset = 0
 	c.Count = len(item.Mesh.EdgeSegments) / 3

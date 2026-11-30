@@ -107,8 +107,8 @@ func TestMouseOrbit(t *testing.T) {
 	require.InDelta(t, want, math.Atan2(off1.Y, off1.X), vtest.Bound(4, 64))
 	require.InDelta(t, off0.Len(), off1.Len(), vtest.Bound(off0.Len(), 64))
 
-	// After the release a move changes nothing.
-	require.False(t, s.Pointer(mouseEv(session.PointerMove, 1, 10, 10)))
+	// After the release a move is a hover and changes no camera.
+	s.Pointer(mouseEv(session.PointerMove, 1, 10, 10))
 	require.Equal(t, c1, s.Camera())
 }
 
@@ -352,5 +352,5 @@ func TestCommands(t *testing.T) {
 	js, err := s.StateJSON()
 	require.NoError(t, err)
 	require.JSONEq(t, `{"bodies":[{"name":"box","sheet":false,"format":"DCS1","chordMM":0.1,"triangles":12}],`+
-		`"projection":"persp"}`, js)
+		`"projection":"persp","pickMode":"auto","selection":[]}`, js)
 }

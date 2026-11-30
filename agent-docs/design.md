@@ -24,8 +24,11 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 - Input: files of one or more concatenated `DCS1`, `DCS2` or `DCS3` frames, where a frame holds one body, or one STEP
   file that decad wrote, which holds one body.
 - Output: an interactive WebGL2 view with orbit, pan, zoom to the cursor, standard views, fit, keyboard shortcuts,
-  and touch and trackpad gestures.
-- Not included: picking, sections, measuring, selection, saving.
+  and touch and trackpad gestures; picking of bodies, faces and feature edges with hover, selection, highlight and
+  a selection list.
+- Not included: sections, measuring, saving.
+- A mesh has no source faces. A face is a connected set of triangles that meet at less than the crease angle, so a
+  tangent fillet merges with its neighbours; an edge is a chain of feature segments (see `meshprep`).
 - Input that starts with neither a frame magic nor the STEP header is `load.ErrMalformed`. A STEP assembly or a STEP
   surface decad's reader does not support is `decad.ErrUnsupported`.
 
@@ -35,6 +38,7 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 |---|---|---|
 | `internal/load` | L1 | splits frames, enforces limits, calls `bodywire.Read` and `Tessellate` |
 | `internal/scene` | L2 | camera, matrices, fit-to-bounds, input events to camera changes |
+| `internal/pick` | L2 | BVH ray picking of triangles, and the nearest feature edge to a pixel |
 | `internal/meshprep` | L3 | `decad.MeshBody` to recentred float32 positions, normals, indices, edge segments |
 | `internal/drawlist` | L4 | camera and prepared meshes to a plain-value draw list |
 | `internal/session` | above L4 | loaded bodies, scene, input gestures, shortcuts and commands; the one owner of viewer state |
@@ -48,7 +52,7 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 | `_e2e` | browser tests | nested module, headless Chrome |
 
 L1 to L4 and `session` import no `syscall/js` and no cgo. Imports point down the table only: `session` imports
-`load`, `meshprep`, `scene` and `drawlist`; `drawlist` imports `scene` and `meshprep`; `meshprep` imports `load` for
+`load`, `meshprep`, `scene`, `pick` and `drawlist`; `pick` imports `scene` and `meshprep`; `drawlist` imports `scene` and `meshprep`; `meshprep` imports `load` for
 `load.ErrLimit`; `scene` imports nothing from the viewer.
 
 ## Data flow
@@ -106,6 +110,16 @@ A failed load leaves the previous meshes and camera in place.
 - Non-finite event values are ignored, event deltas are capped, and zoom stays between fixed fractions of the
   bounds radius. Elevation is clamped below the pole, so the basis stays orthonormal.
 
+### `internal/pick`
+
+- `NewIndex([]*meshprep.Mesh) *Index`: one BVH per mesh. `Index.Ray(scene.Ray, Filter) (Hit, bool)` returns the
+  nearest triangle; equal distances go to the lower body, then the lower triangle. `Hit{Body, Triangle, Face, T,
+  Point}`. `RayBrute` tests every triangle and exists to check the BVH. The ray direction is normalised; an origin
+  beyond 1e9 mm or a non-finite value hits nothing.
+- `Index.Edge(camera, viewport, x, y, tolPx, surfaceDepth, slack, Filter) (EdgeHit, bool)` returns the visible
+  feature edge segment nearest to the pixel within `tolPx`. An edge deeper than `surfaceDepth+slack` is hidden.
+  Edges within a quarter pixel of each other are ordered by depth.
+
 ### `internal/session`
 
 - `New()`, `SetViewport`, `Load(ctx, []load.Body, names)`, `Frame() drawlist.DrawList`, `Camera`, `SetCamera`,
@@ -119,7 +133,15 @@ A failed load leaves the previous meshes and camera in place.
 - `Key(KeyEvent) bool`: 1 to 7 front, back, left, right, top, bottom, iso; f or Home fit; p toggles the projection;
   arrows orbit 15 degrees, with shift they pan; plus and minus zoom about the centre. Keys held with ctrl, alt or meta
   return false.
-- `Command(name, arg) (json, error)` runs `view`, `fit`, `projection` and `zoom`; `State` and `StateJSON` give the
+- A click is a primary-button press and release (or a one-finger tap) that moves under 4 px and is not part of a
+  two-finger gesture. It selects under the pick mode `auto` (the edge within 6 px, else the face), `body`, `face` or
+  `edge`; shift, ctrl or meta toggles instead of replacing, and a click on nothing clears. The cursor of a pointer that
+  is not down is the hover, resolved once per frame. `LastPick` is the triangle the last click met and what it
+  selected. Key `z` fits the selection and `Escape` clears it.
+- `Frame` adds overlays: a hovered item that is not selected in the hover colour, and each selected item in the
+  selection colour. A face or body is its triangles tinted at the colour's alpha; an edge is thick lines.
+- `Command(name, arg) (json, error)` runs `view`, `fit`, `projection`, `zoom`, `pickmode`, `clear-selection`,
+  `deselect` and `fit-selection`; `State` and `StateJSON` give the
   page what it draws its panels from.
 
 ### `internal/meshprep`
@@ -136,6 +158,11 @@ A failed load leaves the previous meshes and camera in place.
 ### `internal/drawlist`
 
 - `Build(scene.Camera, scene.Viewport, []Item) DrawList`, where `Item{Mesh *meshprep.Mesh, Sheet bool}`.
+- `NewTriangleOverlay(item, triangles, colour)` and `NewLineOverlay(item, segments, colour)` build a highlight once;
+  `Build(camera, viewport, overlays...)` appends the overlays' calls as pass `overlays`, last. A triangle overlay reuses
+  the item's vertex buffer, draws flat colour with `State.Overlay` (blend, depth less-or-equal, no depth write) and a
+  polygon offset toward the eye. A line overlay draws each segment as a quad of `HighlightWidthPx` pixels with
+  `ProgramThickLine`: per vertex the position, the other end of the segment and a side sign.
 - `DrawList{ClearColor, Buffers, Passes}`. Buffers hold little-endian bytes. Each `Call` carries its own `State`
   (program, back-face culling, two-sided flag, depth test, polygon offset), the attribute layout in bytes, and
   `Uniforms`: the model-view-projection matrix and the model-view 3x3 as column-major float32, the light
@@ -164,7 +191,7 @@ A failed load leaves the previous meshes and camera in place.
   the error text, `decadViewer.run(name, arg)` returning `{result}` or `{error}`, and `decadViewer.state()` returning
   the session state as JSON text.
 - A failed load leaves the previous meshes and camera in place.
-- It converts pointer, wheel and key events to session events and does nothing else with them. Pointer positions
+- It converts pointer, wheel, key and pointer-leave events to session events and does nothing else with them. Pointer positions
   are relative to the canvas and scaled to framebuffer pixels.
 
 ## Coordinates and units
