@@ -126,6 +126,9 @@ STEP input goes through `decad.ReadSTEP`, which samples curves at its own fixed 
 Lands with `internal/scene`. Use exact arithmetic wherever the scene allows it (see "Floating point across
 platforms").
 
+The viewer has no picking, unproject or zoom-to-cursor. Rows for those apply when they exist. Zoom is about the
+target.
+
 | Test class | Oracle | Catches |
 |---|---|---|
 | Exact ortho projection | camera looking down −Z, power-of-two half-height, integer points → exact pixel coordinates | matrix layout, sign and handedness errors |
