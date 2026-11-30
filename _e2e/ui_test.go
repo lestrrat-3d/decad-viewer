@@ -536,3 +536,40 @@ func TestAppHelpOverlay(t *testing.T) {
 	require.NoError(t, chromedp.Run(a.ctx, chromedp.Focus("#density", chromedp.ByID), chromedp.KeyEvent("?")))
 	require.True(t, hidden())
 }
+
+// TestAppUndoRedo catches history that never reaches the page: a display change
+// enables Undo, the button and Ctrl-Z both revert it, Ctrl-Shift-Z and the Redo
+// button reapply it, and a camera move is not a step.
+func TestAppUndoRedo(t *testing.T) {
+	a := openApp(t, "box")
+	disabled := func(sel string) bool {
+		var d bool
+		a.eval(t, fmt.Sprintf(`document.querySelector(%q).disabled`, sel), &d)
+		return d
+	}
+	require.True(t, disabled("#btn-undo"))
+	require.True(t, disabled("#btn-redo"))
+
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.SetValue("#display", "wireframe", chromedp.ByID)))
+	a.eval(t, `document.getElementById("display").dispatchEvent(new Event("change", {bubbles: true}))`, nil)
+	require.Equal(t, "wireframe", a.state(t).Display)
+	require.False(t, disabled("#btn-undo"))
+
+	a.click(t, "#btn-undo")
+	require.Equal(t, "shaded-edges", a.state(t).Display)
+	require.True(t, disabled("#btn-undo"))
+	require.False(t, disabled("#btn-redo"))
+	a.click(t, "#btn-redo")
+	require.Equal(t, "wireframe", a.state(t).Display)
+
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.Focus("#view", chromedp.ByID)))
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.KeyEvent("z", chromedp.KeyModifiers(input.ModifierCtrl))))
+	require.Equal(t, "shaded-edges", a.state(t).Display)
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.KeyEvent("Z", chromedp.KeyModifiers(input.ModifierCtrl|input.ModifierShift))))
+	require.Equal(t, "wireframe", a.state(t).Display)
+
+	// A view command moves the camera and leaves the stacks as they are.
+	a.click(t, `button[data-arg="top"]`)
+	require.False(t, disabled("#btn-undo"))
+	require.True(t, disabled("#btn-redo"))
+}

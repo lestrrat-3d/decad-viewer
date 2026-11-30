@@ -218,6 +218,24 @@ A failed load leaves the previous meshes and camera in place.
   picking: `Frame` resolves the hover once, again when the camera moved under a resting cursor and no pointer is down.
   It is empty with the cursor off the canvas or a pointer down. `HoverJSON()` is the same as
   `{"point": [x, y, z] or null, "label"}`, or empty.
+- Undo and redo (`history.go`, `history_parts.go`). A step is one edit of tracked scene state. `Tracked` is
+  `Snapshot() any`, `Restore(any)` and `Same(a, b any) bool`; a snapshot never changes after it is returned. The
+  session tracks, in restore order, `bodies` (removal, colour, visibility), `explode`, `selection`, `appearance`
+  (display mode, background), `section` (on, planes, current plane) and `measure` (tool, points, density). The
+  camera is not tracked.
+- `Session.TrackState(name, Tracked) error` registers another part (`ErrTrack` for an empty or repeated name or a nil
+  part). Parts restore in registration order, so a part that depends on another registers after it. A step recorded
+  before a part was registered leaves that part alone. A feature whose state changes outside `Command`, `Pointer` and
+  `Key` wraps the change in `Session.Recorded(label, key, fn)`. `Undo`, `Redo`, `ClearHistory` and `SetClock` are the
+  rest of the surface.
+- What records: every `Command` except the camera commands, `save-view` and `pickmode`; a pointer release (a click);
+  the keys d, c, m and Escape. A `Recorded` call that changes no part adds no step and one that does clears the redo
+  stack. At most `MaxHistory` (100) steps are kept. Repeated edits with the same non-empty key within
+  `CoalesceWindow` (750 ms) are one step: `section-offset`, `explode`, `background`, `density`, and `body-color` per
+  body. `Load` and `Add` clear the history.
+- Keys: Ctrl or Cmd with z undoes; with Shift, or Ctrl with y, it redoes. These are handled even with nothing to
+  undo, so the browser's own undo does not run. Commands `undo` and `redo` are the same operations. `State.History`
+  gives `canUndo`, `canRedo` and the label of the step each acts on.
 - `SaveView() ([]byte, error)` and `RestoreView([]byte) (warnings, error)`. The view file is JSON with
   `format` "decad-viewer-view", `version` 1, `camera` (`projection`, `eye`, `target`, `up`, `halfHeightMM`, `fovYDeg`),
   `display`, `background` (#rrggbb), `pickMode`, `section` (`on`, `axis`, `offset`, `flip`, optional `animate`, and optional `planes`, the further planes as
@@ -368,6 +386,7 @@ click, a key or a command.
 - The toolbar holds Open, Add, the view buttons, Fit, Fit selection, the projection toggle, the display and pick
   menus, the Section and Distance toggles, Screenshot, Save view and Load view. Buttons with `data-cmd` run that
   command with `data-arg`.
+- The toolbar holds an Undo and a Redo button, enabled from `State.History`.
 - The panel lists the bodies (visibility, colour, isolate, remove), the selection, the readings, the section controls and planes,
   the exploded view factor and direction, the density and the background colour. It re-reads `state()` on `onchange` and updates rows in place, so a colour
   picker or a slider in use is not rebuilt.

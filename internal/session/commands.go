@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
@@ -54,7 +55,51 @@ var presetNames = map[string]scene.ViewPreset{
 //	clear-selection
 //	deselect <index in the selection list>
 //	fit-selection
+//	undo
+//	redo
+//
+// Every command that changes tracked scene state is one undo step; see Tracked.
+// The camera commands, save-view and pickmode are not steps.
 func (s *Session) Command(name, arg string) (string, error) {
+	switch name {
+	case "undo":
+		s.Undo()
+		return "{}", nil
+	case "redo":
+		s.Redo()
+		return "{}", nil
+	}
+	if _, skip := notUndoable[name]; skip {
+		return s.command(name, arg)
+	}
+	var out string
+	var err error
+	s.Recorded(name, coalesceKey(name, arg), func() { out, err = s.command(name, arg) })
+	return out, err
+}
+
+// notUndoable are the commands that move the camera, read state or change a
+// mode that is not scene state.
+var notUndoable = map[string]struct{}{
+	"view": {}, "fit": {}, "projection": {}, "zoom": {}, "fit-selection": {}, "save-view": {}, "pickmode": {},
+}
+
+// coalesceKey names the continuous edits, whose repeated commands extend one
+// step: slider and colour picker drags. Other commands return the empty key.
+func coalesceKey(name, arg string) string {
+	switch name {
+	case "section-offset", "explode", "background", "density":
+		return name
+	case "body-color":
+		if i, _, ok := strings.Cut(arg, " "); ok {
+			return name + " " + i
+		}
+	}
+	return ""
+}
+
+// command runs a command without recording it.
+func (s *Session) command(name, arg string) (string, error) {
 	switch name {
 	case "view":
 		preset, ok := presetNames[arg]
@@ -200,6 +245,7 @@ type State struct {
 	Explode    ExplodeInfo     `json:"explode"`
 	Measure    MeasureInfo     `json:"measure"`
 	Readouts   []Readout       `json:"readouts"`
+	History    HistoryInfo     `json:"history"`
 }
 
 // State returns a snapshot of the session for the page.
@@ -208,7 +254,7 @@ func (s *Session) State() State {
 		Bodies: make([]BodyInfo, 0, len(s.bodies)), Projection: "persp", PickMode: s.mode.String(),
 		Display: DisplayName(s.display), Background: HexColor(s.background),
 		Selection: make([]SelectionInfo, 0, len(s.selection)), Section: s.sectionInfo(), Planes: s.planesInfo(), Explode: s.explodeInfo(),
-		Measure: s.measureInfo(), Readouts: s.readouts(),
+		Measure: s.measureInfo(), Readouts: s.readouts(), History: s.historyInfo(),
 	}
 	for _, sel := range s.selection {
 		st.Selection = append(st.Selection, SelectionInfo{

@@ -89,6 +89,7 @@ type Session struct {
 	hoverHasPoint          bool
 	hoverCamera            scene.Camera
 	overlays               map[overlayKey]*drawlist.Overlay
+	history                *history
 }
 
 // defaultViewport is the size a session assumes until SetViewport.
@@ -114,6 +115,8 @@ func New() *Session {
 	s.display = drawlist.DisplayShadedEdges
 	s.background = drawlist.ClearColor
 	s.overlays = map[overlayKey]*drawlist.Overlay{}
+	s.history = newHistory()
+	s.trackBuiltins()
 	return s
 }
 
@@ -192,6 +195,7 @@ func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, k
 	}
 	s.hasHover, s.hasLast = false, false
 	s.measure.clearPoints()
+	s.ClearHistory()
 	s.rebuild()
 	s.sc = scene.Fit(s.allBounds(), s.vp.Aspect(), s.sc.Camera.Projection)
 	s.section.fit(s.restBounds())

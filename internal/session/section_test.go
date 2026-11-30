@@ -129,5 +129,6 @@ func TestStateBeforeLoad(t *testing.T) {
 		`"background":"#102040","selection":[],"section":{"on":false,"axis":"x","offset":0,"min":0,"max":0,"flip":false},`+
 		`"sectionPlanes":{"current":0,"max":6,"planes":[{"axis":"x","offset":0,"min":0,"max":0,"flip":false,"animate":false}]},`+
 		`"explode":{"active":false,"factor":0,"axis":"radial","max":4},`+
-		`"measure":{"tool":"off","points":[],"density":1},"readouts":[]}`, text)
+		`"measure":{"tool":"off","points":[],"density":1},"readouts":[],`+
+		`"history":{"canUndo":false,"canRedo":false,"undo":"","redo":""}}`, text)
 }

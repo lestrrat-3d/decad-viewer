@@ -294,6 +294,10 @@
       <label class="button" data-tip="Restore a saved view"><svg class="i" aria-hidden="true"><use href="#i-load"/></svg><span class="lbl">Load view</span>
         <input id="file-view" type="file" accept=".json,application/json"></label>
     </div>
+    <div class="tgroup" id="history-group" role="group" aria-label="History">
+      <button id="btn-undo" class="has-icon" data-cmd="undo" data-tip="Undo (Ctrl+Z)" disabled><span class="lbl">Undo</span></button>
+      <button id="btn-redo" class="has-icon" data-cmd="redo" data-tip="Redo (Ctrl+Shift+Z)" disabled><span class="lbl">Redo</span></button>
+    </div>
     <div class="tgroup end">
       <button id="btn-help" class="has-icon" aria-haspopup="dialog" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts (?)"><span class="lbl">?</span></button>
       <button id="btn-panel" class="toggle has-icon" aria-controls="panel" aria-expanded="true" aria-label="Panel" data-tip="Show or hide the panel"><svg class="i" aria-hidden="true"><use href="#i-panel"/></svg></button>
@@ -482,6 +486,8 @@
       <tr><td><kbd>+</kbd> <kbd>-</kbd></td><td>Zoom</td></tr>
       <tr><td>Drag, wheel</td><td>Orbit, zoom to the cursor; <kbd>Shift</kbd> or right drag pans</td></tr>
       <tr><td>Click</td><td>Select; <kbd>Shift</kbd> or <kbd>Ctrl</kbd> adds or removes</td></tr>
+      <tr><td><kbd>Ctrl</kbd> <kbd>Z</kbd></td><td>Undo (<kbd>Cmd</kbd> <kbd>Z</kbd> on a Mac)</td></tr>
+      <tr><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd>, <kbd>Ctrl</kbd> <kbd>Y</kbd></td><td>Redo</td></tr>
       <tr><td><kbd>?</kbd></td><td>Show or hide this list</td></tr>
     </table>
     <div class="row"><span class="grow"></span><button id="help-close">Close</button></div>
@@ -534,7 +540,18 @@ function el(tag, props, ...kids) {
   return e;
 }
 
+// renderHistory enables the undo and redo buttons and names the step each acts on.
+function renderHistory(h) {
+  const set = (id, can, verb, label, keys) => {
+    $(id).disabled = !can;
+    $(id).dataset.tip = verb + (can ? " " + label : "") + " (" + keys + ")";
+  };
+  set("btn-undo", h.canUndo, "Undo", h.undo, "Ctrl+Z, Cmd+Z");
+  set("btn-redo", h.canRedo, "Redo", h.redo, "Ctrl+Shift+Z, Ctrl+Y");
+}
+
 function render(st) {
+  renderHistory(st.history);
   document.body.classList.toggle("is-empty", st.bodies.length === 0);
   $("btn-fit-sel").disabled = st.selection.length === 0;
   $("btn-clear-sel").disabled = st.selection.length === 0;

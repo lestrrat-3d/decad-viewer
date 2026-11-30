@@ -3,6 +3,7 @@ package session
 import (
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
 )
@@ -126,6 +127,17 @@ func (in *inputState) find(id int) int {
 // or a button other than the primary one. Two touches pinch-zoom about their
 // midpoint and pan with it. It returns true when the camera changed.
 func (s *Session) Pointer(ev PointerEvent) bool {
+	if ev.Kind != PointerUp {
+		return s.pointer(ev)
+	}
+	// A release can end in a click, which edits the selection or the measured
+	// points, so it is the one pointer event that is recorded.
+	var changed bool
+	s.Recorded("click", "", func() { changed = s.pointer(ev) })
+	return changed
+}
+
+func (s *Session) pointer(ev PointerEvent) bool {
 	in := &s.in
 	i := in.find(ev.ID)
 	switch ev.Kind {
@@ -307,9 +319,52 @@ var keyPresets = map[string]scene.ViewPreset{
 //	arrows      orbit 15 degrees; with shift, pan
 //	+, -        zoom in, out about the screen centre
 func (s *Session) Key(ev KeyEvent) bool {
+	if (ev.Mods.Ctrl || ev.Mods.Meta) && !ev.Mods.Alt {
+		if handled := s.historyKey(ev); handled {
+			return true
+		}
+	}
 	if ev.Mods.Ctrl || ev.Mods.Alt || ev.Mods.Meta {
 		return false
 	}
+	switch ev.Key {
+	case "d", "D", "c", "C", "m", "M", "Escape":
+		var handled bool
+		s.Recorded(keyLabels[strings.ToLower(ev.Key)], "", func() { handled = s.plainKey(ev) })
+		return handled
+	}
+	return s.plainKey(ev)
+}
+
+// keyLabels name the recorded keys' steps.
+var keyLabels = map[string]string{
+	"d": "distance tool", "c": "section", "m": "display mode", "escape": "clear selection",
+}
+
+// historyKey handles Ctrl or Cmd with Z (undo), Shift Z and Y (redo). It
+// reports whether the key was one of them; an empty stack is still handled, so
+// the browser does not run its own undo.
+func (s *Session) historyKey(ev KeyEvent) bool {
+	switch ev.Key {
+	case "z", "Z":
+		if ev.Mods.Shift {
+			s.Redo()
+		} else {
+			s.Undo()
+		}
+		return true
+	case "y", "Y":
+		if ev.Mods.Shift {
+			return false
+		}
+		s.Redo()
+		return true
+	}
+	return false
+}
+
+// plainKey handles the keys held without ctrl, alt or meta.
+func (s *Session) plainKey(ev KeyEvent) bool {
 	if preset, ok := keyPresets[ev.Key]; ok {
 		s.sc.SetPreset(preset, s.vp.Aspect())
 		return true
