@@ -58,7 +58,11 @@ Appearance
 Section
 
 - A clip plane perpendicular to X, Y or Z with an offset slider and a flip. Solids get a flat cap where the plane
-  cuts them, with the right shape for bodies with cavities. Sheets are only clipped.
+  cuts them, with the right shape for bodies with cavities, and an outline of the cut drawn on the plane. Sheets are
+  only clipped.
+- For each plane and each visible solid body the panel gives the exact area and perimeter of the cut, with decad's
+  bound and the number of regions and holes. They are the mesh's cut, not the source solid's: the tessellation
+  differs from it by about chord/radius. A body of over 50,000 triangles is read once the plane has rested.
 
 Measuring
 
@@ -144,7 +148,8 @@ What to try on a SpaceMouse Pro Wireless (Windows, Chrome or Edge, viewer on `lo
 
 - Face and edge readings are approximate. A decoded mesh carries no face identity, so the viewer groups triangles
   into faces and chains feature segments into edges, and face area and edge length come from the mesh.
-- A section has a flat cap but no outline, so the viewer reports no section area or perimeter.
+- Section readings describe the decoded mesh. Sheets and meshes that are not closed solids have none, and a plane
+  through a vertex where loops touch reads area and perimeter but not the region count.
 - STEP files are read at a fixed 0.01 mm chord. There is no assembly reader: a STEP assembly is refused.
 - The browser tests run only in headless Chrome on a software renderer (SwiftShader). The viewer has also been run
   in the owner's desktop browser, which is the only hardware-rendered run.

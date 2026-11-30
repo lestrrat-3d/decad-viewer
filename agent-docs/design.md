@@ -28,8 +28,9 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
   and touch and trackpad gestures; picking of bodies, faces and feature edges with hover, selection, highlight and
   a selection list; display modes (shaded, shaded with edges, wireframe, hidden line), a colour and visibility per
   body, the background colour, and several bodies from several files; up to six clip planes, each perpendicular to a
-  world axis with an offset and a flip, that keep the part all of them keep, with a capped cross-section for solids, and
-  an animated offset that sweeps a plane through the scene bounds; an exploded view that moves each
+  world axis with an offset and a flip, that keep the part all of them keep, with a capped cross-section for solids, the exact area
+  and perimeter of each plane's cut of each visible solid body with decad's bounds, the cut's outline drawn on the plane,
+  and an animated offset that sweeps a plane through the scene bounds; an exploded view that moves each
   body away from the scene centre by a factor.
 - Measuring: the distance between two clicked points (snapped to a corner within 8 px), the area of a selected face, the
   length of a selected edge, and a selected body's bounds, area, volume, mass, centre and inertia.
@@ -47,7 +48,7 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 | `internal/load` | L1 | splits frames, enforces limits, calls `bodywire.Read` and `Tessellate` |
 | `internal/scene` | L2 | camera, matrices, fit-to-bounds, input events to camera changes |
 | `internal/output` | above L5 data | PNG encoding of a read-back frame |
-| `internal/measure` | above L3 | readings of bodies, faces, edges and points, with their bounds and where they come from |
+| `internal/measure` | above L3 | readings of bodies, faces, edges, points and section cuts, with their bounds and where they come from |
 | `internal/pick` | L2 | BVH ray picking of triangles, and the nearest feature edge to a pixel |
 | `internal/meshprep` | L3 | `decad.MeshBody` to recentred float32 positions, normals, indices, edge segments |
 | `internal/drawlist` | L4 | camera and prepared meshes to a plain-value draw list |
@@ -141,6 +142,13 @@ A failed load leaves the previous meshes and camera in place.
 - `FaceArea(mesh, triangles)` and `ChainLength(mesh, segments)` are the tessellation's area and polyline length,
   under the source's by about chord/radius for curved faces and edges and exact for planar faces and straight edges.
   `Between(a, b)` is the delta and length of two points, and `MassGrams(volume, density)` at g/cm³.
+- `CutSection(ctx, *decad.MeshBody, axis, offset) (Section, error)` calls `MeshBody.Section` with the plane
+  perpendicular to the world axis (`PlaneFrame`: normal +axis, so the cut does not depend on the side a plane keeps).
+  `Section` holds `Area` (holes negative) and `Perimeter` (every loop) as `Quantity` with decad's bounds, the number of
+  `Loops`, `Regions` and `Holes` from `SectionOutline.Regions`, and `Segments`, the outline of the regions as world mm
+  line segments. When decad cannot group the loops because they touch (`ErrUnsupported`), `RegionsErr` is set, the counts
+  are zero and `Segments` are the raw loops; the readings stand. A mesh that is not a closed solid is
+  `decad.ErrNotSolid`. A plane that misses gives zero readings and no segments.
 - Every reading the page shows carries its source: `decad` (decad's reading with its bound), `mesh` (computed here),
   or `points` (from picked points, within the tessellation chord of the source surface at each).
 
@@ -199,6 +207,15 @@ A failed load leaves the previous meshes and camera in place.
   step, nothing while the section is off) and reports whether to draw again; `Animating` says whether to keep asking
   for frames. A click whose ray meets the inside of a cut solid is a click on the cap and selects nothing. The key `c`
   toggles the section.
+- Section readings. `State.SectionReadings` has one `SectionReading` per plane and visible solid body, empty while the
+  section is off or exploded; a sheet has none. A reading is `ready` (rows `section area` in mm² and `section
+  perimeter` in mm, source `decad`, with decad's bound, and `Loops`, `Regions` and `Holes`), `pending`, `unavailable`
+  (the mesh is not a closed outward-wound solid) or `error`. Cuts are cached by body mesh, axis and exact offset, at
+  most 96, oldest first, so a plane that returns to an offset reads the cached cut. A body of at most `SyncTriangles`
+  (50,000) is cut inside `State` and `Frame`, a few milliseconds, so readings and outline follow a dragged slider or an
+  animated plane. A larger body is `pending` until `SettleSection(ctx)`, which the page calls 200 ms after the state
+  last changed; it does nothing while a plane animates, stops at a cancelled context and keeps what it read.
+  `SectionPending` says whether a cut waits. The outline overlays of read cuts are part of `Frame`.
 - The exploded view is `explode <factor>` and `explode-axis <radial|x|y|z>`. The session keeps a factor and an axis,
   derives the offsets from the bodies' bounds centres, and gives them to the pick index and the draw style. Mesh data
   is not changed. The scene bounds and the clip distances follow the displaced bodies; the section range stays the
@@ -305,6 +322,11 @@ A failed load leaves the previous meshes and camera in place.
 - `Style.Offsets` displaces item i by `Offsets[i]` in world mm: the model matrix, the item's overlays and its clip
   uniform follow, buffers are shared unchanged. The section plane stays in world space. The cap quad of a displaced
   item is built for the plane in the item's own frame (`D - dot(Normal, offset)`) and cached by plane and offsets.
+- `NewOutlineOverlay(segments, plane)` is a section outline: `NewSegmentOverlay` lines in `SectionOutlineColor` (the cap
+  colour mixed three quarters toward white), `SectionOutlineWidthPx` wide, with a polygon offset so they show on the
+  cap, clipped by every section plane except the one they lie in (either orientation). The cap stays the stencil count
+  of the surfaces pass: it needs no mesh read, works at any triangle count and follows every
+  plane live, while the outline comes from decad's exact cut.
 - `NewSegmentOverlay(segments, colour, width, onTop)` draws world-space segments as thick lines with no item
   (`Call.Item` is -1); vertices are relative to the first point. It carries the measuring markers and dimension line.
 - `NewTriangleOverlay(item, triangles, colour)` and `NewLineOverlay(item, segments, colour)` build a highlight once;
