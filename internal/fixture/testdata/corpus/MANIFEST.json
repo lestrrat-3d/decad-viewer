@@ -1,9 +1,26 @@
 {
-  "decad": "v0.0.0-20261130052041-1f822749bf4f",
+  "decad": "v0.0.0-20261130083147-f2b6569b09b7",
   "go": "1.27.4",
   "goarch": "amd64",
   "goamd64": "v1",
   "files": [
+    {
+      "path": "compat/v0.0.0-20261130052041-1f822749bf4f/cylinder-rotated.step",
+      "fixture": "cylinder-rotated",
+      "format": "step",
+      "sha256": "9f644c2e6ad64d39af139aedfcdb28e2f967b7f08b154d6ecb04efb49f45cb8c",
+      "min": {
+        "X": -5.630860034267086,
+        "Y": -8.256398020855325,
+        "Z": -2.121366415644421
+      },
+      "max": {
+        "X": 15.991139077919417,
+        "Y": 5.982743501527507,
+        "Z": 30.18370974731219
+      },
+      "sheet": false
+    },
     {
       "path": "current/box.step",
       "fixture": "box",
@@ -59,7 +76,7 @@
       "path": "current/cylinder-rotated.step",
       "fixture": "cylinder-rotated",
       "format": "step",
-      "sha256": "9f644c2e6ad64d39af139aedfcdb28e2f967b7f08b154d6ecb04efb49f45cb8c",
+      "sha256": "8a6a1f4eb26e1f89bc18aefe6292881563cd25390f9b8dd975e9f9e79c8cfe41",
       "min": {
         "X": -5.630860034267086,
         "Y": -8.256398020855325,
