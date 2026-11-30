@@ -49,16 +49,18 @@ L1 to L4 import no `syscall/js` and no cgo. Imports point down the table only: `
 ## Data flow
 
 ```
-bytes --load.Decode--> []load.Body --meshprep.Prepare--> []*meshprep.Mesh
-                                                              |
-DOM events --scene.Camera.Apply--> scene.Camera ---------drawlist.Build--> drawlist.DrawList --webgl--> pixels
+bytes --load.Decode--> []load.Body --meshprep.Prepare--> []*meshprep.Mesh --drawlist.NewBuilder--> Builder
+                                                                                                       |
+DOM events --scene.Scene.Apply--> scene.Scene ------------------------------Builder.Build--> drawlist.DrawList
+                                                                                                       |
+                                                                                           webgl.Renderer.Draw
 ```
 
 1. L5 hands the file bytes to `load.Decode`. Decode returns every body or none.
-2. L5 calls `meshprep.Prepare` once per body and keeps the meshes until the next load.
-3. L5 fits the camera to the union of the body bounds with `scene.Fit`.
-4. On each frame L5 calls `drawlist.Build` with the camera, the viewport and the meshes, then executes the result.
-5. A DOM event becomes a `scene.Event`; `Camera.Apply` changes the camera; L5 requests a new frame.
+2. L5 calls `meshprep.Prepare` once per body, then `scene.Fit` on the union of the body bounds and
+   `drawlist.NewBuilder` on the meshes. These replace the shown scene together.
+3. On each frame L5 calls `Builder.Build` with the camera and the framebuffer size, then `Renderer.Draw`.
+4. A DOM event becomes a `scene.Event`; `Scene.Apply` changes the camera; L5 requests a new frame.
 
 A failed load leaves the previous meshes and camera in place.
 
@@ -77,21 +79,25 @@ A failed load leaves the previous meshes and camera in place.
 ### `internal/scene`
 
 - `Camera{Projection, Eye, Target, Up, HalfHeight, FovY, Near, Far}`, all float64, millimetres and radians.
-- `Mat4` is `[16]float64`, column-major; the translation sits at elements 12 to 14.
-- `Camera.View()`, `Camera.Proj(aspect)`, `Camera.ViewProj(aspect)`, `Mat4.Mul`, `Translation`.
-- `Fit(Bounds, aspect, Projection) Camera` frames all eight bounds corners.
-- `Camera.Apply(Event, Viewport)` maps drag and wheel events: orbit about world +Z, pan, zoom about the target.
-- Non-finite event values are ignored. Elevation is clamped below the pole, so the basis stays orthonormal.
+- `Mat4` is `[16]float64`, column-major; the translation sits at elements 12 to 14. `Mat4.Mul`, `Mat4.Transform`,
+  `Translation`.
+- `Camera.View()`, `Camera.Proj(aspect)`, `Camera.ViewProj(aspect)`, `Camera.ToPixel(point, Viewport)`.
+- `Scene{Bounds, Camera}` keeps the clip distances around the bounds. `Fit(Bounds, aspect, Projection) Scene`
+  frames the bounding sphere; `Scene.SetCamera` replaces the camera and refreshes the clip distances.
+- `Scene.Apply(Event, Viewport)` maps drag and wheel events: orbit about world +Z, pan, zoom about the target.
+- Non-finite event values are ignored, event deltas are capped, and zoom stays between fixed fractions of the
+  bounds radius. Elevation is clamped below the pole, so the basis stays orthonormal.
 
 ### `internal/meshprep`
 
-- `Prepare(ctx, *decad.MeshBody, Options) (*Mesh, error)`.
-- `Mesh{Origin, Min, Max r3.Vec; Positions, Normals []float32; Indices []uint32; EdgeSegments []float32}`.
+- `Prepare(ctx, *decad.MeshBody, Options) (*Mesh, error)`; `DefaultOptions()` uses a 30 degree crease angle.
+- `Mesh{Origin, Min, Max r3.Vec; Positions, Normals []float32; Indices []uint32; EdgeSegments []float32; Degenerate int}`.
   `Origin` is the bounds centre in float64. `Positions` are `float32(vertex - Origin)`.
-- Normals are smooth within a vertex's group of triangles whose face normals differ by less than
-  `Options.CreaseAngle`, and split across larger angles. Edge segments are the boundary edges, the non-manifold
-  edges and the edges whose two faces differ by at least the crease angle.
-- Zero-area triangles are dropped and counted in `Mesh.Degenerate`.
+- At each source vertex the incident triangles join the first group whose normal is within the crease angle of
+  theirs. Each group is one output vertex with the area-weighted normal. Edge segments are the boundary edges, the
+  edges three or more triangles share, and the edges whose two faces differ by at least the crease angle.
+- Zero-area triangles are dropped and counted in `Mesh.Degenerate`. A mesh over `Options.MaxTriangles`, or whose
+  extent does not fit in float32, is `load.ErrLimit`.
 
 ### `internal/drawlist`
 
