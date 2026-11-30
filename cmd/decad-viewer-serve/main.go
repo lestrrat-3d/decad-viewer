@@ -4,8 +4,10 @@
 //	go run ./cmd/decad-viewer-serve -body internal/fixture/testdata/corpus/current/plate-hole.dcs
 //
 // -body may be given several times; the page opens every file at start. With no
-// -body the page starts empty and opens files from its Open button or by drag
-// and drop.
+// -body the page starts empty and opens files from its Open button, by drag and
+// drop, or from the sample scenes its empty state offers. The samples are
+// files of the committed corpus, read from -samples (default
+// internal/fixture/testdata/corpus/current); -samples "" offers none.
 //
 // It must run from inside the module, because it compiles ./cmd/decad-viewer
 // with the installed Go toolchain.
@@ -40,6 +42,7 @@ func run() error {
 		paths = append(paths, v)
 		return nil
 	})
+	sampleDir := flag.String("samples", defaultSampleDir, "directory of the corpus files the sample scenes use; empty for none")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -63,7 +66,12 @@ func run() error {
 		return err
 	}
 
-	srv, err := serve.New(*addr, os.DirFS(dir), bodies)
+	samples, err := loadSamples(*sampleDir)
+	if err != nil {
+		return err
+	}
+
+	srv, err := serve.New(*addr, os.DirFS(dir), bodies, samples)
 	if err != nil {
 		return err
 	}
@@ -99,4 +107,41 @@ func buildSite(ctx context.Context, dir string) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, "index.html"), web.Index, 0o600)
+}
+
+// defaultSampleDir is the committed corpus, relative to the module root this
+// command runs from.
+const defaultSampleDir = "internal/fixture/testdata/corpus/current"
+
+// sampleScenes names the sample scenes and their corpus files. The first has
+// several bodies, so the exploded view has something to move apart.
+var sampleScenes = []struct {
+	title string
+	files []string
+}{
+	{"Four parts: box, plate, cylinder, hollow cube", []string{"box.dcs", "plate-hole.dcs", "cylinder-rotated.dcs", "cavity.dcs"}},
+	{"Plate with a hole", []string{"plate-hole.dcs"}},
+	{"Cone", []string{"cone.dcs"}},
+	{"Open sheet", []string{"sheet-open.dcs"}},
+}
+
+// loadSamples reads the sample scenes' files from dir. An empty dir gives no
+// samples; a missing file is an error.
+func loadSamples(dir string) ([]serve.Sample, error) {
+	if dir == "" {
+		return nil, nil
+	}
+	samples := make([]serve.Sample, 0, len(sampleScenes))
+	for _, sc := range sampleScenes {
+		sm := serve.Sample{Title: sc.title, Bodies: make([]serve.Body, 0, len(sc.files))}
+		for _, name := range sc.files {
+			data, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				return nil, fmt.Errorf("sample %q: %w (run from the module root, or pass -samples \"\")", sc.title, err)
+			}
+			sm.Bodies = append(sm.Bodies, serve.Body{Name: name, Data: data})
+		}
+		samples = append(samples, sm)
+	}
+	return samples, nil
 }

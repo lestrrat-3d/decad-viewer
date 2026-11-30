@@ -22,7 +22,8 @@ bodies make every tool useful at once, the exploded view among them, which needs
 serve on your network address (`-addr 0.0.0.0:8080`) and open that address on the phone; a phone has no WebHID, so the
 SpaceMouse group says it is unavailable there.
 `-body` takes a `.dcs` or `.step` file and may be given any number of times, and not at all: the page then starts
-empty. `-addr` sets the listen address (default `127.0.0.1:8080`). The command compiles `./cmd/decad-viewer`, so it
+empty, and its Load sample button offers scenes from the committed corpus, among them one of four bodies (`-samples`
+names the corpus directory; `-samples ""` offers none). `-addr` sets the listen address (default `127.0.0.1:8080`). The command compiles `./cmd/decad-viewer`, so it
 must run from inside the module.
 
 The committed corpus under `internal/fixture/testdata/corpus/current/` holds a `.dcs` and a `.step` file for each
@@ -38,6 +39,7 @@ help button) lists every tool and where it is on the screen in use.
 | Feature | Desktop | Phone |
 |---|---|---|
 | Open, add files | Open, Add files (top left), or drop files | ⋯ menu, or Scene |
+| Sample scenes (with nothing open) | Load sample in the empty view | Load sample in the empty view |
 | Standard views, fit, fit selection, projection | toolbar | View |
 | Display mode, pick mode | toolbar: Style | Style |
 | Section planes: axis, offset, flip, planes, animation, exact area and perimeter | toolbar: Section; panel: Section groups | Section, which opens the Section page |
@@ -47,6 +49,7 @@ help button) lists every tool and where it is on the screen in use.
 | Undo, redo | top right | top right |
 | Screenshot, save view, load view | top right icons | ⋯ menu |
 | Theme (auto, light, dark), help and shortcuts | top right icons | ⋯ menu |
+| Keep model in view (refit when the canvas changes size) | top right fit icon | ⋯ menu |
 | Background colour | panel: Appearance | Scene, Settings page |
 | Chord for `.dcs` files | panel: Open options | Scene |
 | SpaceMouse | panel: SpaceMouse | Scene, Settings page (says WebHID is unavailable) |
@@ -83,7 +86,9 @@ Appearance
 - Shaded with edges, shaded, wireframe (every triangle edge) and hidden line.
 - A colour and a visibility toggle per body, a button to show only that body, a remove button, and the background
   colour with four presets.
-- Dark and light themes follow the system, and the theme button sets one and remembers it.
+- Dark and light themes follow the system, and the theme button sets one and remembers it. The theme colours the page
+  around the view; the view keeps its navy background in both, so readings and colours look the same, and the
+  Settings page (or the panel's Appearance group) sets another background.
 
 Exploded view
 

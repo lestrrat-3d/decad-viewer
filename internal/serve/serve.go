@@ -1,5 +1,5 @@
 // Package serve hosts the viewer page for local use. It serves a prepared site
-// directory and any number of body files. Cancelling the context passed to Run is the only
+// directory, any number of body files and any number of sample scenes. Cancelling the context passed to Run is the only
 // way to stop it. A handler panic propagates to net/http, which logs it and
 // closes that connection.
 package serve
@@ -31,29 +31,71 @@ type Body struct {
 	Data []byte
 }
 
+// Sample is a scene the page offers to open from its empty state.
+type Sample struct {
+	// Title is the label the page shows for the scene.
+	Title string
+	// Bodies are the files the scene opens, in order.
+	Bodies []Body
+}
+
 // Server is a validated configuration. It holds no run state, so one Server
 // may be run any number of times.
 type Server struct {
-	addr   string
-	site   fs.FS
-	bodies []Body
+	addr    string
+	site    fs.FS
+	bodies  []Body
+	samples []Sample
 }
 
-// bodyEntry is one item of /bodies.json.
+// bodyEntry is one item of /bodies.json and of a sample's bodies.
 type bodyEntry struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
 }
 
+// sampleEntry is one item of /samples.json.
+type sampleEntry struct {
+	Title  string      `json:"title"`
+	Bodies []bodyEntry `json:"bodies"`
+}
+
 // New returns a server for addr that serves the files of site at their paths.
 // It serves bodies at /bodies/0, /bodies/1 and so on, and lists them in order
 // as JSON at /bodies.json, an array of {name, url}, which is an empty array
-// when there are none. site must hold index.html.
-func New(addr string, site fs.FS, bodies []Body) (*Server, error) {
+// when there are none. It serves body j of sample i at /samples/i/j and lists
+// the samples at /samples.json, an array of {title, bodies: [{name, url}]},
+// also an empty array when there are none. site must hold index.html.
+func New(addr string, site fs.FS, bodies []Body, samples []Sample) (*Server, error) {
 	if _, err := fs.Stat(site, "index.html"); err != nil {
 		return nil, err
 	}
-	return &Server{addr: addr, site: site, bodies: slices.Clone(bodies)}, nil
+	own := make([]Sample, len(samples))
+	for i, sm := range samples {
+		own[i] = Sample{Title: sm.Title, Bodies: slices.Clone(sm.Bodies)}
+	}
+	return &Server{addr: addr, site: site, bodies: slices.Clone(bodies), samples: own}, nil
+}
+
+// serveBody serves one body file at path.
+func serveBody(mux *http.ServeMux, path string, b Body) {
+	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		http.ServeContent(w, r, b.Name, time.Time{}, bytes.NewReader(b.Data))
+	})
+}
+
+// serveJSON serves v, marshalled once, at path.
+func serveJSON(mux *http.ServeMux, path string, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(data)
+	})
+	return nil
 }
 
 // Controller is the handle to a running server.
@@ -98,20 +140,20 @@ func (s *Server) Run(ctx context.Context) (*Controller, error) {
 	list := make([]bodyEntry, len(s.bodies))
 	for i, b := range s.bodies {
 		list[i] = bodyEntry{Name: b.Name, URL: "bodies/" + strconv.Itoa(i)}
-		mux.HandleFunc("/bodies/"+strconv.Itoa(i), func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/octet-stream")
-			http.ServeContent(w, r, b.Name, time.Time{}, bytes.NewReader(b.Data))
-		})
+		serveBody(mux, "/"+list[i].URL, b)
 	}
-	listJSON, err := json.Marshal(list)
-	if err != nil {
+	samples := make([]sampleEntry, len(s.samples))
+	for i, sm := range s.samples {
+		samples[i] = sampleEntry{Title: sm.Title, Bodies: make([]bodyEntry, len(sm.Bodies))}
+		for j, b := range sm.Bodies {
+			samples[i].Bodies[j] = bodyEntry{Name: b.Name, URL: "samples/" + strconv.Itoa(i) + "/" + strconv.Itoa(j)}
+			serveBody(mux, "/"+samples[i].Bodies[j].URL, b)
+		}
+	}
+	if err := errors.Join(serveJSON(mux, "/bodies.json", list), serveJSON(mux, "/samples.json", samples)); err != nil {
 		_ = ln.Close()
 		return nil, err
 	}
-	mux.HandleFunc("/bodies.json", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(listJSON)
-	})
 	srv := new(http.Server)
 	srv.Handler = mux
 	srv.ReadHeaderTimeout = 10 * time.Second

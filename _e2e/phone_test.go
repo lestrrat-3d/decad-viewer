@@ -28,12 +28,18 @@ const (
 // its transitions off, so a tap never lands on a sheet still moving.
 func openPhone(t *testing.T, w, h int, extra []chromedp.Action, startup ...string) *appPage {
 	t.Helper()
+	return openPhoneSamples(t, w, h, extra, nil, startup...)
+}
+
+// openPhoneSamples is openPhone with sample scenes listed by the server.
+func openPhoneSamples(t *testing.T, w, h int, extra []chromedp.Action, samples []sampleScene, startup ...string) *appPage {
+	t.Helper()
 	before := append([]chromedp.Action{
 		emulation.SetDeviceMetricsOverride(int64(w), int64(h), 3, true),
 		emulation.SetTouchEmulationEnabled(true),
 		emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}),
 	}, extra...)
-	a := openAppWith(t, before, startup...)
+	a := openAppWith(t, before, samples, startup...)
 	want := "compact"
 	if w > h {
 		want = "rail"
@@ -511,4 +517,83 @@ func TestPhoneRotation(t *testing.T) {
 	_, top, _, bottom = dock()
 	require.InDelta(t, phoneH, bottom, 0.5)
 	require.Less(t, bottom-top, 100.0)
+}
+
+// TestPhoneSamples catches sample scenes a phone cannot open: with nothing
+// loaded and two samples listed, the empty state's Load sample button shows
+// both with their body counts, a tap on the four-body scene opens all four
+// bodies in order, and its Explode slider is live without the one-body note.
+// In landscape the empty state scrolls to the last of four scenes. With no
+// samples listed the button stays hidden.
+func TestPhoneSamples(t *testing.T) {
+	a := openPhoneSamples(t, phoneW, phoneH, nil, []sampleScene{
+		{Title: "Four parts", Bodies: []string{"box", "plate-hole", "cylinder-rotated", "cavity"}},
+		{Title: "One part", Bodies: []string{"cone"}},
+	})
+	require.Empty(t, a.state(t).Bodies)
+	a.waitJS(t, shownJS("#btn-samples"))
+	a.tap(t, "#btn-samples")
+	a.waitJS(t, shownJS("#sample-list"))
+	list := a.text(t, "#sample-list")
+	require.Contains(t, list, "Four parts4 bodies")
+	require.Contains(t, list, "One part1 body")
+	a.tap(t, "#sample-list button")
+	a.waitJS(t, `JSON.parse(decadViewer.state()).bodies.length === 4`)
+	st := a.state(t)
+	for i, name := range []string{"box.dcs", "plate-hole.dcs", "cylinder-rotated.dcs", "cavity.dcs"} {
+		require.Equal(t, name, st.Bodies[i].Name)
+	}
+	require.False(t, a.jsBool(t, shownJS("#empty-state")))
+	a.tap(t, "#btn-explode")
+	require.False(t, a.jsBool(t, `document.getElementById("explode-factor").disabled`))
+	require.False(t, a.jsBool(t, shownJS("#explode-note")))
+
+	// In landscape the list is taller than the view; the empty state scrolls
+	// and the last scene is still reachable.
+	land := openPhoneSamples(t, phoneH, phoneW, nil, []sampleScene{
+		{Title: "Four parts", Bodies: []string{"box", "plate-hole", "cylinder-rotated", "cavity"}},
+		{Title: "Two parts", Bodies: []string{"box", "plate-hole"}},
+		{Title: "Three parts", Bodies: []string{"box", "plate-hole", "cone"}},
+		{Title: "One part", Bodies: []string{"cone"}},
+	})
+	land.tap(t, "#btn-samples")
+	land.tap(t, "#sample-list button:last-child")
+	// A user can only scroll the empty state itself; the stage, which clips,
+	// must not have been scrolled to reach the button.
+	require.Zero(t, land.stateNumJS(t, `document.getElementById("stage").scrollTop`))
+	require.Positive(t, land.stateNumJS(t, `document.getElementById("empty-state").scrollTop`))
+	land.waitJS(t, `JSON.parse(decadViewer.state()).bodies.length === 1`)
+	require.Equal(t, "cone.dcs", land.state(t).Bodies[0].Name)
+
+	none := openPhone(t, phoneW, phoneH, nil)
+	require.False(t, none.jsBool(t, shownJS("#btn-samples")))
+}
+
+// TestPhoneAutoFit catches a keep-in-view setting that does nothing or is not
+// kept: on, opening the sheet refits the camera to the smaller canvas; the
+// More menu's switch turns it off, stores "off" in local storage, and then
+// opening the sheet leaves the camera exactly where it was.
+func TestPhoneAutoFit(t *testing.T) {
+	a := openPhone(t, phoneW, phoneH, nil, "box", "plate-hole")
+	camJSON := func() string {
+		return a.jsString(t, `JSON.stringify(JSON.parse(decadViewer.run("save-view", "").result).camera)`)
+	}
+	settle := func() { a.waitJS(t, `!document.documentElement.dataset.framing`) }
+
+	before := camJSON()
+	a.tap(t, "#dock-panel")
+	settle()
+	require.NotEqual(t, before, camJSON(), "the camera refits to the canvas above the sheet")
+	a.tap(t, "#sheet-close")
+	settle()
+
+	a.tap(t, "#btn-more")
+	a.tap(t, "#btn-autofit")
+	require.Equal(t, "false", a.jsString(t, `document.getElementById("btn-autofit").getAttribute("aria-pressed")`))
+	require.Equal(t, "off", a.jsString(t, `localStorage.getItem("decad-viewer.autofit")`))
+	a.tap(t, "#btn-more")
+	before = camJSON()
+	a.tap(t, "#dock-panel")
+	settle()
+	require.Equal(t, before, camJSON(), "with the setting off the camera stays")
 }

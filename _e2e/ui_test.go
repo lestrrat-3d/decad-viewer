@@ -29,7 +29,7 @@ type appPage struct {
 // with the wide layout in place.
 func openApp(t *testing.T, startup ...string) *appPage {
 	t.Helper()
-	a := openAppWith(t, nil, startup...)
+	a := openAppWith(t, nil, nil, startup...)
 	require.NoError(t, chromedp.Run(a.ctx, chromedp.EmulateViewport(1280, 800)))
 	a.waitLayout(t, "wide")
 	return a
@@ -45,13 +45,25 @@ func (a *appPage) waitLayout(t *testing.T, want string) {
 		chromedp.WithPollingTimeout(10*time.Second))))
 }
 
+// sampleScene is a sample the test server lists at /samples.json, in the
+// shape decad-viewer-serve serves: a title and corpus bodies.
+type sampleScene struct {
+	Title  string
+	Bodies []string
+}
+
 // openAppWith is openApp without the window size: the before actions run
-// before the page loads, so a test can load it under device emulation.
-func openAppWith(t *testing.T, before []chromedp.Action, startup ...string) *appPage {
+// before the page loads, so a test can load it under device emulation. The
+// server also lists samples at /samples.json, an empty list for none.
+func openAppWith(t *testing.T, before []chromedp.Action, samples []sampleScene, startup ...string) *appPage {
 	t.Helper()
 	type entry struct {
 		Name string `json:"name"`
 		URL  string `json:"url"`
+	}
+	type sampleEntry struct {
+		Title  string  `json:"title"`
+		Bodies []entry `json:"bodies"`
 	}
 	list := []entry{}
 	files := map[string][]byte{}
@@ -60,10 +72,23 @@ func openAppWith(t *testing.T, before []chromedp.Action, startup ...string) *app
 		list = append(list, entry{Name: name + ".dcs", URL: url})
 		files["/"+url] = corpus(t, name)
 	}
+	sampleList := []sampleEntry{}
+	for i, sm := range samples {
+		e := sampleEntry{Title: sm.Title, Bodies: []entry{}}
+		for j, name := range sm.Bodies {
+			url := fmt.Sprintf("samples/%d/%d", i, j)
+			e.Bodies = append(e.Bodies, entry{Name: name + ".dcs", URL: url})
+			files["/"+url] = corpus(t, name)
+		}
+		sampleList = append(sampleList, e)
+	}
 	listJSON, err := json.Marshal(list)
+	require.NoError(t, err)
+	samplesJSON, err := json.Marshal(sampleList)
 	require.NoError(t, err)
 	ctx := openSiteWith(t, "/app.html", func(mux *http.ServeMux) {
 		mux.HandleFunc("/bodies.json", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(listJSON) })
+		mux.HandleFunc("/samples.json", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(samplesJSON) })
 		for path, data := range files {
 			mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) })
 		}

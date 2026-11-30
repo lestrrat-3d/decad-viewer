@@ -294,7 +294,8 @@
   @media (hover: hover) { #appbar button:not(.primary):hover:not(:disabled) { background: var(--surface-3); color: var(--text); } }
   #appbar button[aria-expanded=true].toggle { background: var(--accent-bg); color: var(--accent-strong); }
   #appbar .lbl.fold { display: none; }
-  #btn-theme .val { display: none; }
+  #btn-theme .val, #btn-autofit .val { display: none; }
+  #appbar #btn-autofit[aria-pressed=true] { color: var(--accent); }
   @media (min-width: 1200px) and (min-height: 521px) {
     #menu .export button { width: auto; padding: 0 var(--sp-2); }
     #menu .export .lbl.fold { display: inline; font-size: var(--fs-2); }
@@ -335,7 +336,15 @@
   #empty-state p { margin: 0; max-width: 30ch; }
   #empty-state .actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; justify-content: center; margin-top: var(--sp-2); }
   #empty-state small { color: var(--text-3); font-size: var(--fs-1); }
+  #sample-list { display: grid; gap: var(--sp-2); width: 100%; text-align: left; }
+  #sample-list button { justify-content: flex-start; min-height: 48px; padding: var(--sp-2) var(--sp-3); white-space: normal;
+    text-align: left; }
+  #sample-list button span { display: grid; gap: 1px; }
+  #sample-list button small { color: var(--text-3); font-size: var(--fs-1); }
   body.ready.is-empty #empty-state { display: flex; }
+  /* With nothing loaded the canvas has no gestures to give, so the empty
+     state takes input and scrolls when its sample list is taller than the view. */
+  #empty-state { pointer-events: auto; overflow-y: auto; overscroll-behavior: contain; align-items: safe center; }
 
   #loading { display: flex; z-index: 8; pointer-events: auto; background: var(--bg-glow), var(--bg);
     transition: opacity var(--t-3) var(--ease), visibility var(--t-3); }
@@ -661,7 +670,8 @@
     #appbar #menu button.primary { color: var(--text); font-weight: 400; background: transparent; box-shadow: none; filter: none; }
     #appbar #menu button svg.i { color: var(--text-2); }
     #appbar #menu .lbl, #appbar #menu .lbl.fold { display: inline; }
-    #btn-theme .val { display: inline; margin-left: auto; color: var(--text-3); font-size: var(--fs-2); }
+    #btn-theme .val, #btn-autofit .val { display: inline; margin-left: auto; color: var(--text-3); font-size: var(--fs-2); }
+    #appbar #menu #btn-autofit[aria-pressed=true] { background: transparent; color: var(--text); }
     #btn-more[aria-expanded=true] { background: var(--surface-3) !important; color: var(--text) !important; }
 
     #stage { border-radius: 0; box-shadow: none; grid-template-rows: minmax(0, 1fr) var(--status-h) auto;
@@ -893,6 +903,7 @@
       </div>
       <div class="tgroup end" role="group" aria-label="Page">
         <button id="btn-theme" class="icon-btn" data-tip="Theme"><svg class="i" aria-hidden="true"><use href="#i-auto"/></svg><span class="lbl fold">Theme</span><span class="val">Auto</span></button>
+        <button id="btn-autofit" class="icon-btn" aria-pressed="true" data-tip="Keep the model in view when the canvas changes size"><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg><span class="lbl fold">Keep model in view</span><span class="val">On</span></button>
         <button id="btn-help" class="icon-btn" aria-haspopup="dialog" data-tip="Help: tools and shortcuts" data-key="?"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg><span class="lbl fold">Help and shortcuts</span></button>
       </div>
     </div>
@@ -928,8 +939,10 @@
             <p>Drop .dcs or .step files here, or open them from this device.</p>
             <div class="actions">
               <button id="btn-empty-open" class="primary" type="button" data-file="file-open"><svg class="i" aria-hidden="true"><use href="#i-open"/></svg>Open files</button>
+              <button id="btn-samples" type="button" aria-expanded="false" aria-controls="sample-list" hidden><svg class="i" aria-hidden="true"><use href="#i-cube"/></svg>Load sample</button>
               <button type="button" class="empty-help"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg>Help</button>
             </div>
+            <div id="sample-list" role="group" aria-label="Sample scenes" hidden></div>
             <small>Files stay on this device. Saved views (.json) open here too.</small>
           </div>
         </div>
@@ -1205,7 +1218,7 @@
       <section>
         <h3>Tools and where to find them</h3>
         <ul class="tool-list">
-          <li><svg class="i" aria-hidden="true"><use href="#i-open"/></svg><b>Open and add files</b><span><span class="where-compact">⋯ at the top right, or Scene in the toolbar.</span><span class="where-wide">Open and Add files at the top left.</span> Dropping files works too; Shift adds.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-open"/></svg><b>Open and add files</b><span><span class="where-compact">⋯ at the top right, or Scene in the toolbar.</span><span class="where-wide">Open and Add files at the top left.</span> Dropping files works too; Shift adds. With nothing open, Load sample opens a sample scene.</span></li>
           <li><svg class="i" aria-hidden="true"><use href="#i-cube"/></svg><b>Standard views, fit, projection</b><span><span class="where-compact">View in the toolbar.</span><span class="where-wide">The toolbar at the bottom of the view.</span></span></li>
           <li><svg class="i" aria-hidden="true"><use href="#i-style"/></svg><b>Display mode and pick mode</b><span>Style in the toolbar: edges, shaded, wireframe, hidden line; pick auto, face, edge or body.</span></li>
           <li><svg class="i" aria-hidden="true"><use href="#i-section"/></svg><b>Section planes</b><span>Section in the toolbar cuts the model. <span class="where-compact">The Section page of the sheet opens with the axis, offset, flip, planes, animation and the exact area and perimeter.</span><span class="where-wide">The panel's Section groups hold the axis, offset, flip, planes, animation and the exact area and perimeter.</span></span></li>
@@ -1216,6 +1229,7 @@
           <li><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg><b>Undo and redo</b><span>The arrows at the top right.</span></li>
           <li><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg><b>Screenshot, save view, load view</b><span><span class="where-compact">⋯ at the top right.</span><span class="where-wide">The icons at the top right.</span></span></li>
           <li><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg><b>Background, theme, chord</b><span><span class="where-compact">Scene, then Settings for the background; ⋯ for the theme; Scene for the chord of .dcs files.</span><span class="where-wide">The panel for the background and the chord of .dcs files; the theme icon at the top right.</span></span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg><b>Keep model in view</b><span><span class="where-compact">⋯ at the top right.</span><span class="where-wide">The fit icon at the top right.</span> On, the view refits when the panel changes the canvas size, unless you moved the camera yourself.</span></li>
           <li><svg class="i" aria-hidden="true"><use href="#i-puck"/></svg><b>SpaceMouse</b><span><span class="where-compact">Scene, then Settings.</span><span class="where-wide">The panel.</span> It needs WebHID: Chrome or Edge on a desktop computer.</span></li>
         </ul>
       </section>
@@ -1722,13 +1736,30 @@ function noteFramed() { framedCam = camText(); }
 // The program sizes its framebuffer when it draws, so the fit waits two
 // frames for the new size. data-framing="pending" on <html> marks the wait.
 let fitTimer = 0;
+const AUTOFIT = "decad-viewer.autofit";
+let autofit = store.get(AUTOFIT) !== "off";
+function initAutofit() {
+  const b = $("btn-autofit");
+  const show = () => {
+    b.setAttribute("aria-pressed", String(autofit));
+    b.querySelector(".val").textContent = autofit ? "On" : "Off";
+    b.setAttribute("aria-label", "Keep the model in view: " + (autofit ? "on" : "off"));
+  };
+  b.addEventListener("click", () => {
+    autofit = !autofit;
+    store.set(AUTOFIT, autofit ? "on" : "off");
+    show();
+  });
+  show();
+}
+
 function refit() {
-  if (!api() || bodyCount === 0 || framedCam === null || camText() !== framedCam || fitTimer) return;
+  if (!autofit || !api() || bodyCount === 0 || framedCam === null || camText() !== framedCam || fitTimer) return;
   document.documentElement.dataset.framing = "pending";
   fitTimer = requestAnimationFrame(() => requestAnimationFrame(() => {
     fitTimer = 0;
     delete document.documentElement.dataset.framing;
-    if (camText() !== framedCam) return;
+    if (!autofit || camText() !== framedCam) return;
     api().run("fit", "");
     noteFramed();
   }));
@@ -1869,7 +1900,8 @@ function initFlyouts() {
     setMenu(!$("menu").classList.contains("open"));
   });
   $("menu").addEventListener("click", (ev) => {
-    if (compactMQ.matches && ev.target.closest("button") && ev.target.closest("button").id !== "btn-theme") setMenu(false);
+    const b = ev.target.closest("button");
+    if (compactMQ.matches && b && b.id !== "btn-theme" && b.id !== "btn-autofit") setMenu(false);
   });
   $("toolbar").addEventListener("pointerdown", hideTour);
   $("view").addEventListener("pointerdown", hideTour);
@@ -2072,6 +2104,7 @@ function wire() {
   initSheet();
   initTips();
   initTheme();
+  initAutofit();
   initTour();
   document.querySelectorAll("button[data-cmd]").forEach((b) => {
     b.addEventListener("click", () => {
@@ -2195,6 +2228,48 @@ async function instantiate(go) {
   return WebAssembly.instantiateStreaming(new Response(counted, { headers: { "Content-Type": "application/wasm" } }), go.importObject);
 }
 
+// initSamples offers the server's sample scenes in the empty state, when it
+// lists any (/samples.json, [{title, bodies: [{name, url}]}]).
+async function initSamples() {
+  let list = [];
+  try {
+    const resp = await fetch("samples.json");
+    if (resp.ok) list = (await resp.json()) || [];
+  } catch (e) { /* no samples */ }
+  if (!Array.isArray(list) || list.length === 0) return;
+  const toggle = $("btn-samples");
+  const host = $("sample-list");
+  host.replaceChildren(...list.map((sm) => {
+    const n = sm.bodies.length;
+    const b = el("button", { type: "button" }, icon("i-cube"),
+      el("span", {}, document.createTextNode(sm.title), el("small", { textContent: n + (n === 1 ? " body" : " bodies") })));
+    b.addEventListener("click", async () => {
+      busy("opening " + sm.title + "…");
+      const files = [];
+      try {
+        for (const item of sm.bodies) {
+          const resp = await fetch(item.url);
+          if (!resp.ok) throw new Error(item.name + ": HTTP " + resp.status);
+          files.push(new File([await resp.arrayBuffer()], item.name));
+        }
+      } catch (e) {
+        busy("");
+        say(sm.title + ": " + e, true);
+        return;
+      }
+      host.hidden = true;
+      toggle.setAttribute("aria-expanded", "false");
+      await openFiles(files, false);
+    });
+    return b;
+  }));
+  toggle.hidden = false;
+  toggle.addEventListener("click", () => {
+    host.hidden = !host.hidden;
+    toggle.setAttribute("aria-expanded", String(!host.hidden));
+  });
+}
+
 async function loadStartupBodies() {
   let list = [];
   try {
@@ -2220,7 +2295,7 @@ async function start() {
   globalThis.decadViewerReady = true;
   refresh();
   say(compactMQ.matches ? "open a .dcs or .step file from ⋯" : "open a .dcs or .step file, or drop one here", false);
-  await loadStartupBodies();
+  await Promise.all([loadStartupBodies(), initSamples()]);
   document.body.classList.add("ready");
   showTourOnce();
   globalThis.decadViewerStarted = true;
