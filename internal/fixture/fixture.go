@@ -16,9 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// stepTolMM is the chord tolerance handed to the STEP writer. It is a fixed
+// STEPToleranceMM is the chord tolerance in mm handed to the STEP writer. It is a fixed
 // part of the fixture definition: changing it changes every STEP byte.
-const stepTolMM = 0.1
+const STEPToleranceMM = 0.1
 
 // Names returns the fixture names in catalogue order.
 func Names() []string {
@@ -55,7 +55,7 @@ func STEP(t testing.TB, name string) []byte {
 		return slices.Clone(b)
 	}
 	var buf bytes.Buffer
-	err := export.STEP(t.Context(), &buf, Build(t, name), units.Millimeters(stepTolMM),
+	err := export.STEP(t.Context(), &buf, Build(t, name), units.Millimeters(STEPToleranceMM),
 		export.WithSTEPTimestamp(time.Unix(0, 0).UTC()),
 		export.WithSTEPName(name),
 		export.WithSTEPAuthor("decad-viewer"),

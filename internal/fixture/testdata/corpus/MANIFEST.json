@@ -1,0 +1,93 @@
+{
+  "decad": "v0.0.0-20261130052041-1f822749bf4f",
+  "go": "1.27.4",
+  "goarch": "amd64",
+  "goamd64": "v1",
+  "files": [
+    {
+      "path": "current/box.step",
+      "fixture": "box",
+      "format": "step",
+      "sha256": "7ce05d22146fcd357fbcca3ab8093f39b922c68488c03bad6c9c208beb237ea2",
+      "min": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "max": {
+        "X": 20,
+        "Y": 10,
+        "Z": 5
+      },
+      "sheet": false
+    },
+    {
+      "path": "current/cavity.step",
+      "fixture": "cavity",
+      "format": "step",
+      "sha256": "9ef6b9258fa8d41d9e22d8858679021e7e75408524ce13b22582fd3f55f2e8c3",
+      "min": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "max": {
+        "X": 20,
+        "Y": 20,
+        "Z": 20
+      },
+      "sheet": false
+    },
+    {
+      "path": "current/cone.step",
+      "fixture": "cone",
+      "format": "step",
+      "sha256": "325f18f9e169fd17172030e9f1a02af574b56cd34925e69f0409963cb4305593",
+      "min": {
+        "X": -10,
+        "Y": 0,
+        "Z": -10
+      },
+      "max": {
+        "X": 10,
+        "Y": 15,
+        "Z": 10
+      },
+      "sheet": false
+    },
+    {
+      "path": "current/cylinder-rotated.step",
+      "fixture": "cylinder-rotated",
+      "format": "step",
+      "sha256": "9f644c2e6ad64d39af139aedfcdb28e2f967b7f08b154d6ecb04efb49f45cb8c",
+      "min": {
+        "X": -5.630860034267086,
+        "Y": -8.256398020855325,
+        "Z": -2.121366415644421
+      },
+      "max": {
+        "X": 15.991139077919417,
+        "Y": 5.982743501527507,
+        "Z": 30.18370974731219
+      },
+      "sheet": false
+    },
+    {
+      "path": "current/plate-hole.step",
+      "fixture": "plate-hole",
+      "format": "step",
+      "sha256": "f8d6784fd41ece575ca8ea9454b736d2f66ba14cc0c9ef04c10b8c7dd925a852",
+      "min": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "max": {
+        "X": 40,
+        "Y": 30,
+        "Z": 4
+      },
+      "sheet": false
+    }
+  ]
+}
