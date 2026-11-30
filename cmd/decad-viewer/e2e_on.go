@@ -87,7 +87,7 @@ func registerTestHook(a *app) {
 		return ""
 	}))
 	hook.Set("pixels", a.callbackValue(func(js.Value, []js.Value) any { return a.r.Pixels() }))
-	hook.Set("lastPick", a.callbackValue(func(js.Value, []js.Value) any { return nil }))
+	hook.Set("lastPick", a.callbackValue(func(js.Value, []js.Value) any { return a.lastPick() }))
 	hook.Set("panics", a.callbackValue(func(js.Value, []js.Value) any { return int(a.g.Panics()) }))
 	hook.Set("rendererInfo", a.callbackValue(func(js.Value, []js.Value) any { return a.r.Info() }))
 	// crash makes a promise callback panic, to show that the guard rejects the
@@ -98,4 +98,23 @@ func registerTestHook(a *app) {
 		})
 	}))
 	js.Global().Set("decadViewerTest", hook)
+}
+
+// lastPick returns the surface the last click met as {body, triangle, kind,
+// index, point}, where kind and index say what the click selected, or null
+// when it met nothing.
+func (a *app) lastPick() any {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p, ok := a.s.LastPick()
+	if !ok {
+		return nil
+	}
+	out := js.Global().Get("Object").New()
+	out.Set("body", p.Body)
+	out.Set("triangle", p.Triangle)
+	out.Set("kind", p.Selected.Kind.String())
+	out.Set("index", p.Selected.Index)
+	out.Set("point", js.Global().Get("Array").New(p.Point.X, p.Point.Y, p.Point.Z))
+	return out
 }

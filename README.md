@@ -9,12 +9,14 @@ rendering or UI dependencies.
 ## Status
 
 The viewer loads binary body frames written by decad's `bodywire.Write`, and STEP files written by decad's
-`export.STEP`, and shows them in a browser with WebGL2. It has no picking, sections or measuring.
+`export.STEP`, and shows them in a browser with WebGL2. It has no sections or measuring yet.
 
 Controls:
 
 - Drag orbits. Shift-drag, middle-drag or right-drag pans. The wheel zooms about the cursor.
 - Touch: one finger orbits, two fingers pinch-zoom and pan. Trackpad: two-finger scroll pans, pinch zooms.
+- Click selects the edge near the cursor, else the face; shift or ctrl-click adds, a click on nothing clears. The
+  cursor highlights what a click would select. Z fits the selection, Escape clears it.
 - Keys: 1 to 7 front, back, left, right, top, bottom, iso. F or Home fits. P toggles perspective and orthographic.
   Arrows orbit, shift plus arrows pan, plus and minus zoom.
 

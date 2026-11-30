@@ -232,6 +232,12 @@ func (a *app) install() {
 	} {
 		listen(a.canvas, name, func(ev js.Value) { a.onPointer(kind, ev) })
 	}
+	listen(a.canvas, "pointerleave", func(js.Value) {
+		a.mu.Lock()
+		a.s.PointerLeave()
+		a.mu.Unlock()
+		a.schedule()
+	})
 	listen(a.canvas, "wheel", a.onWheel)
 	listen(a.canvas, "contextmenu", func(ev js.Value) { ev.Call("preventDefault") })
 	listen(win, "keydown", a.onKey)

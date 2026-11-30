@@ -65,9 +65,40 @@ void main() {
 }
 `
 
+// The thick line vertex shader expands each segment into a quad of uWidth
+// pixels. aSide is +1 or -1 and picks the side of the segment; a vertex at the
+// far end carries the negated sign because it sees the segment reversed.
+const thickVertexSource = `#version 300 es
+in vec3 aPos;
+in vec3 aOther;
+in float aSide;
+uniform mat4 uMVP;
+uniform vec2 uViewport;
+uniform float uWidth;
+void main() {
+	vec4 p = uMVP * vec4(aPos, 1.0);
+	vec4 q = uMVP * vec4(aOther, 1.0);
+	if (p.w <= 0.0 || q.w <= 0.0) {
+		gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+		return;
+	}
+	vec2 hv = uViewport * 0.5;
+	vec2 sp = p.xy / p.w * hv;
+	vec2 sq = q.xy / q.w * hv;
+	vec2 d = sq - sp;
+	float len = length(d);
+	vec2 dir = len > 0.0 ? d / len : vec2(1.0, 0.0);
+	vec2 n = vec2(-dir.y, dir.x);
+	vec2 off = n * aSide * uWidth * 0.5;
+	gl_Position = vec4((sp + off) / hv * p.w, p.z - 0.0002 * p.w, p.w);
+}
+`
+
 const (
 	attribPosition = 0
 	attribNormal   = 1
+	attribOther    = 2
+	attribSide     = 3
 )
 
 // program is a linked shader pair and its uniform locations.
@@ -82,6 +113,7 @@ type Renderer struct {
 	gl      js.Value
 	surface program
 	line    program
+	thick   program
 	// buffers maps the address of an uploaded buffer's first byte to its GL
 	// buffer, so a list that shares buffers with the previous one uploads
 	// nothing.
@@ -110,6 +142,9 @@ func New(canvas js.Value, preserveDrawingBuffer bool) (*Renderer, error) {
 	if r.line, err = r.link(lineVertexSource, lineFragmentSource, []string{"uMVP", "uColor"}); err != nil {
 		return nil, err
 	}
+	if r.thick, err = r.link(thickVertexSource, lineFragmentSource, []string{"uMVP", "uColor", "uViewport", "uWidth"}); err != nil {
+		return nil, err
+	}
 	return r, nil
 }
 
@@ -128,6 +163,8 @@ func (r *Renderer) link(vertexSrc, fragmentSrc string, uniforms []string) (progr
 	gl.Call("attachShader", p, fs)
 	gl.Call("bindAttribLocation", p, attribPosition, "aPos")
 	gl.Call("bindAttribLocation", p, attribNormal, "aNormal")
+	gl.Call("bindAttribLocation", p, attribOther, "aOther")
+	gl.Call("bindAttribLocation", p, attribSide, "aSide")
 	gl.Call("linkProgram", p)
 	if !gl.Call("getProgramParameter", p, gl.Get("LINK_STATUS")).Bool() {
 		return program{}, fmt.Errorf("webgl: link program: %s", gl.Call("getProgramInfoLog", p).String())
@@ -229,13 +266,21 @@ func (r *Renderer) drawCall(handles []js.Value, c drawlist.Call) {
 	r.setState(c.State)
 
 	p := r.surface
-	if c.State.Program == drawlist.ProgramLine {
+	switch c.State.Program {
+	case drawlist.ProgramLine:
 		p = r.line
+	case drawlist.ProgramThickLine:
+		p = r.thick
+	case drawlist.ProgramSurface:
 	}
 	gl.Call("useProgram", p.handle)
 	u := c.Uniforms
 	gl.Call("uniformMatrix4fv", p.loc["uMVP"], false, float32Array(u.MVP[:]))
 	gl.Call("uniform4fv", p.loc["uColor"], float32Array(u.Color[:]))
+	if c.State.Program == drawlist.ProgramThickLine {
+		gl.Call("uniform2fv", p.loc["uViewport"], float32Array(u.Viewport[:]))
+		gl.Call("uniform1f", p.loc["uWidth"], u.Width)
+	}
 	if c.State.Program == drawlist.ProgramSurface {
 		gl.Call("uniformMatrix3fv", p.loc["uNormal"], false, float32Array(u.Normal[:]))
 		gl.Call("uniform3fv", p.loc["uLight"], float32Array(u.Light[:]))
@@ -254,10 +299,24 @@ func (r *Renderer) drawCall(handles []js.Value, c drawlist.Call) {
 	} else {
 		gl.Call("disableVertexAttribArray", attribNormal)
 	}
+	if c.OtherOffset >= 0 {
+		gl.Call("enableVertexAttribArray", attribOther)
+		gl.Call("vertexAttribPointer", attribOther, 3, gl.Get("FLOAT"), false, c.Stride, c.OtherOffset)
+		gl.Call("enableVertexAttribArray", attribSide)
+		gl.Call("vertexAttribPointer", attribSide, 1, gl.Get("FLOAT"), false, c.Stride, c.SideOffset)
+	} else {
+		gl.Call("disableVertexAttribArray", attribOther)
+		gl.Call("disableVertexAttribArray", attribSide)
+	}
 
-	if c.Mode == drawlist.Lines {
+	switch c.Mode {
+	case drawlist.Lines:
 		gl.Call("drawArrays", gl.Get("LINES"), 0, c.Count)
 		return
+	case drawlist.TriangleList:
+		gl.Call("drawArrays", gl.Get("TRIANGLES"), 0, c.Count)
+		return
+	case drawlist.Triangles:
 	}
 	gl.Call("bindBuffer", gl.Get("ELEMENT_ARRAY_BUFFER"), handles[c.IndexBuffer])
 	gl.Call("drawElements", gl.Get("TRIANGLES"), c.Count, gl.Get("UNSIGNED_INT"), c.IndexOffset)
@@ -275,6 +334,14 @@ func (r *Renderer) setState(s drawlist.State) {
 	toggle("DEPTH_TEST", s.DepthTest)
 	toggle("CULL_FACE", s.CullBack)
 	toggle("POLYGON_OFFSET_FILL", s.PolygonOffset)
+	toggle("BLEND", s.Overlay)
+	if s.Overlay {
+		gl.Call("blendFunc", gl.Get("SRC_ALPHA"), gl.Get("ONE_MINUS_SRC_ALPHA"))
+		gl.Call("depthFunc", gl.Get("LEQUAL"))
+	} else {
+		gl.Call("depthFunc", gl.Get("LESS"))
+	}
+	gl.Call("depthMask", !s.Overlay)
 	if s.CullBack {
 		gl.Call("cullFace", gl.Get("BACK"))
 	}

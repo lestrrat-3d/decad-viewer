@@ -125,7 +125,7 @@ STEP input goes through `decad.ReadSTEP`, which samples curves at its own fixed 
 Lands with `internal/scene`. Use exact arithmetic wherever the scene allows it (see "Floating point across
 platforms").
 
-The viewer has no picking. Rows for it apply when it exists. `Camera.Ray` is the unproject. The ortho zoom row's
+Picking lives in `internal/pick`, which imports `scene`; its tests are the pick rows below. `Camera.Ray` is the unproject. The ortho zoom row's
 expected values are worked by hand from the formula, so the test does not use the code under test as its oracle.
 
 | Test class | Oracle | Catches |
@@ -145,6 +145,7 @@ expected values are worked by hand from the formula, so the test does not use th
 | Pick in placed body | hit point's `Body.DistanceToPoint` on the source body ≤ tessellation tolerance + bound | placement transform not applied |
 | Differential pick | accelerated vs brute force over 256 rays per fixture: same body, triangle and bit-equal hit parameter | acceleration structure bugs |
 | Tie-break | dyadic ray through a shared edge → lower triangle index | nondeterministic picks |
+| Edge pick | front view: pixel one row off the bottom front edge picks the front, not the coincident back, segment; a pixel beyond the tolerance picks nothing; the edge behind the body is hidden once the surface depth is given | wrong segment, tolerance ignored, edges picked through material |
 | Determinism | same scene twice → identical matrices | hidden state, map order |
 | Zoom to cursor, perspective | after a zoom, the target-plane point under the cursor (by `Camera.Ray`) is unchanged within `vtest.Bound`, at the size limits too | zoom drifting off the cursor |
 | View presets | bounds with an exactly representable diagonal: eye offset and screen-right vector of each preset equal the hand-worked values | wrong axis, sign or handedness |
@@ -165,6 +166,11 @@ cameras, and compute expected cameras by hand.
 | Wheel | mouse wheel in pixels, lines and ctrl-pinch give the exact zoom-to-cursor result; trackpad scroll pans by the delta times `PixelScale` | wheel kinds mixed up; wrong pan direction |
 | Keys | each shortcut gives its preset direction, fit, projection toggle, arrow step; ctrl, alt and meta chords return false | wrong binding; swallowed browser shortcuts |
 | Commands | each command equals its shortcut; unknown commands are `session.ErrCommand` and change nothing; `StateJSON` is exact | table disagreeing with shortcuts |
+| Click selection | in the default view, clicks on the front, right and top face centres select the face whose triangles lie in y = 0, x = 20 and z = 5; the click one pixel off an edge selects its chain; ctrl toggles; a click on nothing clears; Escape clears | wrong face or kind; stale selection |
+| Click versus drag | a drag, and the last finger of a pinch, select nothing; a tap does | gestures selecting |
+| Hover | the hover is the face under the cursor after the next frame, and clears on leave; the selection stays empty | hover selecting; hover never clearing |
+| Highlight overlays | selected face → one overlay call over its 2 triangles; hover adds one; hovering the selected face adds none; an edge → one thick-line call of 6 vertices per segment | highlights missing or doubled |
+| Fit selection | key `z` centres on the selected face's bounds centre; nothing selected fits the scene | fit ignoring the selection |
 | `FuzzSessionInput` | see "Hostile input and fuzzing" | NaN, gimbal flip, division by zero in gestures |
 
 ## L3 contract: mesh preparation
@@ -184,6 +190,7 @@ on generated arrays (allowed here because decad's constructor is the real produc
 | Index width (only if L3 picks uint16; `meshprep` uses uint32) | generated mesh with 65 535 and 65 536 vertices | index wrap-around |
 | Limit | over-limit triangle count, or coordinates that overflow float32 relative to the centre → `load.ErrLimit` before allocating | out-of-memory on huge meshes; infinite coordinates on the GPU |
 | Degenerate | zero-area triangles are dropped and counted; no NaN normal | NaN normals from degenerate input |
+| Faces and chains | analytic counts per fixture: box 6 faces and 12 chains; plate with hole 7 and 14; cylinder 3 and 2; cavity 12 and 24; open two-wall sheet 2 and 7; ids dense; every triangle of a box face has the same normal | faces merged across sharp edges; chains split along smooth ones |
 | Determinism | twice → equal `vtest.Hash` | map iteration order changing edges per run |
 | `FuzzMeshPrep` | see "Hostile input and fuzzing" | panics on odd meshes |
 
@@ -196,8 +203,9 @@ Lands with `internal/drawlist`.
 | Coverage | each prepared mesh drawn exactly once per pass; index ranges inside their buffers | missing bodies; out-of-range GPU reads |
 | Alignment | every buffer byte offset is a multiple of its element size | WebGL `INVALID_OPERATION` at draw time |
 | Pipeline state by body kind | solids: back-face cull on; sheets: cull off and two-sided shading flag set | sheets with missing back sides |
-| Pass order | surfaces with polygon offset, then edges with depth test on | edges hidden by z-fighting or drawn through bodies |
+| Pass order | surfaces with polygon offset, then edges with depth test on, then overlays | edges hidden by z-fighting or drawn through bodies |
 | Matrix upload | uniform equals the L2 camera × placement matrix converted to float32 in column-major order; translation at elements 12–14 | transposed matrices |
+| Overlays | a triangle overlay holds exactly the named triangles' indices over the item's vertex buffer, in blend state with a polygon offset toward the eye; a line overlay has 6 vertices of 7 floats per segment with the hand-worked side signs; empty or out-of-range lists give nil; two builds share the overlay's buffers by address | highlights over wrong triangles; thick-line quads inside out; re-upload every frame |
 | Determinism | twice → equal `vtest.Hash` | flicker from unstable ordering |
 
 ## L5 contract: presentation
@@ -211,7 +219,7 @@ Lands with `internal/present/webgl`. Tests live in `_e2e/` and run in the `brows
 | `setView(json)` | `{"projection":"ortho"\|"persp","eye":[x,y,z],"target":[x,y,z],"up":[x,y,z],"halfHeightMM":n,"fovYDeg":n}` |
 | `render()` | draws one frame synchronously |
 | `pixels()` | `{width, height, rgba: Uint8Array}`, rows top-down (the hook flips `readPixels` output) |
-| `lastPick()` | `{body: number, triangle: number}` or `null`; the viewer has no picking, so it is always `null` |
+| `lastPick()` | `{body, triangle, kind, index, point}` for the triangle the last click met and what it selected, or `null` when it met nothing |
 | `panics()` | number of panics recovered since load |
 | `getView()` | the camera as JSON text, in the shape `setView` takes |
 | `rendererInfo()` | `UNMASKED_RENDERER_WEBGL` string |
@@ -233,7 +241,8 @@ evaluated in the test.
 | Guard recovers | `crash()` rejects with `panic: ` text; `panics()` = 1; the next `render()` is unchanged | a panic ending the page or going uncounted |
 | HiDPI framebuffer | `deviceScaleFactor` 2: frame is twice the CSS size; probes land on doubled positions | CSS px vs framebuffer px errors |
 | Pointer through DOM | CDP mouse drag, wheel at device scale 1 and 2, touch pinch and key presses → `getView()` equals the hand-worked camera; key 5 renders the top face colour at the centre | events lost between DOM and session; CSS px vs framebuffer px |
-| Pick through DOM (applies when picking exists) | CDP mouse click at a CSS point with `deviceScaleFactor` 2 → `lastPick()` = expected body | CSS px vs framebuffer px errors; DPR bugs |
+| Pick through DOM | CDP mouse click at a CSS point at device scale 1 and 2 → `lastPick()` has the hit point on the clicked face within one pixel, and the face pixel carries the selection tint while another face keeps its shading | CSS px vs framebuffer px errors; highlight not drawn |
+| Hover and edge highlight | cursor over a face → hover tint at that pixel, cursor off the canvas → the plain frame again; a selected edge draws the opaque selection colour on the background one pixel beside it | hover never drawn or never cleared; thick line not drawn |
 | Load failure | corrupt bytes → `load` rejects with L1's error text; a following `render()` still shows the previous scene; `panics()` = 0 | L1 errors lost in the JS bridge; a failed load clearing or corrupting the scene |
 
 ## Fixtures from the real producer
@@ -350,7 +359,7 @@ Fuzz targets:
 | `FuzzMeshPrep` | `internal/meshprep` | bytes → vertex and index arrays → `decad.NewMeshBody`; refusal ends the case | no panic; output invariants | prep panics on degenerate meshes |
 | `FuzzCameraEvents` | `internal/scene` | bytes → event sequence | camera finite; basis orthonormal within `vtest.Bound` | NaN propagation, gimbal flips |
 | `FuzzSessionInput` | `internal/session` | bytes → pointer, wheel and key events on both projections | camera finite; basis orthonormal within `vtest.Bound` for the sequence length | NaN propagation, gimbal flips, gesture state corruption |
-| `FuzzPick` | `internal/scene` | ray floats incl. NaN/Inf | no panic; any hit parameter finite and ≥ 0 | NaN hits |
+| `FuzzPick` | `internal/pick` | ray floats incl. NaN/Inf | no panic; BVH and brute force agree; any hit parameter finite and ≥ 0 | NaN hits |
 
 - `FuzzLoadWire` passes a small `Limits.MaxTriangles`. decad refuses a mesh past it before sampling, which bounds the
   mesh allocated for a valid-looking frame.

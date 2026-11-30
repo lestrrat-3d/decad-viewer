@@ -14,6 +14,7 @@ import (
 	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
 	"github.com/lestrrat-3d/decad-viewer/internal/load"
 	"github.com/lestrrat-3d/decad-viewer/internal/meshprep"
+	"github.com/lestrrat-3d/decad-viewer/internal/pick"
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
 	"github.com/lestrrat-3d/r3"
 )
@@ -38,7 +39,19 @@ type Session struct {
 	sc      scene.Scene
 	bodies  []Body
 	builder *drawlist.Builder
+	index   *pick.Index
 	in      inputState
+
+	mode      PickMode
+	selection []Selection
+	last      LastPick
+	hasLast   bool
+
+	hover                  Selection
+	hasHover               bool
+	hoverX, hoverY         float64
+	hoverValid, hoverDirty bool
+	overlays               map[overlayKey]*drawlist.Overlay
 }
 
 // defaultViewport is the size a session assumes until SetViewport.
@@ -55,7 +68,9 @@ func New() *Session {
 	s.vp = defaultViewport
 	s.sc = scene.Fit(unitBounds(), s.vp.Aspect(), scene.Perspective)
 	s.builder = drawlist.NewBuilder(nil)
+	s.index = pick.NewIndex(nil)
 	s.in = newInputState()
+	s.overlays = map[overlayKey]*drawlist.Overlay{}
 	return s
 }
 
@@ -120,6 +135,7 @@ func (s *Session) Load(ctx context.Context, bodies []load.Body, names []string) 
 		}
 	}
 	s.bodies = prepared
+	s.selection, s.hasHover, s.hasLast = nil, false, false
 	s.rebuild()
 	s.sc = scene.Fit(bounds, s.vp.Aspect(), s.sc.Camera.Projection)
 	return nil
@@ -132,9 +148,16 @@ func (s *Session) rebuild() {
 		items[i] = drawlist.Item{Mesh: b.Mesh, Sheet: b.Sheet}
 	}
 	s.builder = drawlist.NewBuilder(items)
+	meshes := make([]*meshprep.Mesh, len(s.bodies))
+	for i, b := range s.bodies {
+		meshes[i] = b.Mesh
+	}
+	s.index = pick.NewIndex(meshes)
+	s.overlays = map[overlayKey]*drawlist.Overlay{}
 }
 
 // Frame returns the draw list for the current state and viewport.
 func (s *Session) Frame() drawlist.DrawList {
-	return s.builder.Build(s.sc.Camera, s.vp)
+	s.resolveHover()
+	return s.builder.Build(s.sc.Camera, s.vp, s.overlayList()...)
 }

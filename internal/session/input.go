@@ -88,6 +88,9 @@ const (
 	keyPanPx = 32
 	// keyZoomWheel is the wheel delta one zoom key press stands for.
 	keyZoomWheel = scene.WheelUnit / 4
+	// clickSlopPx is how far a pointer may move between down and up and still
+	// be a click.
+	clickSlopPx = 4
 )
 
 // pointer is a pointer that is down.
@@ -96,14 +99,24 @@ type pointer struct {
 	touch bool
 	x, y  float64
 	pan   bool
+	// startX and startY are where the pointer went down; moved is set once it
+	// has left clickSlopPx of that point; button and mods are those of the
+	// press.
+	startX, startY float64
+	moved          bool
+	button         int
+	mods           Mods
 }
 
 // inputState is the pointers that are down, in the order they went down.
 type inputState struct {
 	down []pointer
+	// gesture is set when two touches were down together, until every
+	// pointer is up, so lifting the pinch's last finger is not a tap.
+	gesture bool
 }
 
-func newInputState() inputState { return inputState{down: nil} }
+func newInputState() inputState { return inputState{down: nil, gesture: false} }
 
 func (in *inputState) find(id int) int {
 	return slices.IndexFunc(in.down, func(p pointer) bool { return p.id == id })
@@ -122,18 +135,30 @@ func (s *Session) Pointer(ev PointerEvent) bool {
 		}
 		in.down = append(in.down, pointer{
 			id: ev.ID, touch: ev.Touch, x: ev.X, y: ev.Y, pan: ev.Mods.Shift || ev.Button != 0,
+			startX: ev.X, startY: ev.Y, moved: false, button: ev.Button, mods: ev.Mods,
 		})
+		if ev.Touch && slices.ContainsFunc(in.down[:len(in.down)-1], func(p pointer) bool { return p.touch }) {
+			in.gesture = true
+		}
 		return false
 	case PointerMove:
 		if i < 0 {
-			return false
+			return s.hoverAt(ev)
 		}
 		return s.dragPointer(i, ev)
 	case PointerUp, PointerCancel:
 		if i < 0 {
 			return false
 		}
+		p := in.down[i]
 		in.down = slices.Delete(in.down, i, i+1)
+		if len(in.down) == 0 {
+			tap := !in.gesture && !p.moved && ev.Kind == PointerUp && p.button == 0 && finite2(ev.X, ev.Y)
+			in.gesture = false
+			if tap {
+				return s.click(ev.X, ev.Y, p.mods)
+			}
+		}
 		return false
 	}
 	return false
@@ -147,11 +172,17 @@ func (s *Session) dragPointer(i int, ev PointerEvent) bool {
 	if !finite2(ev.X, ev.Y) {
 		return false
 	}
+	if math.Hypot(ev.X-p.startX, ev.Y-p.startY) > clickSlopPx {
+		p.moved = true
+	}
 	touches := 0
 	for _, q := range in.down {
 		if q.touch {
 			touches++
 		}
+	}
+	if touches >= 2 {
+		in.gesture = true
 	}
 	if p.touch && touches >= 2 {
 		return s.pinch(i, ev)
@@ -163,6 +194,17 @@ func (s *Session) dragPointer(i int, ev PointerEvent) bool {
 		kind = scene.EventPan
 	}
 	s.sc.Apply(scene.Event{Kind: kind, DX: dx, DY: dy, X: 0, Y: 0}, s.vp)
+	return true
+}
+
+// hoverAt records the cursor of a pointer that is not down, for the next frame
+// to pick under. Touch has no hover. It returns true so the page draws a frame.
+func (s *Session) hoverAt(ev PointerEvent) bool {
+	if ev.Touch || !finite2(ev.X, ev.Y) {
+		return false
+	}
+	s.hoverX, s.hoverY = ev.X, ev.Y
+	s.hoverValid, s.hoverDirty = true, true
 	return true
 }
 
@@ -255,6 +297,8 @@ var keyPresets = map[string]scene.ViewPreset{
 //
 //	1 to 7      front, back, left, right, top, bottom, iso
 //	f, Home     fit the whole scene
+//	z           fit the selection, or the scene when nothing is selected
+//	Escape      clear the selection
 //	p           toggle perspective and orthographic
 //	arrows      orbit 15 degrees; with shift, pan
 //	+, -        zoom in, out about the screen centre
@@ -270,6 +314,10 @@ func (s *Session) Key(ev KeyEvent) bool {
 	switch ev.Key {
 	case "f", "F", "Home":
 		s.sc.Fit(s.vp.Aspect())
+	case "z", "Z":
+		s.fitSelection()
+	case "Escape":
+		s.ClearSelection()
 	case "p", "P":
 		s.toggleProjection()
 	case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown":

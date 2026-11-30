@@ -325,3 +325,66 @@ func TestEdgesNeverOnFlatFaces(t *testing.T) {
 		require.Equal(t, 1, differing, "segment %d is diagonal", i)
 	}
 }
+
+// TestFacesAndChains catches faces and edge chains that merge across a sharp
+// edge or split along a smooth one. The expected counts are worked from the
+// fixture geometry: a box has 6 faces and 12 edges; a plate with a through hole
+// has top, bottom, 4 sides and the hole wall, and 12 outline edges plus 2 rims;
+// a cylinder has two caps and a wall, and 2 rims; the open sheet of two walls
+// has 2 faces and, per wall, a top and a bottom edge plus 3 vertical edges
+// shared or at its ends.
+func TestFacesAndChains(t *testing.T) {
+	cases := []struct {
+		name          string
+		faces, chains int
+		chord         float64
+	}{
+		{"box", 6, 12, chordMM},
+		{"plate-hole", 7, 14, fineChordMM},
+		{"cylinder-rotated", 3, 2, fineChordMM},
+		{"cavity", 12, 24, chordMM},
+		{"sheet-open", 2, 7, chordMM},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := prepare(t, meshAt(t, c.name, c.chord))
+			require.Equal(t, c.faces, m.Faces)
+			require.Equal(t, c.chains, m.Chains)
+			require.Len(t, m.TriFace, len(m.Indices)/3)
+			require.Len(t, m.EdgeChain, len(m.EdgeSegments)/6)
+			for _, f := range m.TriFace {
+				require.True(t, f >= 0 && int(f) < m.Faces)
+			}
+			// Every id is used: ids are dense.
+			seen := map[int32]struct{}{}
+			for _, f := range m.TriFace {
+				seen[f] = struct{}{}
+			}
+			require.Len(t, seen, m.Faces)
+			seen = map[int32]struct{}{}
+			for _, ch := range m.EdgeChain {
+				seen[ch] = struct{}{}
+			}
+			require.Len(t, seen, m.Chains)
+		})
+	}
+}
+
+// TestFaceTrianglesShareNormals catches a face that spans a sharp edge: all
+// triangles of one face of the box have the same analytic normal axis.
+func TestFaceTrianglesShareNormals(t *testing.T) {
+	m := prepare(t, mesh(t, "box"))
+	axes := map[int32]r3.Vec{}
+	for tri := range len(m.Indices) / 3 {
+		a, b, c := world(m, int(m.Indices[3*tri])), world(m, int(m.Indices[3*tri+1])), world(m, int(m.Indices[3*tri+2]))
+		n, ok := b.Sub(a).Cross(c.Sub(a)).Normalize()
+		require.True(t, ok)
+		f := m.TriFace[tri]
+		if want, seen := axes[f]; seen {
+			require.InDelta(t, 0, n.Sub(want).Len(), vtest.Bound(1, 16))
+			continue
+		}
+		axes[f] = n
+	}
+	require.Len(t, axes, 6)
+}
