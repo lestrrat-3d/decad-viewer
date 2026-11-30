@@ -304,6 +304,20 @@ evaluated in the test.
 | Hover and edge highlight | cursor over a face → hover tint at that pixel, cursor off the canvas → the plain frame again; a selected edge draws the opaque selection colour on the background one pixel beside it | hover never drawn or never cleared; thick line not drawn |
 | Load failure | corrupt bytes → `load` rejects with L1's error text; a following `render()` still shows the previous scene; `panics()` = 0 | L1 errors lost in the JS bridge; a failed load clearing or corrupting the scene |
 
+## SpaceMouse contract
+
+Lands with `internal/spacemouse` and the page's SpaceMouse block. Reports are written by hand, byte by byte; there is
+no device in CI.
+
+| Test class | Oracle | Catches |
+|---|---|---|
+| Axes | hand-written bytes: `01 00 ff ff 5e 01` is (1, -1, 350); `00 80 ff 7f 00 01` is (-32768, 32767, 256) | byte order, sign, axis order |
+| Buttons | `05 80` is bits 0, 2 and 15; bytes past the eighth are ignored | bit order or width |
+| Refusals | 5-byte axis report, empty button report: `ErrShort`; id 9: `ErrUnknown` | short or unknown reports read as zeros |
+| Model table | the Pro Wireless receiver is `0x256f:0xc632` with 15 buttons; the same product id under the other vendor is absent | lost or confused entries |
+| `FuzzDecode` | see "Hostile input and fuzzing" | panics, wrong kinds |
+| Block through the page | `_e2e` replaces `navigator.hid` with a fake device: Connect, reports and their decoded log lines, the summary per id, the descriptor, the no-data hint and its removal, denied, cancelled, disconnect and unplug states | block not following the device |
+
 ## Page contract
 
 Lands with `web/index.html`. The tests run the shipped page and the shipped, hook-free program in headless Chrome at
@@ -442,6 +456,7 @@ Fuzz targets:
 | `FuzzMeshPrep` | `internal/meshprep` | bytes → vertex and index arrays → `decad.NewMeshBody`; refusal ends the case | no panic; output invariants | prep panics on degenerate meshes |
 | `FuzzCameraEvents` | `internal/scene` | bytes → event sequence | camera finite; basis orthonormal within `vtest.Bound` | NaN propagation, gimbal flips |
 | `FuzzSessionInput` | `internal/session` | bytes → pointer, wheel and key events on both projections | camera finite; basis orthonormal within `vtest.Bound` for the sequence length | NaN propagation, gimbal flips, gesture state corruption |
+| `FuzzDecode` | `internal/spacemouse` | report id and bytes | no panic; an error is `ErrShort` or `ErrUnknown` with a `KindUnknown` report; a result has the kind of its report id and a description | panics or a wrong kind on odd reports |
 | `FuzzRestoreView` | `internal/session` | bytes → `RestoreView` on a two-body session | no panic; the camera is finite with a basis; a frame draws and the view saves | crafted saved views |
 | `FuzzPick` | `internal/pick` | ray floats incl. NaN/Inf | no panic; BVH and brute force agree; any hit parameter finite and ≥ 0 | NaN hits |
 
