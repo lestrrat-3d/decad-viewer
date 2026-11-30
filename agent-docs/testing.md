@@ -95,8 +95,7 @@ An oracle is the independent source of the expected value. Accepted oracles, str
 
 ## L1 contract: input decoding
 
-The viewer loads binary frames only (see `agent-docs/design.md`, "Scope"). Rows with STEP input apply when STEP
-loading exists.
+The viewer loads binary frames and decad-written STEP files (see `agent-docs/design.md`, "Scope").
 
 Lands in the same PR as `internal/load`. Inputs come from `internal/fixture` (live) and the corpus (committed).
 The Input column says which reader a row exercises. Wire input (`.dcs`) is tessellated at a tolerance L1 chooses.

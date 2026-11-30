@@ -8,8 +8,9 @@ rendering or UI dependencies.
 
 ## Status
 
-The viewer loads binary body frames written by decad's `bodywire.Write` and shows them in a browser with WebGL2:
-orbit, pan and zoom. It has no picking, STEP loading, sections or measuring.
+The viewer loads binary body frames written by decad's `bodywire.Write`, and STEP files written by decad's
+`export.STEP`, and shows them in a browser with WebGL2: orbit, pan and zoom. It has no picking, sections or
+measuring.
 
 To try it, from the repository root:
 
@@ -17,7 +18,7 @@ To try it, from the repository root:
 go run ./cmd/decad-viewer-serve -body internal/fixture/testdata/corpus/current/plate-hole.dcs
 ```
 
-Then open the printed address. The page also opens other `.dcs` files from its file input.
+Then open the printed address. The page also opens other `.dcs` and `.step` files from its file input.
 
 ## License
 
