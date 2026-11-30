@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 
 	"github.com/lestrrat-3d/decad"
 	"github.com/lestrrat-3d/decad/bodywire"
@@ -30,8 +29,15 @@ var ErrLimit = errors.New("load: limit exceeded")
 // is fixed by decad and is not a Limits field.
 const STEPChordMM = 0.01
 
+// MinChordMM and MaxChordMM bound Limits.ChordMM. A chord under MinChordMM
+// would only hit the triangle limit, and one over MaxChordMM is not a surface.
+const (
+	MinChordMM = 0.0005
+	MaxChordMM = 10.0
+)
+
 // Limits bounds what Decode accepts. Every field must be positive and
-// ChordMM finite; any other value is ErrLimit.
+// ChordMM within [MinChordMM, MaxChordMM]; any other value is ErrLimit.
 type Limits struct {
 	// MaxInputBytes is the most bytes Decode reads from the reader.
 	MaxInputBytes int64
@@ -44,7 +50,8 @@ type Limits struct {
 	MaxBodies int
 	// ChordMM is the chord tolerance in mm that curved faces are tessellated
 	// at. A faceted frame whose sender claims a larger bound is tessellated at
-	// that bound instead.
+	// that bound instead. It does not apply to STEP input, which decad samples at
+	// STEPChordMM.
 	ChordMM float64
 }
 
@@ -61,8 +68,9 @@ func DefaultLimits() Limits {
 
 func (l Limits) validate() error {
 	if l.MaxInputBytes <= 0 || l.MaxDecodedBytes <= 0 || l.MaxTriangles <= 0 || l.MaxBodies <= 0 ||
-		!(l.ChordMM > 0) || math.IsInf(l.ChordMM, 0) {
-		return fmt.Errorf("%w: every limit must be positive and the chord finite", ErrLimit)
+		!(l.ChordMM >= MinChordMM && l.ChordMM <= MaxChordMM) {
+		return fmt.Errorf("%w: every limit must be positive and the chord between %g and %g mm",
+			ErrLimit, MinChordMM, MaxChordMM)
 	}
 	return nil
 }

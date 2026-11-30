@@ -159,6 +159,13 @@
       <label>Background <input id="background" type="color" value="#102040"></label>
       <button id="btn-clear-points" data-cmd="measure" data-arg="clear">Clear points</button>
     </div>
+
+    <!-- open-options: self-contained block -->
+    <h2>Open options</h2>
+    <div class="row">
+      <label>Chord mm <input id="chord" type="number" min="0.0005" max="10" step="any" placeholder="0.1" style="width: 80px"></label>
+    </div>
+    <div class="row" id="chord-note">Applies to .dcs files opened next. STEP files use decad's fixed 0.01 mm chord.</div>
   </aside>
 
   <footer id="statusbar">
@@ -355,7 +362,8 @@ async function openFiles(files, add) {
         continue;
       }
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const info = await api().load(bytes, file.name, add || loaded > 0);
+      const chord = $("chord").value.trim();
+      const info = await api().load(bytes, file.name, add || loaded > 0, chord === "" ? undefined : Number(chord));
       loaded++;
       say(file.name + ": " + info.bodies + (info.bodies === 1 ? " body" : " bodies") + " loaded", false);
     } catch (e) {

@@ -57,9 +57,11 @@ func (a *appPage) eval(t *testing.T, script string, out any) {
 // pageState is the part of decadViewer.state() the tests read.
 type pageState struct {
 	Bodies []struct {
-		Name    string `json:"name"`
-		Visible bool   `json:"visible"`
-		Color   string `json:"color"`
+		Name    string  `json:"name"`
+		Visible bool    `json:"visible"`
+		Color   string  `json:"color"`
+		Chord   float64 `json:"chordMM"`
+		Tris    int     `json:"triangles"`
 	} `json:"bodies"`
 	Projection string `json:"projection"`
 	Display    string `json:"display"`
@@ -382,4 +384,43 @@ func TestAppDownloads(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(res.Text), &want))
 	require.Equal(t, want.Camera.Eye, eye)
+}
+
+// TestAppChord catches a chord field that never reaches the decoder: a smaller
+// chord on the same .dcs file gives more triangles and the body reports that
+// chord, a STEP file keeps decad's fixed 0.01 mm whatever the field says, and a
+// chord outside the limits is an error in the status line with the scene kept.
+func TestAppChord(t *testing.T) {
+	a := openApp(t)
+	dir := t.TempDir()
+	plate := filepath.Join(dir, "plate.dcs")
+	require.NoError(t, os.WriteFile(plate, corpus(t, "plate-hole"), 0o600))
+	step := filepath.Join(dir, "plate.step")
+	require.NoError(t, os.WriteFile(step, corpusFile(t, "plate-hole", "step"), 0o600))
+
+	// open sets the field, uploads file and waits until the first body reports
+	// wantChord. The status text alone cannot tell a second identical load from
+	// the first.
+	open := func(chord, file string, wantChord float64) {
+		a.eval(t, fmt.Sprintf(`document.getElementById("chord").value = %q`, chord), nil)
+		require.NoError(t, chromedp.Run(a.ctx, chromedp.SetUploadFiles("#file-open", []string{file}, chromedp.ByID)))
+		require.NoError(t, chromedp.Run(a.ctx, chromedp.Poll(
+			fmt.Sprintf(`(JSON.parse(decadViewer.state()).bodies[0] || {}).chordMM === %v`, wantChord), nil,
+			chromedp.WithPollingTimeout(10*time.Second))))
+	}
+	open("2", plate, 2)
+	coarse := a.state(t).Bodies[0]
+	open("0.5", plate, 0.5)
+	fine := a.state(t).Bodies[0]
+	require.Greater(t, fine.Tris, coarse.Tris)
+
+	open("2", step, 0.01)
+
+	a.eval(t, `document.getElementById("chord").value = "100"`, nil)
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.SetUploadFiles("#file-open", []string{plate}, chromedp.ByID)))
+	a.waitStatus(t, "plate.dcs: load: limit exceeded")
+	var cls string
+	a.eval(t, `document.getElementById("status").className`, &cls)
+	require.Equal(t, "error", cls)
+	require.Equal(t, 0.01, a.state(t).Bodies[0].Chord)
 }
