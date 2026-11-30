@@ -93,12 +93,15 @@ A failed load leaves the previous meshes and camera in place.
 
 ### `internal/drawlist`
 
-- `Build(scene.Camera, Viewport, []Item) DrawList`, where `Item{Mesh *meshprep.Mesh, Sheet bool}`.
-- `DrawList{ClearColor, Buffers, Passes}`. Buffers hold little-endian bytes. A pass holds pipeline state and draw
-  calls. Calls carry attribute layout, the model-view-projection matrix as column-major float32, the model-view
-  rotation, the light direction and colours.
-- Pass 1 draws surfaces with polygon offset and depth test. Pass 2 draws edge lines with depth test. Solids cull back
-  faces; sheets do not and set the two-sided flag.
+- `Build(scene.Camera, scene.Viewport, []Item) DrawList`, where `Item{Mesh *meshprep.Mesh, Sheet bool}`.
+- `DrawList{ClearColor, Buffers, Passes}`. Buffers hold little-endian bytes. Each `Call` carries its own `State`
+  (program, back-face culling, two-sided flag, depth test, polygon offset), the attribute layout in bytes, and
+  `Uniforms`: the model-view-projection matrix and the model-view 3x3 as column-major float32, the light
+  direction, the colours and the shading factors.
+- Pass `surfaces` draws indexed triangles with polygon offset and depth test. Pass `edges` follows with lines and
+  depth test. Solids cull back faces; sheets do not and set the two-sided flag.
+- The shading model is `base.rgb * (Ambient + Diffuse * max(dot(n, LightDir), 0))` with `n` in view space. A
+  sheet seen from behind uses the flipped normal and `SheetBackColor`.
 
 ### `internal/present/webgl`
 
