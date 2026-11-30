@@ -78,28 +78,48 @@ Output
 
 ## SpaceMouse
 
-The panel's SpaceMouse block reads a 3Dconnexion SpaceMouse straight from the page with WebHID, with no helper
-program. It needs a Chromium-based browser (Chrome, Edge) and a page served over https or from `localhost`, and
-the browser asks you to pick the device each time the permission is new. The page decodes reports in Go
-(`internal/spacemouse`).
+The panel's SpaceMouse block drives the camera from a 3Dconnexion SpaceMouse that the page reads directly with
+WebHID, with no helper program. It needs a Chromium-based browser (Chrome, Edge) and a page served over https or from
+`localhost`. The browser asks you to pick the device once per origin. The page hands each report to Go
+(`internal/spacemouse`), which decodes it and moves the camera.
 
-The block is a diagnostic: it lists the paired device, shows the report layout the browser read from the device,
-and logs live reports with their bytes and decoded values. Nothing moves the camera yet.
+- Pan: push the cap right, and lift it to pan up. Zoom: push it away to zoom in, pull to zoom out. Orbit: tilt
+  it forward or back to tip the eye, tilt or twist it sideways to turn the model about the vertical axis.
+- Settings: sensitivity, dead zone, locks for pan, orbit and zoom (uncheck to lock), "one axis at a time" (only the
+  strongest axis acts), and a sign flip for each of the six axes. They are kept in the browser's local storage.
+- Buttons: button 0 fits the scene and button 1 shows the iso view. Button numbers differ between models, so pick an
+  action (a standard view, fit, fit selection or the projection toggle), click "Assign a button" and press the
+  button on the device. The × beside an assignment removes it.
+- The state line says Not connected, Connected, receiving data, No device was chosen, Permission denied, or
+  Device disconnected. After three seconds of silence it says "No data. Is 3DxWare running?".
+- The Report descriptor and Live reports parts of the block stay available as diagnostics. Copy diagnostics copies
+  the device ids, the report layout and the last reports as text.
 
-The 3DxWare driver may hold the device, and then WebHID opens it but receives no reports. The block says so after
-three seconds of silence. Try the device with the driver running and with it exited (tray icon, Exit), and over
-Bluetooth and over the receiver:
+The signs and the report layout of each model are not checked against a device in CI. The report layout used is the
+one older devices document: report 1 translation, report 2 rotation, report 3 buttons.
 
-1. Open the viewer on `localhost` in the browser and find SpaceMouse in the panel.
-2. Click Connect and choose the SpaceMouse in the browser's prompt.
-3. Push, tilt and press the device. The state line says "receiving data" and the live log fills when it works.
-4. If the state says no data has arrived, exit 3DxWare from its tray icon and click Connect again.
-5. Click Copy diagnostics and keep the text. It holds the vendor and product ids, the report layout and the last
-   reports, for each of the four cases (driver on or off, Bluetooth or receiver).
+If the 3DxWare driver holds the device, WebHID opens it but gets no reports. Exit 3DxWare from its tray icon, then click
+Connect again. If the driver has to stay on, 3Dconnexion's own web interface, 3DconnexionJS, works with the driver
+running. It needs the 3DxWare driver and the SDK from 3Dconnexion's developer area under its licence, and the viewer does
+not include it.
 
-If the driver blocks WebHID and has to stay on, the alternative is 3Dconnexion's own web interface, 3DconnexionJS,
-which needs the 3DxWare driver and the SDK from 3Dconnexion's developer area under its licence. The viewer does not
-include it.
+What to try on a SpaceMouse Pro Wireless (Windows, Chrome or Edge, viewer on `localhost`):
+
+1. Load a body. Click Connect in the SpaceMouse block and choose the device. The state says "receiving data" after
+   you touch it. Try this with 3DxWare running and with it exited, and over Bluetooth and over the receiver.
+2. Push the cap right, left, away and toward you. The model should slide right, slide left, grow and shrink. If a
+   direction is backwards, tick Invert for that axis (Tx, Ty or Tz).
+3. Lift and press the cap. The model should move up and down. Tick Invert Tz if it does not.
+4. Tilt the cap forward and back, then left and right, then twist it. Forward should tip the eye up, and left and
+   right should turn the model. Tick Invert Rx, Ry or Rz for a backwards axis.
+5. Let go of the cap. The camera must stop within a moment. If it drifts, raise the dead zone.
+6. Raise and lower Sensitivity and check the speed follows. Uncheck Pan, Orbit or Zoom and check that motion stops;
+   tick "One axis at a time" and check that a diagonal push moves along one axis only.
+7. Press button 0 (the left one on a Compact; try each on the Pro) for Fit and button 1 for the iso view. Assign
+   the labelled view buttons of the Pro Wireless with "Assign a button", then press each and check the view.
+8. Reload the page. The settings and button assignments must still be there.
+9. Click Disconnect, then Connect again. Unplug or switch off the device while connected. The state line must say so.
+10. Click Copy diagnostics at the end and keep the text, for any step that failed.
 
 ## Layout
 

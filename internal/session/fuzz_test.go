@@ -22,7 +22,7 @@ func applyFuzz(s *session.Session, data []byte) int {
 		f := func(i int) float64 { return math.Float64frombits(binary.LittleEndian.Uint64(data[3+8*i:])) }
 		mods := session.Mods{Shift: data[2]&1 != 0, Ctrl: data[2]&2 != 0, Alt: false, Meta: false}
 		id := int(data[1] % 3)
-		switch data[0] % 8 {
+		switch data[0] % 9 {
 		case 0, 1, 2, 3:
 			s.Pointer(session.PointerEvent{Kind: session.PointerKind(data[0] % 4), ID: id, Touch: data[2]&4 != 0, X: f(0), Y: f(1), Button: int(data[2]>>3) % 3, Mods: mods})
 		case 4, 5:
@@ -33,6 +33,8 @@ func applyFuzz(s *session.Session, data []byte) int {
 			s.Key(session.KeyEvent{Key: string([]byte{"12345671fpP+-"[data[1]%13]}), Mods: mods})
 		case 7:
 			s.Key(session.KeyEvent{Key: []string{"ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"}[data[1]%4], Mods: mods})
+		case 8:
+			s.Navigate(session.Navigation{Azimuth: f(0), Elevation: f(1), PanX: f(2), PanY: f(3), Zoom: f(0) - f(1)})
 		}
 		n++
 	}
@@ -57,6 +59,7 @@ func FuzzSessionInput(f *testing.F) {
 	f.Add(fuzzSeed(4, 0, 2, 5, 5, 0, math.NaN()))
 	f.Add(fuzzSeed(5, 1, 0, 1e9, 1e9, math.Inf(1), -1e300))
 	f.Add(append(fuzzSeed(6, 5, 0), fuzzSeed(7, 1, 1)...))
+	f.Add(append(fuzzSeed(8, 0, 0, 0.25, 0.25, 0.125, -0.125), fuzzSeed(8, 0, 0, 1e300, math.NaN(), math.Inf(1), -3)...))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		for _, proj := range []scene.Projection{scene.Perspective, scene.Orthographic} {
 			s := newBoxSession(t)
