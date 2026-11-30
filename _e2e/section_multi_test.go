@@ -246,13 +246,16 @@ func TestAppSectionPlanes(t *testing.T) {
 	a.eval(t, `document.getElementById("plane-select").dispatchEvent(new Event("change", {bubbles: true}))`, nil)
 	require.Equal(t, 0, a.planes(t).Planes.Current)
 
+	// Read the still plane before the sweep starts: the animated plane moves in
+	// real time, so its offset after the click is not the other plane's.
+	standing := a.planes(t).Planes.Planes[1].Offset
 	a.click(t, "#section-animate")
 	start := a.planes(t).Planes.Planes[0]
 	require.True(t, start.Animate)
 	require.Eventually(t, func() bool {
 		return a.planes(t).Planes.Planes[0].Offset != start.Offset
 	}, 5*time.Second, 100*time.Millisecond, "the animated plane never moved")
-	require.Equal(t, start.Offset, a.planes(t).Planes.Planes[1].Offset, "the other plane stands still")
+	require.Equal(t, standing, a.planes(t).Planes.Planes[1].Offset, "the other plane stands still")
 
 	a.click(t, "#section-animate")
 	a.click(t, "#plane-remove")
