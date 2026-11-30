@@ -523,7 +523,8 @@ func TestPhoneRotation(t *testing.T) {
 // loaded and two samples listed, the empty state's Load sample button shows
 // both with their body counts, a tap on the four-body scene opens all four
 // bodies in order, and its Explode slider is live without the one-body note.
-// With no samples listed the button stays hidden.
+// In landscape the empty state scrolls to the last of four scenes. With no
+// samples listed the button stays hidden.
 func TestPhoneSamples(t *testing.T) {
 	a := openPhoneSamples(t, phoneW, phoneH, nil, []sampleScene{
 		{Title: "Four parts", Bodies: []string{"box", "plate-hole", "cylinder-rotated", "cavity"}},
@@ -546,6 +547,23 @@ func TestPhoneSamples(t *testing.T) {
 	a.tap(t, "#btn-explode")
 	require.False(t, a.jsBool(t, `document.getElementById("explode-factor").disabled`))
 	require.False(t, a.jsBool(t, shownJS("#explode-note")))
+
+	// In landscape the list is taller than the view; the empty state scrolls
+	// and the last scene is still reachable.
+	land := openPhoneSamples(t, phoneH, phoneW, nil, []sampleScene{
+		{Title: "Four parts", Bodies: []string{"box", "plate-hole", "cylinder-rotated", "cavity"}},
+		{Title: "Two parts", Bodies: []string{"box", "plate-hole"}},
+		{Title: "Three parts", Bodies: []string{"box", "plate-hole", "cone"}},
+		{Title: "One part", Bodies: []string{"cone"}},
+	})
+	land.tap(t, "#btn-samples")
+	land.tap(t, "#sample-list button:last-child")
+	// A user can only scroll the empty state itself; the stage, which clips,
+	// must not have been scrolled to reach the button.
+	require.Zero(t, land.stateNumJS(t, `document.getElementById("stage").scrollTop`))
+	require.Positive(t, land.stateNumJS(t, `document.getElementById("empty-state").scrollTop`))
+	land.waitJS(t, `JSON.parse(decadViewer.state()).bodies.length === 1`)
+	require.Equal(t, "cone.dcs", land.state(t).Bodies[0].Name)
 
 	none := openPhone(t, phoneW, phoneH, nil)
 	require.False(t, none.jsBool(t, shownJS("#btn-samples")))

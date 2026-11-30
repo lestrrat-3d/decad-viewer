@@ -342,6 +342,9 @@
   #sample-list button span { display: grid; gap: 1px; }
   #sample-list button small { color: var(--text-3); font-size: var(--fs-1); }
   body.ready.is-empty #empty-state { display: flex; }
+  /* With nothing loaded the canvas has no gestures to give, so the empty
+     state takes input and scrolls when its sample list is taller than the view. */
+  #empty-state { pointer-events: auto; overflow-y: auto; overscroll-behavior: contain; align-items: safe center; }
 
   #loading { display: flex; z-index: 8; pointer-events: auto; background: var(--bg-glow), var(--bg);
     transition: opacity var(--t-3) var(--ease), visibility var(--t-3); }
