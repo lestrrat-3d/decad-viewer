@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
@@ -199,4 +200,29 @@ func TestSheetReadout(t *testing.T) {
 	}
 	require.True(t, names["area"])
 	require.False(t, names["volume"] || names["mass"] || names["centre x"])
+}
+
+// TestDistanceNoise catches rounding noise shown as a measurement: in a perspective
+// top view of the plate, two clicks on its flat top face give rays whose hit points carry noise
+// of about 1e-14 mm in z, and the distance reads a dz of exactly 0 while dx and dy
+// are the differences of the reported points.
+func TestDistanceNoise(t *testing.T) {
+	s := session.New()
+	s.SetViewport(boxTopDown(t).Viewport())
+	require.NoError(t, s.Load(t.Context(), decodeFixture(t, "plate-hole"), nil))
+	_, err := s.Command("view", "top")
+	require.NoError(t, err)
+	_, err = s.Command("measure", "distance")
+	require.NoError(t, err)
+	clickPixel(s, 100.3, 50.7, noMods)
+	clickPixel(s, 140.9, 70.2, noMods)
+	pts := s.State().Measure.Points
+	require.Len(t, pts, 2)
+	require.InDelta(t, 4, pts[0][2], vtest.Bound(4, 32), "both points are on the plate's top face")
+
+	r := readout(t, s, "distance")
+	require.Equal(t, 0.0, row(t, r, "dz").Value)
+	require.InDelta(t, pts[1][0]-pts[0][0], row(t, r, "dx").Value, vtest.Bound(20, 8))
+	require.InDelta(t, pts[1][1]-pts[0][1], row(t, r, "dy").Value, vtest.Bound(20, 8))
+	require.InDelta(t, math.Hypot(row(t, r, "dx").Value, row(t, r, "dy").Value), row(t, r, "distance").Value, vtest.Bound(20, 8))
 }
