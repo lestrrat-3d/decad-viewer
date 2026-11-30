@@ -355,6 +355,6 @@ func TestCommands(t *testing.T) {
 		`"projection":"persp","pickMode":"auto","display":"shaded-edges","background":"#102040","selection":[],`+
 		`"section":{"on":false,"axis":"x","offset":10,"min":0,"max":20,"flip":false},`+
 		`"sectionPlanes":{"current":0,"max":6,"planes":[{"axis":"x","offset":10,"min":0,"max":20,"flip":false,"animate":false}]},`+
-		`"explode":{"factor":0,"axis":"radial","max":4},`+
+		`"explode":{"active":false,"factor":0,"axis":"radial","max":4},`+
 		`"measure":{"tool":"off","points":[],"density":1},"readouts":[]}`, js)
 }

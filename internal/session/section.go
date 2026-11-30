@@ -46,7 +46,8 @@ type sectionState struct {
 	planes []sectionPlane
 	// cur is the plane the section commands change.
 	cur int
-	// bounds is the range of the offsets: the bounds of what is shown.
+	// bounds is the range of the offsets: the assembled bounds of the bodies,
+	// which the exploded view does not change.
 	bounds scene.Bounds
 }
 
@@ -164,7 +165,7 @@ func (s sectionState) animating() bool {
 // SetSection turns the section on or off.
 func (s *Session) SetSection(on bool) {
 	s.section.on = on
-	s.section.fit(s.allBounds())
+	s.section.fit(s.restBounds())
 	s.overlays = map[overlayKey]*drawlist.Overlay{}
 }
 
@@ -177,7 +178,7 @@ func (s *Session) SetSectionAxis(axis int) {
 	p := s.section.current()
 	p.axis = axis
 	p.offset = math.NaN()
-	s.section.fit(s.allBounds())
+	s.section.fit(s.restBounds())
 }
 
 // SetSectionOffset moves the current plane to offset mm along its axis, clamped
@@ -187,7 +188,7 @@ func (s *Session) SetSectionOffset(offset float64) {
 	if math.IsNaN(offset) || math.IsInf(offset, 0) {
 		return
 	}
-	s.section.fit(s.allBounds())
+	s.section.fit(s.restBounds())
 	p := s.section.current()
 	lo, hi := s.section.span(p.axis)
 	p.offset = max(lo, min(hi, offset))
@@ -209,7 +210,7 @@ func (s *Session) AddSectionPlane(axis int) bool {
 		axis: axis, offset: math.NaN(), flip: false, animate: false, phase: 0,
 	})
 	s.section.cur = len(s.section.planes) - 1
-	s.section.fit(s.allBounds())
+	s.section.fit(s.restBounds())
 	return true
 }
 
@@ -251,7 +252,7 @@ func (s *Session) AnimateSection(on bool) {
 // the last frame, and reports whether anything moved so the caller draws again.
 // A step is at most one second. Nothing moves while the section is off.
 func (s *Session) Advance(dt time.Duration) bool {
-	if !s.section.on || !s.section.advance(dt) {
+	if !s.sectionActive() || !s.section.advance(dt) {
 		return false
 	}
 	s.hoverDirty = s.hoverValid
@@ -260,11 +261,11 @@ func (s *Session) Advance(dt time.Duration) bool {
 
 // Animating reports whether a section plane is being swept, so the caller keeps
 // asking for frames and calling Advance.
-func (s *Session) Animating() bool { return s.section.animating() }
+func (s *Session) Animating() bool { return !s.Exploded() && s.section.animating() }
 
 // clip returns the pick clip for the active section, or nil.
 func (s *Session) clip() pick.Keeper {
-	if !s.section.on {
+	if !s.sectionActive() {
 		return nil
 	}
 	_, clips := s.section.sections()
@@ -329,6 +330,9 @@ func finiteOrZero(v float64) float64 {
 
 // sectionCommand runs the section commands.
 func (s *Session) sectionCommand(name, arg string) error {
+	if err := s.unavailable(name); err != nil {
+		return err
+	}
 	switch name {
 	case "section":
 		switch arg {

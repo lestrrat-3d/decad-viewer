@@ -152,7 +152,7 @@ func (s *Session) RestoreView(data []byte) ([]string, error) {
 		s.place()
 		s.sc.Bounds = s.allBounds()
 	}
-	s.section.bounds = s.allBounds()
+	s.section.bounds = s.restBounds()
 	for i := range s.section.planes {
 		p := &s.section.planes[i]
 		lo, hi := s.section.span(p.axis)

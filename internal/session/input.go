@@ -299,6 +299,7 @@ var keyPresets = map[string]scene.ViewPreset{
 //	f, Home     fit the whole scene
 //	d           toggle the distance tool
 //	c           toggle the section
+//	e           leave the exploded view; d and c do nothing while it is on
 //	m           cycle the display mode
 //	z           fit the selection, or the scene when nothing is selected
 //	Escape      clear the selection and the measured points
@@ -318,16 +319,24 @@ func (s *Session) Key(ev KeyEvent) bool {
 	case "f", "F", "Home":
 		s.sc.Fit(s.vp.Aspect())
 	case "d", "D":
-		s.toggleMeasure()
+		if !s.Exploded() {
+			s.toggleMeasure()
+		}
 	case "c", "C":
-		s.SetSection(!s.section.on)
+		if !s.Exploded() {
+			s.SetSection(!s.section.on)
+		}
+	case "e", "E":
+		s.SetExplode(0)
 	case "m", "M":
 		s.CycleDisplay()
 	case "z", "Z":
 		s.fitSelection()
 	case "Escape":
 		s.ClearSelection()
-		s.measure.clearPoints()
+		if !s.Exploded() {
+			s.measure.clearPoints()
+		}
 	case "p", "P":
 		s.toggleProjection()
 	case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown":

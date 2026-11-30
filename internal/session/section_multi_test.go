@@ -180,22 +180,6 @@ func TestSectionAnimation(t *testing.T) {
 	require.True(t, planes(s).Planes[0].Animate)
 }
 
-// TestSectionAnimationFollowsBounds catches a sweep range that is the assembled
-// bounds when the scene is exploded: the range along x grows to the displaced
-// bodies, and the plane sweeps through all of it.
-func TestSectionAnimationFollowsBounds(t *testing.T) {
-	s := twoBodies(t)
-	run(t, s, "explode", "1")
-	run(t, s, "section-axis", "x")
-	run(t, s, "section-offset", "-10")
-	run(t, s, "section", "on")
-	run(t, s, "section-animate", "on")
-	require.Equal(t, -10.0, planes(s).Planes[0].Min)
-	require.Equal(t, 40.0, planes(s).Planes[0].Max)
-	require.True(t, s.Advance(time.Second))
-	require.Equal(t, 2.5, planes(s).Planes[0].Offset, "a quarter of -10 to 40 from the bottom")
-}
-
 // TestSectionPlanesSaveRestore catches planes lost in a saved view: three planes
 // with a flip and an animation come back equal in a fresh session, the second
 // save is the same JSON, a view with the first plane only leaves one plane, and

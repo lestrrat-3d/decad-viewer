@@ -77,7 +77,7 @@ func (s *Session) measurePoint(x, y float64) bool {
 		return false
 	}
 	surface, hasSurface := s.index.RayClip(ray, s.bodyVisible, s.clip())
-	if !hasSurface || (s.section.on && surface.Back && !s.bodies[surface.Body].Sheet) {
+	if !hasSurface || (s.sectionActive() && surface.Back && !s.bodies[surface.Body].Sheet) {
 		return false
 	}
 	pt := measurePoint{p: surface.Point, chordMM: s.bodies[surface.Body].ChordMM, snapped: false}
@@ -100,7 +100,7 @@ func (s *Session) measurePoint(x, y float64) bool {
 // measureOverlay returns the markers and the dimension line of the measured
 // points, built once per change.
 func (s *Session) measureOverlay() *drawlist.Overlay {
-	if len(s.measure.points) == 0 {
+	if len(s.measure.points) == 0 || s.Exploded() {
 		return nil
 	}
 	if s.measure.overlay != nil {
@@ -122,6 +122,11 @@ func (s *Session) measureOverlay() *drawlist.Overlay {
 
 // measureCommand runs the measure and density commands.
 func (s *Session) measureCommand(name, arg string) error {
+	if name == "measure" {
+		if err := s.unavailable(name); err != nil {
+			return err
+		}
+	}
 	switch name {
 	case "measure":
 		switch arg {
@@ -190,7 +195,7 @@ type Readout struct {
 // readouts returns the readings for the distance tool and the selection.
 func (s *Session) readouts() []Readout {
 	out := make([]Readout, 0, len(s.selection)+1)
-	if len(s.measure.points) == 2 {
+	if len(s.measure.points) == 2 && !s.Exploded() {
 		out = append(out, s.distanceReadout())
 	}
 	for _, sel := range s.selection {
@@ -279,13 +284,17 @@ func (s *Session) bodyReadout(sel Selection) Readout {
 	meshRow := func(name string, v float64, unit string) Row {
 		return Row{Name: name, Value: v, Unit: unit, Bound: 0, Source: "mesh", Note: meshNote}
 	}
-	rows := []Row{
-		boundRow("min x", props.Min.X), boundRow("min y", props.Min.Y), boundRow("min z", props.Min.Z),
-		boundRow("max x", props.Max.X), boundRow("max y", props.Max.Y), boundRow("max z", props.Max.Z),
+	var rows []Row
+	if !s.Exploded() {
+		// Bounds are positions of the assembled body.
+		rows = append(rows,
+			boundRow("min x", props.Min.X), boundRow("min y", props.Min.Y), boundRow("min z", props.Min.Z),
+			boundRow("max x", props.Max.X), boundRow("max y", props.Max.Y), boundRow("max z", props.Max.Z))
+	}
+	rows = append(rows,
 		boundRow("size x", props.Max.X-props.Min.X), boundRow("size y", props.Max.Y-props.Min.Y),
 		boundRow("size z", props.Max.Z-props.Min.Z),
-		decadRow("area", props.Area, "mm²"),
-	}
+		decadRow("area", props.Area, "mm²"))
 	if props.HasVolume {
 		rows = append(rows, decadRow("volume", props.Volume, "mm³"))
 	}
@@ -294,9 +303,13 @@ func (s *Session) bodyReadout(sel Selection) Readout {
 		k := d / 1000 // g/mm³
 		mass := meshRow("mass", measure.MassGrams(props.Volume.Value, d), "g")
 		mass.Note = fmt.Sprintf("decad's volume at a uniform %.4g g/cm³", d)
-		rows = append(rows, mass,
-			meshRow("centre x", props.Centroid.X, "mm"), meshRow("centre y", props.Centroid.Y, "mm"),
-			meshRow("centre z", props.Centroid.Z, "mm"),
+		rows = append(rows, mass)
+		if !s.Exploded() {
+			rows = append(rows,
+				meshRow("centre x", props.Centroid.X, "mm"), meshRow("centre y", props.Centroid.Y, "mm"),
+				meshRow("centre z", props.Centroid.Z, "mm"))
+		}
+		rows = append(rows,
 			meshRow("inertia xx", props.Inertia.XX*k, "g·mm²"), meshRow("inertia yy", props.Inertia.YY*k, "g·mm²"),
 			meshRow("inertia zz", props.Inertia.ZZ*k, "g·mm²"), meshRow("inertia xy", props.Inertia.XY*k, "g·mm²"),
 			meshRow("inertia xz", props.Inertia.XZ*k, "g·mm²"), meshRow("inertia yz", props.Inertia.YZ*k, "g·mm²"),

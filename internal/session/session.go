@@ -191,7 +191,7 @@ func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, k
 	s.measure.clearPoints()
 	s.rebuild()
 	s.sc = scene.Fit(s.allBounds(), s.vp.Aspect(), s.sc.Camera.Projection)
-	s.section.fit(s.allBounds())
+	s.section.fit(s.restBounds())
 	return nil
 }
 
@@ -232,7 +232,7 @@ func (s *Session) style() drawlist.Style {
 		Display: s.display, Background: s.background, Items: make([]drawlist.ItemStyle, len(s.bodies)), Section: nil, ExtraSections: nil,
 		Offsets: s.offsets,
 	}
-	if s.section.on {
+	if s.sectionActive() {
 		planes, _ := s.section.sections()
 		st.Section = &planes[0]
 		st.ExtraSections = planes[1:]
