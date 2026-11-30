@@ -18,15 +18,16 @@ import (
 )
 
 // TestSniffing catches a wrong reader being chosen, and input that is not a
-// frame reaching a decad reader: STEP text, an empty input, a near-miss magic
-// and arbitrary bytes are all ErrMalformed.
+// frame reaching a decad reader: an empty input, a near-miss magic and
+// arbitrary bytes are all ErrMalformed. STEP input is sniffed by its header
+// (see TestSTEPSniffing).
 func TestSniffing(t *testing.T) {
 	cases := map[string][]byte{
-		"step":       fixture.STEP(t, "box"),
-		"empty":      {},
-		"near magic": append([]byte("DCS9"), make([]byte, 28)...),
-		"lowercase":  append([]byte("dcs1"), make([]byte, 28)...),
-		"text":       []byte("not a body at all, but longer than a header"),
+		"step body without header": []byte("DATA;\n#1=PRODUCT('','','',());\nENDSEC;\n"),
+		"empty":                    {},
+		"near magic":               append([]byte("DCS9"), make([]byte, 28)...),
+		"lowercase":                append([]byte("dcs1"), make([]byte, 28)...),
+		"text":                     []byte("not a body at all, but longer than a header"),
 	}
 	for name, data := range cases {
 		t.Run(name, func(t *testing.T) {

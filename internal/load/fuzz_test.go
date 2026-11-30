@@ -31,12 +31,20 @@ func fuzzLimits() load.Limits {
 // coordinates are finite, whose indices are valid and whose triangle counts
 // are within the limit, and no case allocates more than four times the
 // decoded-bytes limit. Seeds are the corpus frames.
-func FuzzLoadWire(f *testing.F) {
+func FuzzLoadWire(f *testing.F) { fuzzLoad(f, "dcs") }
+
+// FuzzLoadSTEP catches STEP parser panics and runaway recursion or allocation
+// on crafted entity graphs, under the same invariants as FuzzLoadWire. Seeds
+// are the corpus STEP files.
+func FuzzLoadSTEP(f *testing.F) { fuzzLoad(f, "step") }
+
+// fuzzLoad runs the shared fuzz body with the corpus files of one format as seeds.
+func fuzzLoad(f *testing.F, format string) {
 	corpus := fixture.Corpus()
 	m, err := fixture.ReadManifest(corpus)
 	require.NoError(f, err)
 	for _, file := range m.Files {
-		if file.Format != "dcs" {
+		if file.Format != format {
 			continue
 		}
 		data, err := fs.ReadFile(corpus, file.Path)

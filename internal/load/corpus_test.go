@@ -6,16 +6,18 @@ import (
 	"testing"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/fixture"
+	"github.com/lestrrat-3d/decad-viewer/internal/load"
 	"github.com/lestrrat-3d/decad-viewer/internal/vtest"
 	"github.com/lestrrat-3d/r3"
 	"github.com/stretchr/testify/require"
 )
 
-// TestCorpusDecode catches a decad bump that breaks frames written by an
-// older decad, a mesh that lands away from the source body, and a sheet flag
+// TestCorpusDecode catches a decad bump that breaks frames or STEP files
+// written by an older decad, a mesh that lands away from the source body, and a sheet flag
 // that disagrees with the manifest. Mesh bounds sit inside the manifest's
 // source bounds by at most the chord plus the sender's verification
-// tolerance, and outside them by at most rounding.
+// tolerance (STEP: the STEP writer tolerance), and outside them by at most
+// rounding (STEP: the reader's chord, since chords of an arc stay inside it).
 func TestCorpusDecode(t *testing.T) {
 	corpus := fixture.Corpus()
 	m, err := fixture.ReadManifest(corpus)
@@ -23,9 +25,6 @@ func TestCorpusDecode(t *testing.T) {
 
 	decoded := 0
 	for _, f := range m.Files {
-		if f.Format != "dcs" {
-			continue
-		}
 		decoded++
 		t.Run(f.Path, func(t *testing.T) {
 			data, err := fs.ReadFile(corpus, f.Path)
@@ -39,11 +38,15 @@ func TestCorpusDecode(t *testing.T) {
 			box := b.Mesh.Bounds()
 			in := b.ChordMM + fixture.WireVerificationMM
 			out := vtest.Bound(100, 16)
+			if f.Format == "step" {
+				in = fixture.STEPToleranceMM
+				out = load.STEPChordMM + vtest.Bound(100, 16)
+			}
 			requireWithin(t, f.Min, box.Min, in, out, 1)
 			requireWithin(t, f.Max, box.Max, in, out, -1)
 		})
 	}
-	require.Positive(t, decoded, "the corpus holds no .dcs file")
+	require.Positive(t, decoded, "the corpus holds no file")
 }
 
 // requireWithin fails unless got lies within [want-out, want+in] on each axis

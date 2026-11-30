@@ -21,10 +21,12 @@ Navigation only. Sections below own the rules.
 
 The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 
-- Input: files of one or more concatenated `DCS1`, `DCS2` or `DCS3` frames. A frame holds one body.
+- Input: files of one or more concatenated `DCS1`, `DCS2` or `DCS3` frames, where a frame holds one body, or one STEP
+  file that decad wrote, which holds one body.
 - Output: an interactive WebGL2 view with orbit, pan and zoom.
-- Not included: picking, STEP loading, sections, measuring, selection, saving.
-- A STEP file, or any input that does not start with a frame magic, is `load.ErrMalformed`.
+- Not included: picking, sections, measuring, selection, saving.
+- Input that starts with neither a frame magic nor the STEP header is `load.ErrMalformed`. A STEP assembly or a STEP
+  surface decad's reader does not support is `decad.ErrUnsupported`.
 
 ## Package layout
 
@@ -68,7 +70,9 @@ A failed load leaves the previous meshes and camera in place.
 
 ### `internal/load`
 
-- `Decode(ctx, io.Reader, Limits) ([]Body, error)`.
+- `Decode(ctx, io.Reader, Limits) ([]Body, error)`. Input that starts with `ISO-10303-21;` after white space goes to
+  `decad.ReadSTEP` with the triangle and byte limits. Its body has `Magic` `"STEP"`, `ChordMM` `load.STEPChordMM`
+  (0.01 mm, fixed by decad), no sender bound, and `Sheet` set when the mesh has boundary edges.
 - `Limits{MaxInputBytes, MaxDecodedBytes, MaxTriangles, MaxBodies, ChordMM}` is a value the caller passes.
   `DefaultLimits()` returns the viewer's values.
 - `Body{Mesh *decad.MeshBody, Sheet bool, Magic string, ChordMM float64, SenderBound}`. `SenderBound` records the
@@ -126,7 +130,7 @@ A failed load leaves the previous meshes and camera in place.
 
 ### `cmd/decad-viewer`
 
-- Registers `globalThis.decadViewer.load(Uint8Array)`, a promise for `{bodies}` that rejects with the error text.
+- Registers `globalThis.decadViewer.load(Uint8Array)` (frames or STEP), a promise for `{bodies}` that rejects with the error text.
 - A failed load leaves the previous meshes and camera in place.
 - Pointer drag orbits, shift-drag or a non-primary button pans, and the wheel zooms about the target.
 

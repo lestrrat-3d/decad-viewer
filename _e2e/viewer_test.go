@@ -111,9 +111,12 @@ func openViewer(t *testing.T) *viewer {
 }
 
 // corpus returns the bytes of a committed corpus frame.
-func corpus(t *testing.T, name string) []byte {
+func corpus(t *testing.T, name string) []byte { return corpusFile(t, name, "dcs") }
+
+// corpusFile returns the bytes of a committed corpus file, "dcs" or "step".
+func corpusFile(t *testing.T, name, ext string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "internal", "fixture", "testdata", "corpus", "current", name+".dcs"))
+	data, err := os.ReadFile(filepath.Join("..", "internal", "fixture", "testdata", "corpus", "current", name+"."+ext))
 	require.NoError(t, err)
 	return data
 }
@@ -394,5 +397,20 @@ func TestViewerHiDPI(t *testing.T) {
 	// Front face centre is the frame centre; the clear corner is outside.
 	near(t, lambert(solid, [3]float64{0, 0, 1}), f.at(frameSize, frameSize), "face centre")
 	require.Equal(t, clearRGB, f.at(16, 16))
+	v.requireNoPanics(t)
+}
+
+// TestViewerSTEPLoad catches a STEP file refused or misplaced by the browser
+// path: the box loads from STEP, its front face shows the Lambert colour of
+// its normal, and the area beside it is background.
+func TestViewerSTEPLoad(t *testing.T) {
+	v := openViewer(t)
+	errText, bodies := v.load(t, corpusFile(t, "box", "step"))
+	require.Empty(t, errText)
+	require.Equal(t, 1, bodies)
+
+	f := v.draw(t, frontView([3]float64{0, 5, 0}))
+	near(t, lambert(solid, [3]float64{0, 0, 1}), f.at(168, 108), "front face")
+	require.Equal(t, clearRGB, f.at(88, 168))
 	v.requireNoPanics(t)
 }
