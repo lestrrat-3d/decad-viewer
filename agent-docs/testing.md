@@ -341,7 +341,11 @@ no device in CI.
 
 Lands with `web/index.html`. The tests run the shipped page and the shipped, hook-free program in headless Chrome at
 1280 x 800, with the server's `bodies.json` and files served by the test, and read pixels through the page's own
-`screenshot()`.
+`screenshot()`. The tests wait for `data-layout` on `<html>` before they act, since the page lays itself out after a
+viewport change. The phone rows run at 390 x 844 and 844 x 390 CSS px, device scale 3, with touch emulation and
+reduced motion, and act through CDP touch events: a tap first checks that the control is the element at its centre,
+then waits for the click the browser makes of the tap. Headless Chrome advances CSS animations only when it draws a
+frame, so the phone helpers let running animations finish before they measure.
 
 | Test class | Oracle | Catches |
 |---|---|---|
@@ -351,7 +355,7 @@ Lands with `web/index.html`. The tests run the shipped page and the shipped, hoo
 | Body list | hiding every body leaves the clear colour at the canvas centre; show all restores it; a colour change, isolate and remove change the state and the rows | panel not controlling bodies |
 | Selection | a click lists the body and fills readings with volume 1000; Escape clears both; keys typed in the density field change nothing | panel not following clicks; shortcuts firing in text fields |
 | Section | On, axis Z and the slider show the flat cap colour at the canvas centre from the top; the value label and flip follow | section controls dead |
-| Section readings | On with axis Z lists `1: z = 2.5 mm · box.dcs`, `section area200 mm²`, `section perimeter60 mm` and `1 region`; a second plane at x = 4 adds 50 mm² and 30 mm; the exploded view empties the block | readings dead or for the wrong plane |
+| Section readings | On with axis Z lists `Plane 1 · z = 2.5 mm` with `box.dcs`, `section area200 mm²`, `section perimeter60 mm` and `1 region`; a second plane at x = 4 adds 50 mm² and 30 mm; the exploded view empties the block | readings dead or for the wrong plane |
 | Section planes | Add plane, the plane menu, Animate and Remove set the planes in the state, the animated offset changes by itself in real time and the other plane stands still | plane controls dead; animation loop not running |
 | Exploded mode cue | the slider shows the banner and disables the section and distance controls; the exit button leaves the mode, hides the banner, enables them and keeps the section on | no cue; live controls in the mode |
 | Explode | the slider and the axis menu set the factor and direction in the state, and the label follows | explode controls dead |
@@ -361,6 +365,16 @@ Lands with `web/index.html`. The tests run the shipped page and the shipped, hoo
 | Hover and help | the cursor over the box centre fills the status bar with a point inside the box bounds and the face name, and leaving empties it; `?` and the toolbar button open the shortcut list, Escape closes it and keeps the selection, `?` in a text field does nothing | readout not reaching the page; help swallowing or leaking keys |
 | Undo and redo | a display change enables Undo; the button and Ctrl-Z revert it, the Redo button and Ctrl-Shift-Z reapply it; a view command changes neither button | history not reaching the page |
 | Downloads | Screenshot gives a PNG blob, Save view a JSON blob named for the format; Load view restores the saved eye | exports that never become files |
+| Phone touch targets | portrait and landscape, at start, with each flyout, the More menu, each sheet page and the help open: every visible control is at least 44 x 44 CSS px (a switch's label row; the sheet's drag strip is left out), inside the viewport and not covered at its centre | controls a thumb cannot hit |
+| Phone view and style | taps on View then Top put the eye above the target and close the flyout; Fit all and the projection toggle work; Style sets wireframe and body picking and marks the pressed choice | view tools out of reach |
+| Phone section sheet | the Section tool cuts and opens the Section page; axis, a drag on the offset slider, flip, Add plane, a plane chip, Animate and Remove change the state; the readings show area and perimeter; the handle snaps the sheet taller and the close button hides it | section controls out of reach |
+| Phone measure and tap | a tap on the box in body mode fills the status line with `box.dcs` and `volume 1000`; Measure turns the tool on and shows the hint, whose Readings button opens the readings page and whose close button turns the tool off | no tap equivalent of the hover readout |
+| Phone explode | Explode opens the slider and direction; a drag explodes, a direction tap sets the axis, the banner's Exit leaves; with one body the flyout says it needs two or more and the slider is disabled | an exploded view a phone cannot find or leave |
+| Phone scene and history | Scene lists the bodies; the eye hides, show all shows, the target isolates, the bin removes; the colour and chord fields show; the top bar's Undo and Redo bring the body back and remove it again | body and history controls out of reach |
+| Phone menu | the More menu's Open, Add files and Load view open their inputs, Screenshot and Save view give PNG and JSON blobs, the theme button cycles and stores the choice, Help lists the tools and closes | page actions out of reach |
+| Phone SpaceMouse without WebHID | with `navigator.hid` undefined the Settings page's block says WebHID is unavailable and that phones never have it, Connect is disabled, settings and log are hidden | a SpaceMouse block that looks broken on a phone |
+| Phone gestures | with the sheet open and the exploded banner shown, the canvas keeps over 200 px, its centre is the canvas, and a two-finger pinch zooms; the canvas has `touch-action: none` and html and body `overscroll-behavior: none` | page chrome taking the viewer's gestures |
+| Phone rotation | portrait to landscape and back: the dock sits on the bottom edge, then a rail on the right edge with the drawer ending at the rail and the canvas at the drawer, then the dock again; landscape targets pass the size check | a layout that breaks when the phone turns |
 
 Page text from files reaches the DOM only as `textContent`; there is no `innerHTML` in the page.
 

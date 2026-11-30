@@ -59,7 +59,7 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 | `cmd/decad-viewer-serve` | tooling | native command: builds the wasm program and serves the page and the `.dcs` and `.step` files named by `-body` |
 | `internal/spacemouse` | input device | decodes 3Dconnexion HID input reports and holds the model table; all GOOS, no `syscall/js` |
 | `internal/serve` | tooling | the HTTP server behind `decad-viewer-serve`, stopped by its context |
-| `web` | L5 | embedded `index.html`: the toolbar, side panel, canvas and status line |
+| `web` | L5 | embedded `index.html`: the app bar, toolbar, panel or sheet, canvas and status line |
 | `internal/fixture`, `internal/vtest` | test support | producer fixtures, corpus, bounded comparison helpers |
 | `_e2e` | browser tests | nested module, headless Chrome |
 
@@ -405,27 +405,57 @@ A failed load leaves the previous meshes and camera in place.
 `globalThis.decadViewer`: `load`, `run`, `state`, `screenshot` and the `onchange` callback the program calls after a
 click, a key or a command.
 
-- The toolbar holds Open, Add, the view buttons, Fit, Fit selection, the projection toggle, the display and pick
-  menus, the Section and Distance toggles, Screenshot, Save view and Load view. Buttons with `data-cmd` run that
-  command with `data-arg`.
-- The toolbar holds an Undo and a Redo button, enabled from `State.History`.
-- The panel lists the bodies (visibility, colour, isolate, remove), the selection, the readings, the section controls and planes,
-  the exploded view factor and direction, the density and the background colour. It re-reads `state()` on `onchange` and updates rows in place, so a colour
-  picker or a slider in use is not rebuilt.
-- The Open options block holds the chord field in mm. It is read when a file opens, applies to `.dcs` files and is
+Layouts. The page has three, named in `data-layout` on `<html>`, which the page sets after it has laid itself out:
+
+| Layout | When | Toolbar | Panel |
+|---|---|---|---|
+| `wide` | wider than 899 px and taller than 520 px | floats over the bottom of the canvas | a column on the right that `#btn-panel` shows or hides |
+| `compact` | 899 px wide or less, portrait | a dock of six labelled buttons at the bottom | a bottom sheet with a drag handle, two snap heights and a close button |
+| `rail` | 520 px tall or less, landscape | a rail of the same buttons on the right | a drawer beside the rail |
+
+- The app bar holds the brand, Undo and Redo, and the file, export and page groups (Open, Add files, Screenshot,
+  Save view, Load view, theme, help). In `compact` and `rail` those three groups are the More menu (`#btn-more`).
+- The toolbar holds View (presets, fit all, fit selection, projection), Style (display mode, pick mode), Section,
+  Measure (the distance tool), Explode (factor and direction) and, in `compact` and `rail`, Scene, which opens the
+  panel. A group with a `.fly-toggle` and a `.fly-body` opens as a flyout above its button; View sits inline in the
+  wide toolbar when the canvas is at least 760 px wide. Buttons with `data-cmd` run that command with `data-arg`;
+  buttons with `data-file` open that file input.
+- Display mode, pick mode, the section axis and the explode direction are segmented buttons (`.choice`) that set a
+  hidden `<select>` and send its `change`; the section planes are chips that do the same for `#plane-select`.
+- The panel's groups are `details.pgroup` blocks with a `data-page` of `scene` (bodies, open options), `inspect`
+  (selection, readings, measure), `section` (section, planes) or `settings` (appearance, SpaceMouse). Wide, they
+  stack in the column; in a sheet the tabs show one page. Turning Section or Measure on in `compact` or `rail`
+  opens its page. The sheet's height is `--sheet-h`, and the canvas ends where the sheet starts, so the model stays
+  in view. The panel re-reads `state()` on `onchange` and updates rows in place, so a colour picker or a slider in
+  use is not rebuilt.
+- The Open options group holds the chord field in mm. It is read when a file opens, applies to `.dcs` files and is
   empty for the default 0.1 mm. A value outside the limits is an error in the status line.
-- The status bar shows the hover readout (point in mm, then body and face or edge) beside the status line. The `?`
-  key and the toolbar `?` button open a list of the shortcuts; Escape closes it before it reaches the viewer.
-- A drop of files opens them, replacing the scene, or adds them with Shift; a `.json` file is a saved view. The status
-  line shows the last result, and load errors in red. Text from files and bodies reaches the page only as `textContent`.
-- The page is dark with one accent colour. Colour, spacing, radius, type, elevation and motion are CSS custom
-  properties on `:root`. Icons are inline SVG symbols, the fonts are the system stack, and the page loads nothing from
-  the network. Controls show a tooltip with the shortcut from `data-tip` and `data-key`. Motion is off under
-  `prefers-reduced-motion`.
-- Extension points: a toolbar control group is one `div.tgroup` in `#toolbar`, and a panel group is one
-  `details.pgroup` with a `summary` and a `div.pgroup-body` in `#panel`. Neither needs style changes.
-- Below 760 px the panel is a bottom sheet that `#btn-panel` toggles, and the toolbar scrolls sideways. Below 1400 px
-  and 1100 px, button labels fold into their icons and stay available to screen readers.
-- With no bodies, `#empty-state` shows in the viewport. The fit-selection and clear-selection buttons are disabled
-  while nothing is selected.
+- With fewer than two bodies the Explode flyout says the view needs two or more bodies and its slider is disabled.
+  In the exploded mode the canvas shows a banner with an exit button, and the controls the mode turns off are
+  disabled.
+- The status line shows the last result (load errors in red, a spinner while a file opens), the selected item with
+  its main reading (`#sel-info`, the tap equivalent of the hover readout) and the hover readout (point in mm, then
+  body and face or edge). Text from files and bodies reaches the page only as `textContent`.
+- Help (`#help`) lists every tool and where it is in the current layout, the touch gestures and the keyboard
+  shortcuts. The `?` key, the help button and the empty state open it; Escape closes it before it reaches the viewer,
+  and Escape closes an open flyout or menu the same way. A first-run note above the toolbar points at the tools and
+  is kept dismissed in local storage.
+- A drop of files opens them, replacing the scene, or adds them with Shift; a `.json` file is a saved view.
+- Style. Colour, spacing, radius, type, elevation, motion and layout sizes are CSS custom properties on `:root`.
+  The dark theme is the default block and `[data-theme=light]` overrides the colours. An inline script in `<head>`
+  sets `data-theme` before the first paint from the remembered choice (`auto`, `light` or `dark`, in local storage
+  under `decad-viewer.theme`) and the system preference. The canvas background is the viewer's own and does not
+  follow the theme. Icons are inline SVG symbols, the fonts are the system stack, and the page loads nothing from the
+  network. Surfaces over the canvas are near-opaque, not blurred.
+- Touch. Controls are at least 44 px in `compact` and `rail` and under a coarse pointer. The canvas has
+  `touch-action: none`, and html and body have `overscroll-behavior: none`, so pinch and scroll go to the viewer;
+  only the small exploded-view pill and the first-run note sit over the canvas. Tooltips (`data-tip`, `data-key`)
+  show on hover with a fine pointer, on keyboard focus, and on a long press on a touch screen. The page honours
+  `prefers-reduced-motion` by turning transitions and animations off.
+- Safe areas: the app bar, dock, rail, sheet and menu pad themselves with `env(safe-area-inset-*)`.
+- Loading. Until the program runs and the startup files are open, an overlay shows the download progress of
+  `decad-viewer.wasm` (from its `Content-Length`) and then the files being opened. With no bodies, `#empty-state`
+  shows in the viewport. The fit-selection and clear-selection buttons are disabled while nothing is selected.
 - At startup the page fetches `bodies.json` and opens the listed files.
+- The SpaceMouse block reads WebHID. Without it, as on phones, the block says WebHID is unavailable and why, disables
+  Connect and hides the settings and diagnostics.

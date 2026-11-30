@@ -50,14 +50,15 @@ func TestAppSectionReadings(t *testing.T) {
 	a.eval(t, `document.getElementById("section-axis").dispatchEvent(new Event("change", {bubbles: true}))`, nil)
 	a.click(t, "#section-on")
 	text := a.text(t, "#section-readings")
-	require.Contains(t, text, "1: z = 2.5 mm · box.dcs")
+	require.Contains(t, text, "Plane 1 · z = 2.5 mm")
+	require.Contains(t, text, "box.dcs")
 	require.Contains(t, text, "section area200 mm²")
 	require.Contains(t, text, "section perimeter60 mm")
 	require.Contains(t, text, "1 region")
 
 	a.eval(t, `decadViewer.run("section-add", "x"); decadViewer.run("section-offset", "4")`, nil)
 	text = a.text(t, "#section-readings")
-	require.Contains(t, text, "2: x = 4 mm · box.dcs")
+	require.Contains(t, text, "Plane 2 · x = 4 mm")
 	require.Contains(t, text, "section area50 mm²")
 	require.Contains(t, text, "section perimeter30 mm")
 

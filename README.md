@@ -12,11 +12,15 @@ From the repository root, with Go installed:
 
 ```
 go run ./cmd/decad-viewer-serve \
+  -body internal/fixture/testdata/corpus/current/box.dcs \
   -body internal/fixture/testdata/corpus/current/plate-hole.dcs \
   -body internal/fixture/testdata/corpus/current/cylinder-rotated.step
 ```
 
-The command builds the browser program, serves the page and prints its address. Open it in a recent Chrome.
+The command builds the browser program, serves the page and prints its address. Open it in a recent Chrome. Three
+bodies make every tool useful at once, the exploded view among them, which needs two or more. To try it on a phone,
+serve on your network address (`-addr 0.0.0.0:8080`) and open that address on the phone; a phone has no WebHID, so the
+SpaceMouse group says it is unavailable there.
 `-body` takes a `.dcs` or `.step` file and may be given any number of times, and not at all: the page then starts
 empty. `-addr` sets the listen address (default `127.0.0.1:8080`). The command compiles `./cmd/decad-viewer`, so it
 must run from inside the module.
@@ -25,6 +29,27 @@ The committed corpus under `internal/fixture/testdata/corpus/current/` holds a `
 test body: `box`, `plate-hole`, `cylinder-rotated`, `cavity`, `cone` and the open sheet `sheet-open`.
 
 ## What it does
+
+Where each tool is. On a desktop the toolbar floats at the bottom of the view and the panel is on the right. On a
+phone or a narrow window the toolbar is a dock at the bottom (a rail on the right in landscape), the panel is a sheet
+that the Scene button opens, and the file, export and help actions are under ⋯ at the top right. Help (`?`, or the
+help button) lists every tool and where it is on the screen in use.
+
+| Feature | Desktop | Phone |
+|---|---|---|
+| Open, add files | Open, Add files (top left), or drop files | ⋯ menu, or Scene |
+| Standard views, fit, fit selection, projection | toolbar | View |
+| Display mode, pick mode | toolbar: Style | Style |
+| Section planes: axis, offset, flip, planes, animation, exact area and perimeter | toolbar: Section; panel: Section groups | Section, which opens the Section page |
+| Distance, selection readings, density | toolbar: Measure; panel: Selection, Readings, Measure | Measure, which opens the Inspect page |
+| Exploded view: factor, direction, exit | toolbar: Explode; Exit on the banner | Explode; Exit on the banner |
+| Bodies: visibility, colour, show only, remove, show all | panel: Bodies | Scene |
+| Undo, redo | top right | top right |
+| Screenshot, save view, load view | top right icons | ⋯ menu |
+| Theme (auto, light, dark), help and shortcuts | top right icons | ⋯ menu |
+| Background colour | panel: Appearance | Scene, Settings page |
+| Chord for `.dcs` files | panel: Open options | Scene |
+| SpaceMouse | panel: SpaceMouse | Scene, Settings page (says WebHID is unavailable) |
 
 Input
 
@@ -37,10 +62,13 @@ Input
 Camera
 
 - Drag orbits. Shift-drag, middle-drag or right-drag pans. The wheel zooms about the cursor.
-- Touch: one finger orbits, two fingers pinch-zoom and pan. Trackpad: two-finger scroll pans, pinch zooms.
+- Touch: one finger orbits, two fingers pinch-zoom and pan, a tap selects and the line under the view names what it
+  selected with its main reading. A long press on a button says what it does. Trackpad: two-finger scroll pans, pinch
+  zooms.
 - Standard views (front, back, left, right, top, bottom, iso), fit all, fit selection, perspective or orthographic.
 - Keys: 1 to 7 views, F or Home fit, Z fit the selection, P projection, arrows orbit, Shift plus arrows pan, plus and
-  minus zoom, M display mode, C section, D distance tool, Escape clears the selection and measured points.
+  minus zoom, M display mode, C section, D distance tool, E leaves the exploded view, Ctrl+Z undoes, Ctrl+Shift+Z or
+  Ctrl+Y redoes, ? shows help, Escape closes a menu or clears the selection and measured points.
 
 Selection
 
@@ -53,11 +81,25 @@ Selection
 Appearance
 
 - Shaded with edges, shaded, wireframe (every triangle edge) and hidden line.
-- A colour and a visibility checkbox per body, "only" to isolate a body, a remove button, and the background colour.
+- A colour and a visibility toggle per body, a button to show only that body, a remove button, and the background
+  colour with four presets.
+- Dark and light themes follow the system, and the theme button sets one and remembers it.
+
+Exploded view
+
+- Moves each body away from the scene centre, or along X, Y or Z, by a factor up to 4. Measuring, sections and position
+  readings are off in it, and a banner with an Exit button says so; leaving brings them back as they were. With one
+  body there is nothing to move apart, and the Explode flyout says it needs two or more bodies.
+
+History
+
+- Undo and redo step through edits of the scene: body removal, colour and visibility, the exploded view, the
+  selection, display mode and background, the section planes and the measuring tool. Camera moves are not steps.
 
 Section
 
-- A clip plane perpendicular to X, Y or Z with an offset slider and a flip. Solids get a flat cap where the plane
+- Up to six clip planes, each perpendicular to X, Y or Z with an offset slider and a flip; the kept part is what every
+  plane keeps, and a plane's offset can sweep back and forth by itself. Solids get a flat cap where the plane
   cuts them, with the right shape for bodies with cavities, and an outline of the cut drawn on the plane. Sheets are
   only clipped.
 - For each plane and each visible solid body the panel gives the exact area and perimeter of the cut, with decad's
@@ -82,7 +124,7 @@ Output
 
 ## SpaceMouse
 
-The panel's SpaceMouse block drives the camera from a 3Dconnexion SpaceMouse that the page reads directly with
+The SpaceMouse group (in the panel; on a phone or a narrow window, on the Settings page of the sheet) drives the camera from a 3Dconnexion SpaceMouse that the page reads directly with
 WebHID, with no helper program. It needs a Chromium-based browser (Chrome, Edge) and a page served over https or from
 `localhost`. The browser asks you to pick the device once per origin. The page hands each report to Go
 (`internal/spacemouse`), which decodes it and moves the camera.
@@ -131,7 +173,7 @@ What to try on a SpaceMouse Pro Wireless (Windows, Chrome or Edge, viewer on `lo
 |---|---|
 | `cmd/decad-viewer` | the WebAssembly program: canvas, DOM events, file bytes |
 | `cmd/decad-viewer-serve` | builds the program and serves the page and body files |
-| `web/index.html` | the page: toolbar, panel and status line, plain HTML and CSS |
+| `web/index.html` | the page: app bar, toolbar, panel or sheet and status line, plain HTML, CSS and JavaScript |
 | `internal/load` | decoding of frames and STEP, with limits |
 | `internal/meshprep` | meshes for the GPU: normals, feature edges, faces and edge chains |
 | `internal/scene`, `internal/pick` | camera and picking |
@@ -152,7 +194,8 @@ What to try on a SpaceMouse Pro Wireless (Windows, Chrome or Edge, viewer on `lo
   through a vertex where loops touch reads area and perimeter but not the region count.
 - STEP files are read at a fixed 0.01 mm chord. There is no assembly reader: a STEP assembly is refused.
 - The browser tests run only in headless Chrome on a software renderer (SwiftShader). The viewer has also been run
-  in the owner's desktop browser, which is the only hardware-rendered run.
+  in the owner's desktop browser, which is the only hardware-rendered run. The phone layouts are checked under headless
+  Chrome's phone emulation with emulated touch, not on a phone.
 
 ## Tests
 
