@@ -224,16 +224,16 @@ evaluated in the test.
 | `box` | 20 × 10 × 5 mm extrusion, axis-aligned, corner at origin | planar faces, exact vertices |
 | `plate-hole` | 40 × 30 × 4 mm plate with a Ø10 mm through-hole | cylinder face, circular edges |
 | `cylinder-rotated` | Ø12 × 30 mm cylinder, axis rotated off every world axis | analytic surface with general placement |
-| `cavity` | 20 mm cube, `decad.ShellClosed` with 5 mm wall | two shells, `BREP_WITH_VOIDS` |
+| `cavity` | 20 mm cube, `decad.ShellClosed` with 5 mm wall | two shells, `BREP_WITH_VOIDS`, `DCS2` |
 | `cone` | full `Revolve` of a frustum profile Ø20 → Ø10, 15 mm tall | analytic body sent as faceted STEP (`DCS2`) |
 | `faceted` | mesh `Union` of two crossing Ø10 mm cylinders | held facets sent as `DCS2` |
-| `sheet-open` | open-profile extrusion with `ExtrudeCommand.SurfaceResult()` | `DCS3`, open-shell STEP |
+| `sheet-open` | open two-line chain (20 mm, then 10 mm) extruded 5 mm | `DCS3`, open-shell STEP |
 
 - `fixture.Build` returns a fresh `*decad.Body` per call. Producer bytes are memoised per process; bodies are not,
   because decad does not document bodies as safe for concurrent use across tests.
 - Each fixture has its own test asserting decad's `Volume` and `Bounds` against the analytic value within decad's
   own bound. It catches a decad regression at the source instead of three layers later.
-- A fixture that names a frame magic in its row (`cone`, `faceted` → `DCS2`; `sheet-open` → `DCS3`) asserts that
+- A fixture that names a frame magic in its row (`cone`, `cavity`, `faceted` → `DCS2`; `sheet-open` → `DCS3`) asserts that
   magic. A decad change that silently moves it to another writer path fails there. If `faceted` does not come out
   as `DCS2`, choose another mesh-Boolean result that does and update the row.
 
@@ -244,7 +244,8 @@ decoding after a bump.
 
 Layout, under `internal/fixture/testdata/corpus/`, embedded as `fixture.Corpus()`:
 
-- `current/<name>.<step|dcs>`: written by the pinned decad.
+- `current/<name>.<step|dcs>`: written by the pinned decad. Every fixture has both. `.dcs` is `bodywire.Write` output
+  at `fixture.WireVerificationMM`.
 - `compat/<decad-version>/<name>.<ext>`: at most one file per (fixture, format), the oldest producer's. Never
   regenerated.
 - `MANIFEST.json`: decad version, Go version, `GOARCH`, `GOAMD64`, and per file: path, fixture, format, sha256,

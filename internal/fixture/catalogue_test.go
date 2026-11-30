@@ -77,7 +77,7 @@ func requireBoundsWithin(t *testing.T, body *decad.Body, lo, hi r3.Vec, slack fl
 
 // TestNames catches a catalogue that drops or reorders a fixture.
 func TestNames(t *testing.T) {
-	require.Equal(t, []string{"box", "plate-hole", "cylinder-rotated", "cavity", "cone"}, fixture.Names())
+	require.Equal(t, []string{"box", "plate-hole", "cylinder-rotated", "cavity", "cone", "sheet-open"}, fixture.Names())
 }
 
 // TestFixtureBox catches a decad regression in a plain extrusion.
@@ -150,6 +150,52 @@ func TestSTEPCatalogue(t *testing.T) {
 			second := fixture.STEP(t, name)
 			require.Equal(t, byte('I'), second[0])
 			require.True(t, bytes.Equal(second, fixture.STEP(t, name)))
+		})
+	}
+}
+
+// TestFixtureSheetOpen catches a chain extrusion that comes back as a solid, or
+// with the wrong wall extent: two planar walls, 20 and 10 mm wide, 5 mm tall.
+func TestFixtureSheetOpen(t *testing.T) {
+	body := fixture.Build(t, "sheet-open")
+	require.Equal(t, decad.BodySheet, body.Kind())
+	requireBoundsExact(t, body, r3.Vec{X: 0, Y: 0, Z: 0}, r3.Vec{X: 20, Y: 10, Z: 5})
+	area, err := body.Area()
+	require.NoError(t, err)
+	require.InDelta(t, (20+10)*5, mmSquared(t, area.Value), areaTol(t, area, 150))
+}
+
+// areaTol is decad's bound on the area plus the float64 rounding of want.
+func areaTol(t testing.TB, area decad.Measurement, want float64) float64 {
+	t.Helper()
+	return mmSquared(t, area.Bound) + vtest.Bound(want, 4)
+}
+
+// mmSquared reads an area quantity in mm².
+func mmSquared(t testing.TB, v units.Value) float64 {
+	t.Helper()
+	f, err := v.In(units.SquareMillimeters(1).Unit())
+	require.NoError(t, err)
+	return f
+}
+
+// TestWireCatalogue catches a fixture whose frame magic moves to another writer
+// path, a memo that hands every caller the same slice, and a fixture decad
+// cannot write.
+func TestWireCatalogue(t *testing.T) {
+	magic := map[string]string{
+		"box": "DCS1", "plate-hole": "DCS1", "cylinder-rotated": "DCS1", "cavity": "DCS2",
+		"cone": "DCS2", "sheet-open": "DCS3",
+	}
+	for _, name := range fixture.Names() {
+		t.Run(name, func(t *testing.T) {
+			first := fixture.Wire(t, name)
+			require.Equal(t, magic[name], string(first[:4]))
+
+			first[0] ^= 0xff
+			second := fixture.Wire(t, name)
+			require.Equal(t, magic[name], string(second[:4]))
+			require.True(t, bytes.Equal(second, fixture.Wire(t, name)))
 		})
 	}
 }
