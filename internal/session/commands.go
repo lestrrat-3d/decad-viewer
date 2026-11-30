@@ -44,6 +44,10 @@ var presetNames = map[string]scene.ViewPreset{
 //	section-axis <x|y|z>
 //	section-offset <mm>
 //	section-flip
+//	section-add <x|y|z>       adds a plane and makes it the current one
+//	section-remove <index>
+//	section-select <index>    the plane the section commands change
+//	section-animate <on|off|toggle>
 //	explode <factor>          0 to scene.MaxExplodeFactor
 //	explode-axis <radial|x|y|z>
 //	pickmode <auto|body|face|edge>
@@ -143,7 +147,8 @@ func (s *Session) Command(name, arg string) (string, error) {
 		if err := s.measureCommand(name, arg); err != nil {
 			return "", err
 		}
-	case "section", "section-axis", "section-offset", "section-flip":
+	case "section", "section-axis", "section-offset", "section-flip",
+		"section-add", "section-remove", "section-select", "section-animate":
 		if err := s.sectionCommand(name, arg); err != nil {
 			return "", err
 		}
@@ -191,6 +196,7 @@ type State struct {
 	Background string          `json:"background"`
 	Selection  []SelectionInfo `json:"selection"`
 	Section    SectionInfo     `json:"section"`
+	Planes     PlanesInfo      `json:"sectionPlanes"`
 	Explode    ExplodeInfo     `json:"explode"`
 	Measure    MeasureInfo     `json:"measure"`
 	Readouts   []Readout       `json:"readouts"`
@@ -201,7 +207,7 @@ func (s *Session) State() State {
 	st := State{
 		Bodies: make([]BodyInfo, 0, len(s.bodies)), Projection: "persp", PickMode: s.mode.String(),
 		Display: DisplayName(s.display), Background: HexColor(s.background),
-		Selection: make([]SelectionInfo, 0, len(s.selection)), Section: s.sectionInfo(), Explode: s.explodeInfo(),
+		Selection: make([]SelectionInfo, 0, len(s.selection)), Section: s.sectionInfo(), Planes: s.planesInfo(), Explode: s.explodeInfo(),
 		Measure: s.measureInfo(), Readouts: s.readouts(),
 	}
 	for _, sel := range s.selection {

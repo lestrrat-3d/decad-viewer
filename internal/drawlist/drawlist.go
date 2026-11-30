@@ -151,6 +151,10 @@ const (
 	// StencilCap draws only where the stencil value is not zero, and resets
 	// the stencil value to zero there.
 	StencilCap
+	// StencilReset draws no colour and no depth and sets the stencil value to
+	// zero wherever it is not zero. It clears what a cap that clipped fragments
+	// away left behind, so the next section plane counts from zero.
+	StencilReset
 )
 
 // Uniforms are the per-call shader inputs.
@@ -177,6 +181,10 @@ type Uniforms struct {
 	// position p is discarded when dot(Clip[0:3], p) is less than Clip[3]. The
 	// zero value discards nothing.
 	Clip [4]float32
+	// ClipMore are the planes after Clip, in the same form, when the call is
+	// clipped by several planes; a fragment is discarded when it is on the cut
+	// side of any. Unused entries are zero and discard nothing.
+	ClipMore [MaxSections - 1][4]float32
 }
 
 // Call is one draw.
@@ -308,20 +316,19 @@ func (b *Builder) BuildStyled(cam scene.Camera, vp scene.Viewport, style Style, 
 			{Name: PassOverlays, Calls: nil},
 		},
 	}
-	var emitAt func(pass int, c Call, color [4]float32, origin r3.Vec)
+	planes := style.planes()
+	var emitAt func(pass int, c Call, color [4]float32, origin r3.Vec, clips []Section)
 	grow := func() { list.Buffers = slices.Clone(b.buffers) }
 	appended := false
 	emit := func(pass int, c Call, color [4]float32) {
-		emitAt(pass, c, color, b.items[c.Item].Mesh.Origin.Add(style.offset(c.Item)))
+		emitAt(pass, c, color, b.items[c.Item].Mesh.Origin.Add(style.offset(c.Item)), planes)
 	}
-	emitAt = func(pass int, c Call, color [4]float32, origin r3.Vec) {
+	emitAt = func(pass int, c Call, color [4]float32, origin r3.Vec, clips []Section) {
 		model := scene.Translation(origin)
 		c.Uniforms = uniforms(viewProj.Mul(model), view.Mul(model), c.Uniforms)
 		c.Uniforms.Viewport = [2]float32{float32(vp.Width), float32(vp.Height)}
 		c.Uniforms.Color = color
-		if style.Section != nil && c.State.Stencil != StencilCap {
-			c.Uniforms.Clip = style.Section.clipUniform(origin)
-		}
+		c.Uniforms.setClips(clips, origin)
 		list.Passes[pass].Calls = append(list.Passes[pass].Calls, c)
 	}
 	for _, c := range b.surfaces {
@@ -331,7 +338,7 @@ func (b *Builder) BuildStyled(cam scene.Camera, vp scene.Viewport, style Style, 
 		}
 		switch style.Display {
 		case DisplayShaded, DisplayShadedEdges:
-			if style.Section != nil && !b.items[c.Item].Sheet {
+			if len(planes) > 0 && !b.items[c.Item].Sheet {
 				c.State.CullBack, c.State.TwoSided = false, true
 				c.Uniforms.BackColor = interiorColor(is.Color)
 			}
@@ -342,21 +349,35 @@ func (b *Builder) BuildStyled(cam scene.Camera, vp scene.Viewport, style Style, 
 		case DisplayWireframe:
 		}
 	}
-	if style.Section != nil && style.Display != DisplayWireframe {
-		quads := b.capQuads(*style.Section, style.Offsets)
+	if len(planes) > 0 && style.Display != DisplayWireframe {
+		quads := b.capQuads(planes, style.Offsets)
 		for _, c := range b.surfaces {
-			if !style.item(c.Item).Visible || b.items[c.Item].Sheet || len(quads[c.Item].Data) == 0 {
+			if !style.item(c.Item).Visible || b.items[c.Item].Sheet {
 				continue
 			}
-			if !appended {
-				grow()
-				appended = true
+			origin := b.items[c.Item].Mesh.Origin.Add(style.offset(c.Item))
+			for pi := range planes {
+				if len(quads[pi][c.Item].Data) == 0 {
+					continue
+				}
+				if !appended {
+					grow()
+					appended = true
+				}
+				quad := len(list.Buffers)
+				list.Buffers = append(list.Buffers, quads[pi][c.Item])
+				// Whether a point of plane pi is inside the solid does not depend
+				// on the other planes, so the count is clipped by pi alone. The
+				// other planes clip the cap, where they cut the cross-section.
+				emitAt(0, countCall(c, StencilCountBack), c.Uniforms.Color, origin, planes[pi:pi+1])
+				emitAt(0, countCall(c, StencilCountFront), c.Uniforms.Color, origin, planes[pi:pi+1])
+				emitAt(0, capCall(c.Item, quad), CapColor, origin, without(planes, pi))
+				if len(planes) > 1 {
+					// A cap fragment the other planes discard leaves its count
+					// behind; clear it so the next plane starts from zero.
+					emitAt(0, resetCall(c.Item, quad), CapColor, origin, nil)
+				}
 			}
-			quad := len(list.Buffers)
-			list.Buffers = append(list.Buffers, quads[c.Item])
-			emit(0, countCall(c, StencilCountBack), c.Uniforms.Color)
-			emit(0, countCall(c, StencilCountFront), c.Uniforms.Color)
-			emit(0, capCall(c.Item, quad), CapColor)
 		}
 	}
 	for _, c := range b.edges {
@@ -406,7 +427,7 @@ func (b *Builder) BuildStyled(cam scene.Camera, vp scene.Viewport, style Style, 
 		if c.Item >= 0 {
 			origin = b.items[c.Item].Mesh.Origin.Add(style.offset(c.Item))
 		}
-		emitAt(2, c, c.Uniforms.Color, origin)
+		emitAt(2, c, c.Uniforms.Color, origin, planes)
 	}
 	return list
 }

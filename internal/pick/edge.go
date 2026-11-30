@@ -40,7 +40,7 @@ const tieBandPx = 0.25
 // pixel distance are ordered by depth. A segment with both ends on the cut-away
 // side of clip, which may be nil, is skipped.
 func (ix *Index) Edge(
-	cam scene.Camera, vp scene.Viewport, x, y, tolPx, surfaceDepth, slack float64, f Filter, clip *Clip,
+	cam scene.Camera, vp scene.Viewport, x, y, tolPx, surfaceDepth, slack float64, f Filter, clip Keeper,
 ) (EdgeHit, bool) {
 	_, _, forward, ok := cam.Basis()
 	if !ok || !finite(x, y, tolPx, slack) || !(vp.Width >= 1) || !(vp.Height >= 1) {
@@ -151,7 +151,7 @@ type VertexHit struct {
 // are the corners of the body: snapping a measurement to one gives its exact
 // position. Equal distances go to the nearer vertex, then the lower body.
 func (ix *Index) Vertex(
-	cam scene.Camera, vp scene.Viewport, x, y, tolPx, surfaceDepth, slack float64, f Filter, clip *Clip,
+	cam scene.Camera, vp scene.Viewport, x, y, tolPx, surfaceDepth, slack float64, f Filter, clip Keeper,
 ) (VertexHit, bool) {
 	_, _, forward, ok := cam.Basis()
 	if !ok || !finite(x, y, tolPx, slack) || !(vp.Width >= 1) || !(vp.Height >= 1) {

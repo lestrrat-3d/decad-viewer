@@ -19,12 +19,14 @@ in vec3 aPos;
 in vec3 aNormal;
 uniform mat4 uMVP;
 uniform mat3 uNormal;
-uniform vec4 uClip;
+uniform vec4 uClip[6];
 out vec3 vNormal;
-out float vClip;
+out float vClip[6];
 void main() {
 	vNormal = uNormal * aNormal;
-	vClip = dot(uClip.xyz, aPos) - uClip.w;
+	for (int i = 0; i < 6; i++) {
+		vClip[i] = dot(uClip[i].xyz, aPos) - uClip[i].w;
+	}
 	gl_Position = uMVP * vec4(aPos, 1.0);
 }
 `
@@ -32,7 +34,7 @@ void main() {
 const surfaceFragmentSource = `#version 300 es
 precision highp float;
 in vec3 vNormal;
-in float vClip;
+in float vClip[6];
 uniform vec3 uLight;
 uniform vec4 uColor;
 uniform vec4 uBackColor;
@@ -41,8 +43,10 @@ uniform float uDiffuse;
 uniform bool uTwoSided;
 out vec4 outColor;
 void main() {
-	if (vClip < 0.0) {
-		discard;
+	for (int i = 0; i < 6; i++) {
+		if (vClip[i] < 0.0) {
+			discard;
+		}
 	}
 	vec3 n = normalize(vNormal);
 	vec4 base = uColor;
@@ -58,22 +62,26 @@ void main() {
 const lineVertexSource = `#version 300 es
 in vec3 aPos;
 uniform mat4 uMVP;
-uniform vec4 uClip;
-out float vClip;
+uniform vec4 uClip[6];
+out float vClip[6];
 void main() {
-	vClip = dot(uClip.xyz, aPos) - uClip.w;
+	for (int i = 0; i < 6; i++) {
+		vClip[i] = dot(uClip[i].xyz, aPos) - uClip[i].w;
+	}
 	gl_Position = uMVP * vec4(aPos, 1.0);
 }
 `
 
 const lineFragmentSource = `#version 300 es
 precision highp float;
-in float vClip;
+in float vClip[6];
 uniform vec4 uColor;
 out vec4 outColor;
 void main() {
-	if (vClip < 0.0) {
-		discard;
+	for (int i = 0; i < 6; i++) {
+		if (vClip[i] < 0.0) {
+			discard;
+		}
 	}
 	outColor = uColor;
 }
@@ -89,10 +97,12 @@ in float aSide;
 uniform mat4 uMVP;
 uniform vec2 uViewport;
 uniform float uWidth;
-uniform vec4 uClip;
-out float vClip;
+uniform vec4 uClip[6];
+out float vClip[6];
 void main() {
-	vClip = dot(uClip.xyz, aPos) - uClip.w;
+	for (int i = 0; i < 6; i++) {
+		vClip[i] = dot(uClip[i].xyz, aPos) - uClip[i].w;
+	}
 	vec4 p = uMVP * vec4(aPos, 1.0);
 	vec4 q = uMVP * vec4(aOther, 1.0);
 	if (p.w <= 0.0 || q.w <= 0.0) {
@@ -297,7 +307,12 @@ func (r *Renderer) drawCall(handles []js.Value, c drawlist.Call) {
 	u := c.Uniforms
 	gl.Call("uniformMatrix4fv", p.loc["uMVP"], false, float32Array(u.MVP[:]))
 	gl.Call("uniform4fv", p.loc["uColor"], float32Array(u.Color[:]))
-	gl.Call("uniform4fv", p.loc["uClip"], float32Array(u.Clip[:]))
+	clips := make([]float32, 0, 4*drawlist.MaxSections)
+	clips = append(clips, u.Clip[:]...)
+	for _, c := range u.ClipMore {
+		clips = append(clips, c[:]...)
+	}
+	gl.Call("uniform4fv", p.loc["uClip"], float32Array(clips))
 	if c.State.Program == drawlist.ProgramThickLine {
 		gl.Call("uniform2fv", p.loc["uViewport"], float32Array(u.Viewport[:]))
 		gl.Call("uniform1f", p.loc["uWidth"], u.Width)
@@ -362,7 +377,8 @@ func (r *Renderer) setState(s drawlist.State) {
 	} else {
 		gl.Call("depthFunc", gl.Get("LESS"))
 	}
-	counting := s.Stencil == drawlist.StencilCountBack || s.Stencil == drawlist.StencilCountFront
+	counting := s.Stencil == drawlist.StencilCountBack || s.Stencil == drawlist.StencilCountFront ||
+		s.Stencil == drawlist.StencilReset
 	gl.Call("depthMask", !s.Overlay && !counting)
 	if s.CullBack {
 		gl.Call("cullFace", gl.Get("BACK"))
@@ -379,7 +395,7 @@ func (r *Renderer) setState(s drawlist.State) {
 // setStencil sets the stencil test and the colour mask for a stencil mode.
 func (r *Renderer) setStencil(m drawlist.StencilMode) {
 	gl := r.gl
-	colour := m != drawlist.StencilCountBack && m != drawlist.StencilCountFront
+	colour := m != drawlist.StencilCountBack && m != drawlist.StencilCountFront && m != drawlist.StencilReset
 	gl.Call("colorMask", colour, colour, colour, colour)
 	if m == drawlist.StencilNone {
 		gl.Call("disable", gl.Get("STENCIL_TEST"))
@@ -393,7 +409,7 @@ func (r *Renderer) setStencil(m drawlist.StencilMode) {
 	case drawlist.StencilCountFront:
 		gl.Call("stencilFunc", gl.Get("ALWAYS"), 0, 0xff)
 		gl.Call("stencilOp", gl.Get("KEEP"), gl.Get("KEEP"), gl.Get("DECR_WRAP"))
-	case drawlist.StencilCap:
+	case drawlist.StencilCap, drawlist.StencilReset:
 		gl.Call("stencilFunc", gl.Get("NOTEQUAL"), 0, 0xff)
 		gl.Call("stencilOp", gl.Get("KEEP"), gl.Get("ZERO"), gl.Get("ZERO"))
 	case drawlist.StencilNone:

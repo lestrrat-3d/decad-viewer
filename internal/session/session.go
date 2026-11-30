@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 
 	"github.com/lestrrat-3d/decad"
@@ -108,7 +107,7 @@ func New() *Session {
 	s.explode = explodeState{factor: 0, axis: explodeRadial}
 	s.in = newInputState()
 	s.measure = measureState{tool: MeasureOff, points: nil, density: 1, overlay: nil}
-	s.section = sectionState{on: false, axis: 0, offset: math.NaN(), flip: false, lo: 0, hi: 0}
+	s.section = newSectionState()
 	s.display = drawlist.DisplayShadedEdges
 	s.background = drawlist.ClearColor
 	s.overlays = map[overlayKey]*drawlist.Overlay{}
@@ -230,12 +229,13 @@ func (s *Session) rebuild() {
 // style returns the draw style of the current appearance.
 func (s *Session) style() drawlist.Style {
 	st := drawlist.Style{
-		Display: s.display, Background: s.background, Items: make([]drawlist.ItemStyle, len(s.bodies)), Section: nil,
+		Display: s.display, Background: s.background, Items: make([]drawlist.ItemStyle, len(s.bodies)), Section: nil, ExtraSections: nil,
 		Offsets: s.offsets,
 	}
 	if s.section.on {
-		plane, _ := s.section.planes()
-		st.Section = &plane
+		planes, _ := s.section.sections()
+		st.Section = &planes[0]
+		st.ExtraSections = planes[1:]
 	}
 	for i, b := range s.bodies {
 		st.Items[i] = drawlist.ItemStyle{Color: b.Color, Visible: b.Visible}

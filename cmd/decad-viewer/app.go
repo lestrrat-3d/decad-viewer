@@ -9,6 +9,7 @@ import (
 	"math"
 	"sync"
 	"syscall/js"
+	"time"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/load"
 	"github.com/lestrrat-3d/decad-viewer/internal/output"
@@ -32,6 +33,9 @@ type app struct {
 
 	frame        js.Func
 	framePending bool
+	// lastTick is the time of the previous animation frame in ms, or -1 when the
+	// animation was not running.
+	lastTick float64
 }
 
 func newApp(canvas js.Value) (*app, error) {
@@ -43,11 +47,17 @@ func newApp(canvas js.Value) (*app, error) {
 	a.canvas = canvas
 	a.r = r
 	a.s = session.New()
-	a.frame = js.FuncOf(func(js.Value, []js.Value) any {
+	a.lastTick = -1
+	a.frame = js.FuncOf(func(_ js.Value, args []js.Value) any {
 		a.framePending = false
 		if msg := a.g.Do(func() {
+			animating := a.advance(args)
 			if err := a.render(); err != nil {
 				js.Global().Get("console").Call("error", err.Error())
+			}
+			if animating {
+				a.schedule()
+				a.notify()
 			}
 		}); msg != "" {
 			js.Global().Get("console").Call("error", msg)
@@ -97,6 +107,25 @@ func (a *app) render() error {
 	defer a.mu.Unlock()
 	a.s.SetViewport(a.viewport())
 	return a.r.Draw(a.s.Frame())
+}
+
+// advance moves the animated section planes by the time since the last frame
+// and reports whether the animation goes on. args[0] is the frame's time in ms.
+func (a *app) advance(args []js.Value) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.s.Animating() {
+		a.lastTick = -1
+		return false
+	}
+	if len(args) > 0 && args[0].Type() == js.TypeNumber {
+		now := args[0].Float()
+		if a.lastTick >= 0 {
+			a.s.Advance(time.Duration((now - a.lastTick) * float64(time.Millisecond)))
+		}
+		a.lastTick = now
+	}
+	return true
 }
 
 // schedule asks for a frame on the next animation tick.
