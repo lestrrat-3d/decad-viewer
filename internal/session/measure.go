@@ -1,0 +1,293 @@
+package session
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+
+	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
+	"github.com/lestrrat-3d/decad-viewer/internal/measure"
+	"github.com/lestrrat-3d/r3"
+)
+
+// MeasureTool is the active measuring tool.
+type MeasureTool uint8
+
+const (
+	// MeasureOff is the normal selection behaviour.
+	MeasureOff MeasureTool = iota
+	// MeasureDistance takes two clicked points and measures between them.
+	MeasureDistance
+)
+
+// measurePoint is one point of the distance tool and the chord tolerance of the
+// body it was picked on, which bounds how far it can be from the source solid.
+type measurePoint struct {
+	p       r3.Vec
+	chordMM float64
+	snapped bool
+}
+
+type measureState struct {
+	tool    MeasureTool
+	points  []measurePoint
+	density float64
+	overlay *drawlist.Overlay
+}
+
+func (m *measureState) clearPoints() {
+	m.points = nil
+	m.overlay = nil
+}
+
+const (
+	// snapTolPx is how close in pixels a click must be to a corner to snap to it.
+	snapTolPx = 8
+	// markerRadiusFraction is the size of a point marker as a fraction of the
+	// scene radius.
+	markerRadiusFraction = 0.02
+	// measureWidthPx is the width of the dimension line and markers.
+	measureWidthPx = 3
+)
+
+// measureColor is the colour of the dimension line and the point markers.
+var measureColor = [4]float32{1, 0.875, 0, 1}
+
+// toggleMeasure switches the distance tool on or off.
+func (s *Session) toggleMeasure() {
+	if s.measure.tool == MeasureDistance {
+		s.measure.tool = MeasureOff
+	} else {
+		s.measure.tool = MeasureDistance
+	}
+	s.measure.clearPoints()
+}
+
+// measurePoint takes the click at (x, y) as a measured point: a corner of a
+// feature edge if one is within snapTolPx, else the point on the surface under
+// the cursor. A third point starts a new measurement. It reports whether a point
+// was taken.
+func (s *Session) measurePoint(x, y float64) bool {
+	ray, ok := s.sc.Camera.Ray(x, y, s.vp)
+	if !ok {
+		return false
+	}
+	surface, hasSurface := s.index.RayClip(ray, s.bodyVisible, s.clip())
+	if !hasSurface || (s.section.on && surface.Back && !s.bodies[surface.Body].Sheet) {
+		return false
+	}
+	pt := measurePoint{p: surface.Point, chordMM: s.bodies[surface.Body].ChordMM, snapped: false}
+	depth := math.Inf(1)
+	if _, _, fwd, ok := s.sc.Camera.Basis(); ok {
+		depth = surface.Point.Sub(s.sc.Camera.Eye).Dot(fwd)
+	}
+	slack := 3*s.worldPerPixel() + 1e-3*s.sc.Bounds.Radius()
+	if v, ok := s.index.Vertex(s.sc.Camera, s.vp, x, y, snapTolPx, depth, slack, s.bodyVisible, s.clip()); ok {
+		pt = measurePoint{p: v.Point, chordMM: s.bodies[v.Body].ChordMM, snapped: true}
+	}
+	if len(s.measure.points) >= 2 {
+		s.measure.points = nil
+	}
+	s.measure.points = append(s.measure.points, pt)
+	s.measure.overlay = nil
+	return true
+}
+
+// measureOverlay returns the markers and the dimension line of the measured
+// points, built once per change.
+func (s *Session) measureOverlay() *drawlist.Overlay {
+	if len(s.measure.points) == 0 {
+		return nil
+	}
+	if s.measure.overlay != nil {
+		return s.measure.overlay
+	}
+	size := max(s.sc.Bounds.Radius()*markerRadiusFraction, 1e-6)
+	var segs [][2]r3.Vec
+	for _, pt := range s.measure.points {
+		for _, d := range [3]r3.Vec{{X: size, Y: 0, Z: 0}, {X: 0, Y: size, Z: 0}, {X: 0, Y: 0, Z: size}} {
+			segs = append(segs, [2]r3.Vec{pt.p.Sub(d), pt.p.Add(d)})
+		}
+	}
+	if len(s.measure.points) == 2 {
+		segs = append(segs, [2]r3.Vec{s.measure.points[0].p, s.measure.points[1].p})
+	}
+	s.measure.overlay = drawlist.NewSegmentOverlay(segs, measureColor, measureWidthPx, true)
+	return s.measure.overlay
+}
+
+// measureCommand runs the measure and density commands.
+func (s *Session) measureCommand(name, arg string) error {
+	switch name {
+	case "measure":
+		switch arg {
+		case "off":
+			s.measure.tool = MeasureOff
+			s.measure.clearPoints()
+		case "distance":
+			s.measure.tool = MeasureDistance
+			s.measure.clearPoints()
+		case "clear":
+			s.measure.clearPoints()
+		default:
+			return fmt.Errorf("%w: measure wants off, distance or clear, got %q", ErrCommand, arg)
+		}
+	case "density":
+		v, err := strconv.ParseFloat(arg, 64)
+		if err != nil || !(v > 0) || math.IsInf(v, 0) {
+			return fmt.Errorf("%w: density %q is not a positive number in g/cm3", ErrCommand, arg)
+		}
+		s.measure.density = v
+	}
+	return nil
+}
+
+// MeasureInfo is the measuring state in State.
+type MeasureInfo struct {
+	Tool string `json:"tool"`
+	// Points are the measured points in mm.
+	Points [][3]float64 `json:"points"`
+	// Density is the density in g/cm3 used for masses.
+	Density float64 `json:"density"`
+}
+
+func (s *Session) measureInfo() MeasureInfo {
+	info := MeasureInfo{Tool: "off", Points: make([][3]float64, 0, 2), Density: s.measure.density}
+	if s.measure.tool == MeasureDistance {
+		info.Tool = "distance"
+	}
+	for _, p := range s.measure.points {
+		info.Points = append(info.Points, [3]float64{p.p.X, p.p.Y, p.p.Z})
+	}
+	return info
+}
+
+// Row is one reading in a Readout.
+type Row struct {
+	Name  string  `json:"name"`
+	Value float64 `json:"value"`
+	Unit  string  `json:"unit"`
+	// Bound is the error bound on Value in the same unit, or 0 when there is none.
+	Bound float64 `json:"bound"`
+	// Source says where the value comes from: "decad" (decad's reading of the
+	// mesh, with its bound), "mesh" (computed from the mesh, off the source
+	// solid by the tessellation, see Note) or "points" (from the picked points).
+	Source string `json:"source"`
+	// Note explains the bound or the approximation in words.
+	Note string `json:"note"`
+}
+
+// Readout is the readings for one thing the user selected or measured.
+type Readout struct {
+	Title string `json:"title"`
+	Rows  []Row  `json:"rows"`
+}
+
+// readouts returns the readings for the distance tool and the selection.
+func (s *Session) readouts() []Readout {
+	out := make([]Readout, 0, len(s.selection)+1)
+	if len(s.measure.points) == 2 {
+		out = append(out, s.distanceReadout())
+	}
+	for _, sel := range s.selection {
+		if sel.Body < 0 || sel.Body >= len(s.bodies) {
+			continue
+		}
+		switch sel.Kind {
+		case KindBody:
+			out = append(out, s.bodyReadout(sel))
+		case KindFace:
+			out = append(out, s.faceReadout(sel))
+		case KindEdge:
+			out = append(out, s.edgeReadout(sel))
+		}
+	}
+	return out
+}
+
+func (s *Session) distanceReadout() Readout {
+	a, b := s.measure.points[0], s.measure.points[1]
+	d := measure.Between(a.p, b.p)
+	bound := a.chordMM + b.chordMM
+	note := fmt.Sprintf("points lie on the tessellation, within %.3g mm of the source surface each", max(a.chordMM, b.chordMM))
+	row := func(name string, v float64) Row {
+		return Row{Name: name, Value: v, Unit: "mm", Bound: bound, Source: "points", Note: note}
+	}
+	return Readout{Title: "distance", Rows: []Row{
+		row("distance", d.Length), row("dx", d.Delta.X), row("dy", d.Delta.Y), row("dz", d.Delta.Z),
+	}}
+}
+
+func (s *Session) faceReadout(sel Selection) Readout {
+	b := s.bodies[sel.Body]
+	area := measure.FaceArea(b.Mesh, s.faceTriangles(sel))
+	return Readout{Title: s.label(sel), Rows: []Row{{
+		Name: "area", Value: area, Unit: "mm²", Bound: 0, Source: "mesh",
+		Note: fmt.Sprintf("area of the tessellation at %.3g mm chord; a curved face is under its true area by about chord/radius", b.ChordMM),
+	}}}
+}
+
+func (s *Session) edgeReadout(sel Selection) Readout {
+	b := s.bodies[sel.Body]
+	length := measure.ChainLength(b.Mesh, s.chainSegments(sel))
+	return Readout{Title: s.label(sel), Rows: []Row{{
+		Name: "length", Value: length, Unit: "mm", Bound: 0, Source: "mesh",
+		Note: fmt.Sprintf("length of the polyline at %.3g mm chord; a curved edge is under its true length by about chord/radius", b.ChordMM),
+	}}}
+}
+
+// bodyProps returns the cached measurement of body i.
+func (s *Session) bodyProps(i int) (measure.Body, error) {
+	b := &s.bodies[i]
+	if b.props != nil {
+		return *b.props, nil
+	}
+	props, err := measure.Measure(b.Source)
+	if err != nil {
+		return props, err
+	}
+	b.props = &props
+	return props, nil
+}
+
+func (s *Session) bodyReadout(sel Selection) Readout {
+	b := s.bodies[sel.Body]
+	props, err := s.bodyProps(sel.Body)
+	if err != nil {
+		return Readout{Title: s.label(sel), Rows: []Row{{Name: "error", Value: 0, Unit: "", Bound: 0, Source: "decad", Note: err.Error()}}}
+	}
+	decadRow := func(name string, q measure.Quantity, unit string) Row {
+		return Row{Name: name, Value: q.Value, Unit: unit, Bound: q.Bound, Source: "decad", Note: "decad's reading of the mesh, with its bound"}
+	}
+	boundRow := func(name string, v float64) Row {
+		return Row{Name: name, Value: v, Unit: "mm", Bound: 0, Source: "decad", Note: "exact bounds of the mesh"}
+	}
+	meshNote := fmt.Sprintf("computed from the tessellation at %.3g mm chord; a curved body is off by about chord/radius", b.ChordMM)
+	meshRow := func(name string, v float64, unit string) Row {
+		return Row{Name: name, Value: v, Unit: unit, Bound: 0, Source: "mesh", Note: meshNote}
+	}
+	rows := []Row{
+		boundRow("min x", props.Min.X), boundRow("min y", props.Min.Y), boundRow("min z", props.Min.Z),
+		boundRow("max x", props.Max.X), boundRow("max y", props.Max.Y), boundRow("max z", props.Max.Z),
+		boundRow("size x", props.Max.X-props.Min.X), boundRow("size y", props.Max.Y-props.Min.Y),
+		boundRow("size z", props.Max.Z-props.Min.Z),
+		decadRow("area", props.Area, "mm²"),
+	}
+	if props.HasVolume {
+		rows = append(rows, decadRow("volume", props.Volume, "mm³"))
+	}
+	if props.HasMass {
+		d := s.measure.density
+		k := d / 1000 // g/mm³
+		mass := meshRow("mass", measure.MassGrams(props.Volume.Value, d), "g")
+		mass.Note = fmt.Sprintf("decad's volume at a uniform %.4g g/cm³", d)
+		rows = append(rows, mass,
+			meshRow("centre x", props.Centroid.X, "mm"), meshRow("centre y", props.Centroid.Y, "mm"),
+			meshRow("centre z", props.Centroid.Z, "mm"),
+			meshRow("inertia xx", props.Inertia.XX*k, "g·mm²"), meshRow("inertia yy", props.Inertia.YY*k, "g·mm²"),
+			meshRow("inertia zz", props.Inertia.ZZ*k, "g·mm²"), meshRow("inertia xy", props.Inertia.XY*k, "g·mm²"),
+			meshRow("inertia xz", props.Inertia.XZ*k, "g·mm²"), meshRow("inertia yz", props.Inertia.YZ*k, "g·mm²"),
+		)
+	}
+	return Readout{Title: s.label(sel), Rows: rows}
+}

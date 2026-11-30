@@ -99,6 +99,7 @@ func (s *Session) Remove(i int) {
 		}
 	}
 	s.selection = kept
+	s.measure.clearPoints()
 	s.hasHover, s.hasLast = false, false
 	s.rebuild()
 	if len(s.bodies) > 0 {

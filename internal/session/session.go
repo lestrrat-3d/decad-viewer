@@ -13,8 +13,10 @@ import (
 	"math"
 	"slices"
 
+	"github.com/lestrrat-3d/decad"
 	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
 	"github.com/lestrrat-3d/decad-viewer/internal/load"
+	"github.com/lestrrat-3d/decad-viewer/internal/measure"
 	"github.com/lestrrat-3d/decad-viewer/internal/meshprep"
 	"github.com/lestrrat-3d/decad-viewer/internal/pick"
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
@@ -33,6 +35,10 @@ type Body struct {
 	Magic       string
 	ChordMM     float64
 	SenderBound load.SenderBound
+	// Source is the decoded mesh body decad measures.
+	Source *decad.MeshBody
+	// props caches the measurement of Source, read on first use.
+	props *measure.Body
 	// Color is the base colour of the body's surfaces and Visible is false when
 	// the body is hidden. A hidden body is neither drawn nor picked.
 	Color   [4]float32
@@ -62,6 +68,7 @@ type Session struct {
 	display    drawlist.DisplayMode
 	background [4]float32
 	section    sectionState
+	measure    measureState
 
 	mode      PickMode
 	selection []Selection
@@ -91,6 +98,7 @@ func New() *Session {
 	s.builder = drawlist.NewBuilder(nil)
 	s.index = pick.NewIndex(nil)
 	s.in = newInputState()
+	s.measure = measureState{tool: MeasureOff, points: nil, density: 1, overlay: nil}
 	s.section = sectionState{on: false, axis: 0, offset: math.NaN(), flip: false, lo: 0, hi: 0}
 	s.display = drawlist.DisplayShadedEdges
 	s.background = drawlist.ClearColor
@@ -163,7 +171,7 @@ func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, k
 			name = names[i]
 		}
 		all = append(all, Body{
-			Name: name, Mesh: mesh, Sheet: b.Sheet, Magic: b.Magic, ChordMM: b.ChordMM, SenderBound: b.SenderBound,
+			Name: name, Mesh: mesh, Source: b.Mesh, props: nil, Sheet: b.Sheet, Magic: b.Magic, ChordMM: b.ChordMM, SenderBound: b.SenderBound,
 			Color: palette[(base+i)%len(palette)], Visible: true,
 		})
 	}
@@ -172,6 +180,7 @@ func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, k
 		s.selection = nil
 	}
 	s.hasHover, s.hasLast = false, false
+	s.measure.clearPoints()
 	s.rebuild()
 	s.sc = scene.Fit(s.allBounds(), s.vp.Aspect(), s.sc.Camera.Projection)
 	s.section.fit(s.allBounds())
@@ -225,5 +234,9 @@ func (s *Session) style() drawlist.Style {
 // Frame returns the draw list for the current state and viewport.
 func (s *Session) Frame() drawlist.DrawList {
 	s.resolveHover()
-	return s.builder.BuildStyled(s.sc.Camera, s.vp, s.style(), s.overlayList()...)
+	overlays := s.overlayList()
+	if o := s.measureOverlay(); o != nil {
+		overlays = append(overlays, o)
+	}
+	return s.builder.BuildStyled(s.sc.Camera, s.vp, s.style(), overlays...)
 }

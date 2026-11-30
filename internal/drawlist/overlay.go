@@ -3,6 +3,8 @@ package drawlist
 import (
 	"encoding/binary"
 	"math"
+
+	"github.com/lestrrat-3d/r3"
 )
 
 // Overlay is a highlight drawn over one item: some of its triangles tinted, or
@@ -11,6 +13,9 @@ import (
 // buffers are uploaded once.
 type Overlay struct {
 	call Call
+	// origin is the model origin of an overlay that belongs to no item
+	// (Call.Item is -1); vertices are relative to it.
+	origin r3.Vec
 	// vertexBuffer is the builder's vertex buffer the call reads, or -1 when
 	// the overlay brings its own in vertices.
 	vertexBuffer int
@@ -61,6 +66,71 @@ func (b *Builder) NewTriangleOverlay(item int, triangles []int, colour [4]float3
 	c.Uniforms.Color = colour
 	c.Uniforms.BackColor = colour
 	return o
+}
+
+// NewSegmentOverlay returns an overlay of world-space line segments of width
+// pixels in colour, for markers and dimension lines. It belongs to no item, so
+// it is drawn whatever is visible. With onTop set it ignores depth and shows
+// through bodies. It returns nil for an empty list or a segment that is not
+// finite. The vertices are stored relative to the first point, so a body far
+// from the origin keeps its precision.
+func NewSegmentOverlay(segments [][2]r3.Vec, colour [4]float32, width float32, onTop bool) *Overlay {
+	if len(segments) == 0 {
+		return nil
+	}
+	origin := segments[0][0]
+	data := make([]byte, 0, 6*thickStride*len(segments))
+	n := 0
+	put := func(p, other r3.Vec, side float32) {
+		for _, v := range [6]float64{p.X - origin.X, p.Y - origin.Y, p.Z - origin.Z, other.X - origin.X, other.Y - origin.Y, other.Z - origin.Z} {
+			data = binary.LittleEndian.AppendUint32(data, math.Float32bits(float32(v)))
+		}
+		data = binary.LittleEndian.AppendUint32(data, math.Float32bits(side))
+		n++
+	}
+	for _, sg := range segments {
+		a, c := sg[0], sg[1]
+		if !finiteVec(a) || !finiteVec(c) {
+			continue
+		}
+		put(a, c, 1)
+		put(a, c, -1)
+		put(c, a, -1)
+		put(c, a, -1)
+		put(a, c, -1)
+		put(c, a, 1)
+	}
+	if n == 0 {
+		return nil
+	}
+	o := new(Overlay)
+	o.origin = origin
+	o.vertexBuffer = -1
+	o.vertices = Buffer{Target: ArrayBuffer, Data: data}
+	c := &o.call
+	c.State = State{
+		Program: ProgramThickLine, CullBack: false, TwoSided: false, DepthTest: !onTop,
+		PolygonOffset: false, OffsetFactor: 0, OffsetUnits: 0, Overlay: true, CullFront: false, Stencil: StencilNone,
+	}
+	c.Mode = TriangleList
+	c.Item = -1
+	c.PositionOffset, c.NormalOffset, c.Stride = 0, -1, thickStride
+	c.OtherOffset, c.SideOffset = 3*float32Size, 6*float32Size
+	c.IndexBuffer = -1
+	c.Count = n
+	c.Uniforms.Color = colour
+	c.Uniforms.BackColor = colour
+	c.Uniforms.Width = width
+	return o
+}
+
+func finiteVec(v r3.Vec) bool {
+	for _, c := range [3]float64{v.X, v.Y, v.Z} {
+		if math.IsNaN(c) || math.IsInf(c, 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // NewLineOverlay returns an overlay that draws the given feature edge segments
