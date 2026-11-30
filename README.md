@@ -17,8 +17,9 @@ go run ./cmd/decad-viewer-serve \
 ```
 
 The command builds the browser program, serves the page and prints its address. Open it in a recent Chrome.
-`-body` may be given any number of times, and not at all: the page then starts empty. `-addr` sets the listen
-address (default `127.0.0.1:8080`).
+`-body` takes a `.dcs` or `.step` file and may be given any number of times, and not at all: the page then starts
+empty. `-addr` sets the listen address (default `127.0.0.1:8080`). The command compiles `./cmd/decad-viewer`, so it
+must run from inside the module.
 
 The committed corpus under `internal/fixture/testdata/corpus/current/` holds a `.dcs` and a `.step` file for each
 test body: `box`, `plate-hole`, `cylinder-rotated`, `cavity`, `cone` and the open sheet `sheet-open`.
@@ -30,7 +31,8 @@ Input
 - Binary frames written by decad's `bodywire.Write` (`.dcs`, one or more bodies per file) and STEP files written by
   decad's `export.STEP` (`.stp` or `.step`, one body per file). A STEP assembly is refused.
 - Open replaces the scene, Add appends. Drag files onto the page to open them, hold Shift to add. Several bodies can be
-  open together. Files are limited to 128 MiB and 2 million triangles per body.
+  open together. A file over 128 MiB, a file with more than 64 bodies, a body over 2 million triangles, or frames
+  that decompress to more than 256 MiB in total are refused, and the scene stays as it was.
 
 Camera
 
@@ -87,7 +89,19 @@ Output
 | `internal/drawlist`, `internal/present` | backend-neutral draw lists and the WebGL2 renderer |
 | `internal/session` | the state that input, commands and the page drive |
 | `internal/measure`, `internal/output` | readings and PNG export |
+| `internal/serve` | the HTTP server behind `decad-viewer-serve` |
+| `internal/fixture`, `internal/vtest` | test fixtures built with decad, the committed corpus, bounded comparison helpers |
+| `_e2e` | browser tests, a separate module |
 | `agent-docs/design.md`, `agent-docs/testing.md` | design and test rules |
+
+## Known limits
+
+- Face and edge readings are approximate. A decoded mesh carries no face identity, so the viewer groups triangles
+  into faces and chains feature segments into edges, and face area and edge length come from the mesh.
+- A section has a flat cap but no outline, so the viewer reports no section area or perimeter.
+- STEP files are read at a fixed 0.01 mm chord. There is no assembly reader: a STEP assembly is refused.
+- The browser tests run only in headless Chrome on a software renderer (SwiftShader). The viewer has also been run
+  in the owner's desktop browser, which is the only hardware-rendered run.
 
 ## Tests
 
@@ -103,6 +117,18 @@ The browser tests are a separate module under `_e2e` and need Chrome:
 ```
 CHROME_BIN=/path/to/chrome go -C _e2e test ./...
 ```
+
+CI (`.github/workflows/ci.yml`) runs on pushes to `main`, on pull requests and on dispatch, in five jobs:
+
+- `test`: `go build` and `go test` on Ubuntu, Windows and macOS, plus `go test -race` on Ubuntu.
+- `wasm`: builds `./cmd/decad-viewer` for `js/wasm` and runs `go test ./internal/...` under wasm.
+- `browser`: the `_e2e` tests in headless Chrome.
+- `golangci-lint`: golangci-lint and `go vet`, for the root module, for `js/wasm` and for `_e2e`.
+- `verify`: `go mod tidy` in both modules must leave no diff.
+
+`.github/workflows/fuzz.yml` runs weekly (Monday 03:00 UTC) and on dispatch. It fuzzes `FuzzLoadWire`,
+`FuzzLoadSTEP`, `FuzzCameraEvents`, `FuzzMeshPrep`, `FuzzPick`, `FuzzSessionInput` and `FuzzRestoreView` for 10
+minutes each, and uploads the reproducers of a failing target as an artifact.
 
 ## License
 
