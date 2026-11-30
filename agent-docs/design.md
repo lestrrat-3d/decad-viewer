@@ -22,7 +22,8 @@ Navigation only. Sections below own the rules.
 The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 
 - Input: files of one or more concatenated `DCS1`, `DCS2` or `DCS3` frames, where a frame holds one body, or one STEP
-  file that decad wrote, which holds one body.
+  file that decad wrote, which holds one body. `load.DefaultLimits()` caps a file at 128 MiB, the decoded payload at
+  256 MiB, a file at 64 bodies and a body at 2 million triangles.
 - Output: an interactive WebGL2 view with orbit, pan, zoom to the cursor, standard views, fit, keyboard shortcuts,
   and touch and trackpad gestures; picking of bodies, faces and feature edges with hover, selection, highlight and
   a selection list; display modes (shaded, shaded with edges, wireframe, hidden line), a colour and visibility per
@@ -52,7 +53,7 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 | `internal/present/webgl` | L5 | executes a draw list on a WebGL2 context |
 | `internal/present/guard` | L5 | recovers panics from JS callbacks and counts them; all GOOS |
 | `cmd/decad-viewer` | L5 | wasm program: canvas, DOM events, file input, render loop |
-| `cmd/decad-viewer-serve` | tooling | native command: builds the wasm program and serves the page and one `.dcs` file |
+| `cmd/decad-viewer-serve` | tooling | native command: builds the wasm program and serves the page and the `.dcs` and `.step` files named by `-body` |
 | `internal/serve` | tooling | the HTTP server behind `decad-viewer-serve`, stopped by its context |
 | `web` | L5 | embedded `index.html`: the toolbar, side panel, canvas and status line |
 | `internal/fixture`, `internal/vtest` | test support | producer fixtures, corpus, bounded comparison helpers |

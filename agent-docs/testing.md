@@ -434,9 +434,9 @@ Fuzz targets:
   `go test` then replays them on every run.
 - PR CI replays seeds and reproducers only (plain `go test`).
 - `.github/workflows/fuzz.yml` runs weekly and on dispatch: one matrix job per target,
-  `go test -run '^$' -fuzz '^<Target>$' -fuzztime 10m -parallel 2 ./<package>`, `timeout-minutes: 30`. On failure it
-  uploads `testdata/fuzz/<Target>/` as artifact `fuzz-<Target>`. The PR that adds the first fuzz target creates this
-  workflow. Each later target adds a matrix entry.
+  `go test -run '^$' -fuzz '^<Target>$' -fuzztime 10m -fuzzminimizetime 30s -parallel 2 ./<package>`,
+  `timeout-minutes: 30`. On failure it
+  uploads `testdata/fuzz/<Target>/` as artifact `fuzz-<Target>`. Each new fuzz target adds a matrix entry.
 - A crash inside decad's reader → hand-off file to decad (see "Rules"), then "Bump procedure" step 6.
 
 ## Floating point across platforms
@@ -477,10 +477,11 @@ differ in the last bits across archs.
 
 | Job | Command | Runs | Budget (wall, incl. setup) |
 |---|---|---|---|
-| `test` (existing matrix) | `go test -v ${race} -timeout 10m ./...` | every PR | 5 min |
+| `test` (matrix of 3 OSes) | `go test -v -timeout 10m ./...`, plus `go test -race -timeout 10m ./...` on ubuntu | every PR | 5 min |
 | `wasm` | `PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/...` | every PR | 5 min |
 | `browser` | `go -C _e2e test -v ./...` | every PR | 4 min |
-| `verify` (existing) | also tidies `_e2e/go.mod` | every PR | 2 min |
+| `lint` | golangci-lint, `go vet ./...`, `go vet` for `js/wasm`, and both again in `_e2e/` | every PR | 5 min |
+| `verify` | `go mod tidy` in both modules leaves no diff | every PR | 2 min |
 | `fuzz.yml` | see "Hostile input and fuzzing" | weekly + dispatch | 30 min per target |
 
 - Any single test ≤ 5 s under `-race` on ubuntu. Over budget → shrink the fixture first, then split the test.
