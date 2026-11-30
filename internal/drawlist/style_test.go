@@ -15,7 +15,7 @@ var (
 )
 
 func styled(display drawlist.DisplayMode, bg [4]float32, items ...drawlist.ItemStyle) drawlist.Style {
-	return drawlist.Style{Display: display, Background: bg, Items: items, Section: nil}
+	return drawlist.Style{Display: display, Background: bg, Items: items, Section: nil, Offsets: nil}
 }
 
 // TestDisplayModes catches a mode that draws the wrong passes or states: shaded

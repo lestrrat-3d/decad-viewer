@@ -243,13 +243,14 @@ func (s *Session) selectionBounds(sels []Selection) (scene.Bounds, bool) {
 			continue
 		}
 		m := s.bodies[sel.Body].Mesh
+		off := s.offset(sel.Body)
 		world := func(p []float32) r3.Vec {
-			return r3.Vec{X: float64(p[0]) + m.Origin.X, Y: float64(p[1]) + m.Origin.Y, Z: float64(p[2]) + m.Origin.Z}
+			return r3.Vec{X: float64(p[0]) + m.Origin.X + off.X, Y: float64(p[1]) + m.Origin.Y + off.Y, Z: float64(p[2]) + m.Origin.Z + off.Z}
 		}
 		switch sel.Kind {
 		case KindBody:
-			add(m.Min)
-			add(m.Max)
+			add(m.Min.Add(off))
+			add(m.Max.Add(off))
 		case KindFace:
 			for _, t := range s.faceTriangles(sel) {
 				for _, v := range m.Indices[3*t : 3*t+3] {

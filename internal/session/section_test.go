@@ -127,5 +127,6 @@ func TestStateBeforeLoad(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"bodies":[],"projection":"persp","pickMode":"auto","display":"shaded-edges",`+
 		`"background":"#102040","selection":[],"section":{"on":false,"axis":"x","offset":0,"min":0,"max":0,"flip":false},`+
+		`"explode":{"factor":0,"axis":"radial","max":4},`+
 		`"measure":{"tool":"off","points":[],"density":1},"readouts":[]}`, text)
 }

@@ -62,8 +62,15 @@ type Session struct {
 	sc      scene.Scene
 	bodies  []Body
 	builder *drawlist.Builder
-	index   *pick.Index
-	in      inputState
+	// baseIndex is the BVH of the meshes where they are placed; index is the
+	// same BVH displaced by offsets.
+	baseIndex *pick.Index
+	index     *pick.Index
+	in        inputState
+	// explode is the exploded view and offsets the displacement it gives each
+	// body, in world mm. offsets is nil when nothing is displaced.
+	explode explodeState
+	offsets []r3.Vec
 
 	display    drawlist.DisplayMode
 	background [4]float32
@@ -96,7 +103,9 @@ func New() *Session {
 	s.vp = defaultViewport
 	s.sc = scene.Fit(unitBounds(), s.vp.Aspect(), scene.Perspective)
 	s.builder = drawlist.NewBuilder(nil)
-	s.index = pick.NewIndex(nil)
+	s.baseIndex = pick.NewIndex(nil)
+	s.index = s.baseIndex
+	s.explode = explodeState{factor: 0, axis: explodeRadial}
 	s.in = newInputState()
 	s.measure = measureState{tool: MeasureOff, points: nil, density: 1, overlay: nil}
 	s.section = sectionState{on: false, axis: 0, offset: math.NaN(), flip: false, lo: 0, hi: 0}
@@ -187,11 +196,12 @@ func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, k
 	return nil
 }
 
-// allBounds returns the union of the bodies' bounds.
+// allBounds returns the union of the bodies' bounds where they are shown,
+// including any explode offset.
 func (s *Session) allBounds() scene.Bounds {
 	var out scene.Bounds
 	for i, b := range s.bodies {
-		box := scene.Bounds{Min: b.Mesh.Min, Max: b.Mesh.Max}
+		box := scene.Bounds{Min: b.Mesh.Min, Max: b.Mesh.Max}.Shift(s.offset(i))
 		if i == 0 {
 			out = box
 		} else {
@@ -212,7 +222,8 @@ func (s *Session) rebuild() {
 	for i, b := range s.bodies {
 		meshes[i] = b.Mesh
 	}
-	s.index = pick.NewIndex(meshes)
+	s.baseIndex = pick.NewIndex(meshes)
+	s.place()
 	s.overlays = map[overlayKey]*drawlist.Overlay{}
 }
 
@@ -220,6 +231,7 @@ func (s *Session) rebuild() {
 func (s *Session) style() drawlist.Style {
 	st := drawlist.Style{
 		Display: s.display, Background: s.background, Items: make([]drawlist.ItemStyle, len(s.bodies)), Section: nil,
+		Offsets: s.offsets,
 	}
 	if s.section.on {
 		plane, _ := s.section.planes()

@@ -44,6 +44,8 @@ var presetNames = map[string]scene.ViewPreset{
 //	section-axis <x|y|z>
 //	section-offset <mm>
 //	section-flip
+//	explode <factor>          0 to scene.MaxExplodeFactor
+//	explode-axis <radial|x|y|z>
 //	pickmode <auto|body|face|edge>
 //	clear-selection
 //	deselect <index in the selection list>
@@ -145,6 +147,10 @@ func (s *Session) Command(name, arg string) (string, error) {
 		if err := s.sectionCommand(name, arg); err != nil {
 			return "", err
 		}
+	case "explode", "explode-axis":
+		if err := s.explodeCommand(name, arg); err != nil {
+			return "", err
+		}
 	case "zoom":
 		key := map[string]string{"in": "+", "out": "-"}[arg]
 		if key == "" {
@@ -185,6 +191,7 @@ type State struct {
 	Background string          `json:"background"`
 	Selection  []SelectionInfo `json:"selection"`
 	Section    SectionInfo     `json:"section"`
+	Explode    ExplodeInfo     `json:"explode"`
 	Measure    MeasureInfo     `json:"measure"`
 	Readouts   []Readout       `json:"readouts"`
 }
@@ -194,7 +201,7 @@ func (s *Session) State() State {
 	st := State{
 		Bodies: make([]BodyInfo, 0, len(s.bodies)), Projection: "persp", PickMode: s.mode.String(),
 		Display: DisplayName(s.display), Background: HexColor(s.background),
-		Selection: make([]SelectionInfo, 0, len(s.selection)), Section: s.sectionInfo(),
+		Selection: make([]SelectionInfo, 0, len(s.selection)), Section: s.sectionInfo(), Explode: s.explodeInfo(),
 		Measure: s.measureInfo(), Readouts: s.readouts(),
 	}
 	for _, sel := range s.selection {

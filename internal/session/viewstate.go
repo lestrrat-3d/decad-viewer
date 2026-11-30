@@ -39,7 +39,9 @@ type viewFile struct {
 	Background string      `json:"background"`
 	PickMode   string      `json:"pickMode"`
 	Section    sectionFile `json:"section"`
-	Bodies     []bodyFile  `json:"bodies"`
+	// Explode is optional: a view without it leaves the exploded view as it is.
+	Explode *explodeFile `json:"explode,omitempty"`
+	Bodies  []bodyFile   `json:"bodies"`
 }
 
 type cameraFile struct {
@@ -56,6 +58,11 @@ type sectionFile struct {
 	Axis   string  `json:"axis"`
 	Offset float64 `json:"offset"`
 	Flip   bool    `json:"flip"`
+}
+
+type explodeFile struct {
+	Factor float64 `json:"factor"`
+	Axis   string  `json:"axis"`
 }
 
 type bodyFile struct {
@@ -80,6 +87,7 @@ func (s *Session) SaveView() ([]byte, error) {
 		},
 		Display: DisplayName(s.display), Background: HexColor(s.background), PickMode: s.mode.String(),
 		Section: sectionFile{On: s.section.on, Axis: axisNames[s.section.axis], Offset: 0, Flip: s.section.flip},
+		Explode: &explodeFile{Factor: s.explode.factor, Axis: s.explode.axisName()},
 		Bodies:  make([]bodyFile, 0, len(s.bodies)),
 	}
 	if c.Projection == scene.Orthographic {
@@ -120,6 +128,11 @@ func (s *Session) RestoreView(data []byte) ([]string, error) {
 	s.sc.SetCamera(plan.camera)
 	s.display, s.background, s.mode = plan.display, plan.background, plan.mode
 	s.section.on, s.section.axis, s.section.flip = f.Section.On, plan.axis, f.Section.Flip
+	if plan.explode != nil {
+		s.explode = *plan.explode
+		s.place()
+		s.sc.Bounds = s.allBounds()
+	}
 	s.section.offset = math.NaN()
 	s.section.fit(s.allBounds())
 	s.section.offset = max(s.section.lo, min(s.section.hi, f.Section.Offset))
@@ -144,6 +157,7 @@ type restorePlan struct {
 	background [4]float32
 	mode       PickMode
 	axis       int
+	explode    *explodeState
 	bodies     []bodyAssign
 	warnings   []string
 }
@@ -215,6 +229,16 @@ func (s *Session) planRestore(f viewFile) (restorePlan, error) {
 	}
 	if !finiteAll(f.Section.Offset) {
 		return bad("the section offset is not finite")
+	}
+	if f.Explode != nil {
+		a := slices.Index(explodeAxisNames[:], f.Explode.Axis)
+		if a < 0 {
+			return bad("unknown explode axis %q", f.Explode.Axis)
+		}
+		if !finiteAll(f.Explode.Factor) || f.Explode.Factor < 0 || f.Explode.Factor > scene.MaxExplodeFactor {
+			return bad("the explode factor %v is not between 0 and %v", f.Explode.Factor, scene.MaxExplodeFactor)
+		}
+		p.explode = &explodeState{factor: f.Explode.Factor, axis: a - 1}
 	}
 	if len(f.Bodies) > maxViewBodies {
 		return bad("%d bodies is over the %d limit", len(f.Bodies), maxViewBodies)

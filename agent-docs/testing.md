@@ -153,6 +153,8 @@ expected values are worked by hand from the formula, so the test does not use th
 | View presets | bounds with an exactly representable diagonal: eye offset and screen-right vector of each preset equal the hand-worked values | wrong axis, sign or handedness |
 | Fit, fit bounds, projection switch | direction kept; corners inside the viewport; the target plane keeps its screen size across a projection switch | model clipped after zoom; jump on switch |
 | Ray | top-down ortho: the ray through a pixel centre starts at the analytic point; ray points projected with `ToPixel` land on their pixel | half-pixel offset; unproject not inverting the projection |
+| Explode offsets | dyadic centres: radial and axis offsets equal the hand-worked products; zero, clamped, non-finite, zero-axis and non-unit-axis inputs; offsets about the mean centre sum to zero | wrong direction, scale or clamp |
+| Offset pick | the box displaced by 24 mm is hit at its new place at the exact world point and not at the old; BVH and brute force agree; edge and vertex snaps report displaced points; the original index is unchanged | picking where the body was |
 | `FuzzCameraEvents`, `FuzzPick` | see "Hostile input and fuzzing" | NaN propagation, panics |
 
 ## Output contract
@@ -206,6 +208,7 @@ cameras, and compute expected cameras by hand.
 | Measure overlay | one point: 3 marker segments; two: 7 segments, no item, no depth test, 3 px wide | dimension line not drawn |
 | Selection readouts | top face 200 mm² and a bottom edge 20 mm from the mesh; body volume 1000 and area 700 from decad, bounds, mass 1 g and 7.85 g at 7.85 g/cm³, centre (10, 5, 2.5); a sheet has no volume, mass or centre; bad density or tool arguments are refused | wrong readings or sources |
 | Colour, background, display | commands set the uniforms and clear colour exactly; bad colours and modes are refused; key `m` visits the four modes in order | appearance not reaching the draw list |
+| Exploded view | commands set factor and axis (clamped, bad text refused, unchanged); bounds equal the displaced union exactly; mesh arrays hash equal before, during and after; a click selects the displaced body at the displaced point and nothing at the old place; fit selection frames the displaced centre; a world plane caps only bodies it crosses and a cap click selects nothing; measured points are displaced points and clear on a change; save and restore keep factor and axis and refuse bad members; adding and removing bodies refresh the offsets | offsets lost or stale in picking, sections, measuring or saved views; mesh data touched |
 | `FuzzSessionInput` | see "Hostile input and fuzzing" | NaN, gimbal flip, division by zero in gestures |
 
 ## L3 contract: mesh preparation
@@ -242,6 +245,7 @@ Lands with `internal/drawlist`.
 | Matrix upload | uniform equals the L2 camera × placement matrix converted to float32 in column-major order; translation at elements 12–14 | transposed matrices |
 | Overlays | a triangle overlay holds exactly the named triangles' indices over the item's vertex buffer, in blend state with a polygon offset toward the eye; a line overlay has 6 vertices of 7 floats per segment with the hand-worked side signs; empty or out-of-range lists give nil; two builds share the overlay's buffers by address | highlights over wrong triangles; thick-line quads inside out; re-upload every frame |
 | Section | plane keeping z <= 1.5: every clipped call has the hand-worked clip uniform (0, 0, -1, 1), a solid gets count-back, count-front and cap calls with the stated cull, stencil and depth state, a sheet only its clipped call; the cap quad lies exactly in the plane and covers the footprint; off, hidden, wireframe or a plane that misses the box give no stencil call; the quad is cached by plane | wrong side or amount clipped; missing or wrong cap calls; sheets capped |
+| Offset | the box displaced by (6, 0, 2) has the hand-worked MVP translation in both passes and in an overlay and shares its buffers by address; a plane under the displaced box gives no cap calls and the hand-worked clip uniform; the cap quad placed by the displaced matrix lies in the world plane and covers the displaced footprint; other offsets give a new quad | offset ignored; section plane following the body; stale cap |
 | Display modes | shaded: surfaces only; shaded-edges adds edges; wireframe: no surfaces, one depth-test-free line call in the body colour; hidden-line: flat background-coloured surfaces with depth and contrast-coloured edges, dark lines on a light background | modes drawing the wrong passes or states |
 | Wire buffer | box: 6 faces × (4 border edges + 1 diagonal) = 30 edges, 60 vertices, every segment a triangle edge; built once and shared by address | missing or doubled edges; rebuilt each frame |
 | Style | hidden items have no call in any pass, overlays included; colours go to the item named; the background is the clear colour; items past the style use the default | hidden bodies drawn; colours on the wrong body |
@@ -282,6 +286,7 @@ evaluated in the test.
 | Pointer through DOM | CDP mouse drag, wheel at device scale 1 and 2, touch pinch and key presses → `getView()` equals the hand-worked camera; key 5 renders the top face colour at the centre | events lost between DOM and session; CSS px vs framebuffer px |
 | Pick through DOM | CDP mouse click at a CSS point at device scale 1 and 2 → `lastPick()` has the hit point on the clicked face within one pixel, and the face pixel carries the selection tint while another face keeps its shading | CSS px vs framebuffer px errors; highlight not drawn |
 | Display modes | `display` command: shaded has no edge line pixel, shaded-edges has; wireframe shows no surface off the diagonals and a body-coloured line on the edge; hidden-line shows the clear colour on the surface and the contrast line; a body behind the box is drawn in wireframe only | modes not reaching the GPU |
+| Explode | box and plate exploded radially by 1: the moved box top shows where the scene was clear, the plate shows where the box was, a cut at z = 2.5 caps both where they are, and factor 0 restores the clear pixel | offset not reaching the GPU or the section |
 | Section cap | top view of the box cut at z = 2.5: footprint probes are the flat cap colour, probes just outside are the clear colour, uncut and flipped show the top face; the cavity cut shows cap on the wall and the floor in the void | cap missing or misplaced; stencil count ignoring the inner shell |
 | Distance measure | top view: clicks on two pixels read distance 5, dx 3, dy 4 in the page state with bound 0.2, and the dimension line pixel at the midpoint is the measure colour over the box | measurements lost in the bridge |
 | Selection readouts | a click selects the top face with area 200 from the mesh; body mode reads volume 1000 and area 700 from decad | readings not reaching the page |
@@ -305,6 +310,7 @@ Lands with `web/index.html`. The tests run the shipped page and the shipped, hoo
 | Body list | hiding every body leaves the clear colour at the canvas centre; show all restores it; a colour change, isolate and remove change the state and the rows | panel not controlling bodies |
 | Selection | a click lists the body and fills readings with volume 1000; Escape clears both; keys typed in the density field change nothing | panel not following clicks; shortcuts firing in text fields |
 | Section | On, axis Z and the slider show the flat cap colour at the canvas centre from the top; the value label and flip follow | section controls dead |
+| Explode | the slider and the axis menu set the factor and direction in the state, and the label follows | explode controls dead |
 | Open and drop | the Open input replaces, the Add input appends a STEP file, a drop replaces, a Shift drop appends; a junk file is an error in the status line and the scene stays | file paths not loading |
 | Downloads | Screenshot gives a PNG blob, Save view a JSON blob named for the format; Load view restores the saved eye | exports that never become files |
 
