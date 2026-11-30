@@ -114,7 +114,7 @@ STEP input goes through `decad.ReadSTEP`, which samples curves at its own fixed 
 | Sheet STEP (`sheet-open`) | STEP | `Report.BoundaryEdges` > 0; mesh not closed; `MeshBody.Area` within source `Body.Area` ± its bound ± 0.01 mm × boundary length | open shells refused or closed |
 | Multi-frame file | wire | 3 concatenated frames → 3 bodies in order; truncated 3rd frame → `load.ErrMalformed`, no bodies | frames after the first ignored; partial scene on error |
 | STEP assembly (`export.STEPItems` output) | STEP | `decad.ErrUnsupported` | silent empty scene |
-| Corpus decode | both | every corpus file decodes; bounds within manifest bounds expanded by tolerance and bound; `IsSheet` matches manifest | decad bump breaking files written by older decad |
+| Corpus decode | both | every corpus file decodes; decoded mesh bounds may sit inside the manifest (source) bounds by up to `fixture.STEPToleranceMM` (0.1 mm, the STEP writer tolerance for faceted bodies) and never outside them by more than the reader chord plus rounding; `IsSheet` matches manifest | decad bump breaking files written by older decad |
 | Cancellation | both | already-cancelled context derived from `t.Context()` → context error, decad never called | work continuing after the user cancels |
 | Hostile regression set | both | see "Hostile input and fuzzing" | panics, unbounded allocation |
 
@@ -258,6 +258,9 @@ Checks:
 | `TestCorpusManifest` | all | manifest decad or Go version ≠ `go.mod`; sha256 mismatch; file not in manifest |
 | L1 "Corpus decode" | all, and wasm | files from current or older decad no longer decoding |
 
+Under `-update`, `TestCorpusManifest` and the corpus decode test read the corpus from disk instead of the
+embedded copy, because the embedded copy was compiled in before the run rewrote the files.
+
 `.gitattributes` marks `testdata/**` as `-text`. Without it the Windows runner's checkout rewrites STEP line
 endings and every sha256 fails.
 
@@ -270,7 +273,8 @@ Applies to a decad bump and to a Go toolchain bump (`compress/flate` output may 
    and `_e2e/go.mod`.
 3. On amd64 with `GOAMD64=v1`: `go test ./internal/fixture -run '^TestCorpusMatchesProducer$' -update`. It
    rewrites `current/` and the manifest. For each changed file with no `compat/` entry for its (fixture, format),
-   it moves the old bytes to `compat/<old-decad-version>/`.
+   it moves the old bytes to `compat/<old-decad-version>/`. A Go-only bump leaves the decad version unchanged, so
+   the old bytes move to `compat/<same decad version>/`.
 4. `go test ./...` and the wasm command (see "CI jobs and time budgets").
 5. A `compat/` file that no longer decodes means decad dropped support. Delete it in the bump PR only if that drop
    is intended upstream. Otherwise hand off to decad and do not merge the bump.

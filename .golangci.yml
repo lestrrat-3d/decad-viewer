@@ -5,7 +5,6 @@ linters:
   disable:
     - copyloopvar
     - cyclop
-    - depguard
     - dupl
     - embeddedstructfieldcheck
     - err113
@@ -54,6 +53,19 @@ linters:
     - wsl
     - wsl_v5
   settings:
+    depguard:
+      rules:
+        tests-only:
+          files:
+            - $all
+            - '!$test'
+            - '!**/internal/fixture/**'
+            - '!**/internal/vtest/**'
+          deny:
+            - pkg: github.com/lestrrat-3d/decad-viewer/internal/fixture
+              desc: test support; production code must not import it
+            - pkg: github.com/lestrrat-3d/decad-viewer/internal/vtest
+              desc: test support; production code must not import it
     goconst:
       min-occurrences: 5
     govet:
