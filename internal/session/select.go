@@ -151,6 +151,9 @@ func (s *Session) worldPerPixel() float64 {
 // the item and a click on nothing changes nothing. It reports whether the
 // selection changed.
 func (s *Session) click(x, y float64, m Mods) bool {
+	if s.measure.tool == MeasureDistance {
+		return s.measurePoint(x, y)
+	}
 	sel, surface, hasSurface, found := s.PickAt(x, y)
 	s.last, s.hasLast = noLastPick, false
 	if hasSurface {

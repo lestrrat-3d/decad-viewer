@@ -36,6 +36,8 @@ var presetNames = map[string]scene.ViewPreset{
 //	remove-body <index>
 //	isolate <index>
 //	show-all
+//	measure <off|distance|clear>
+//	density <g/cm3>
 //	section <on|off|toggle>
 //	section-axis <x|y|z>
 //	section-offset <mm>
@@ -123,6 +125,10 @@ func (s *Session) Command(name, arg string) (string, error) {
 		s.Isolate(i)
 	case "show-all":
 		s.ShowAll()
+	case "measure", "density":
+		if err := s.measureCommand(name, arg); err != nil {
+			return "", err
+		}
 	case "section", "section-axis", "section-offset", "section-flip":
 		if err := s.sectionCommand(name, arg); err != nil {
 			return "", err
@@ -167,6 +173,8 @@ type State struct {
 	Background string          `json:"background"`
 	Selection  []SelectionInfo `json:"selection"`
 	Section    SectionInfo     `json:"section"`
+	Measure    MeasureInfo     `json:"measure"`
+	Readouts   []Readout       `json:"readouts"`
 }
 
 // State returns a snapshot of the session for the page.
@@ -175,6 +183,7 @@ func (s *Session) State() State {
 		Bodies: make([]BodyInfo, 0, len(s.bodies)), Projection: "persp", PickMode: s.mode.String(),
 		Display: DisplayName(s.display), Background: HexColor(s.background),
 		Selection: make([]SelectionInfo, 0, len(s.selection)), Section: s.sectionInfo(),
+		Measure: s.measureInfo(), Readouts: s.readouts(),
 	}
 	for _, sel := range s.selection {
 		st.Selection = append(st.Selection, SelectionInfo{

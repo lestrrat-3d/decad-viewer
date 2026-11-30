@@ -28,7 +28,9 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
   a selection list; display modes (shaded, shaded with edges, wireframe, hidden line), a colour and visibility per
   body, the background colour, and several bodies from several files; an interactive clip plane perpendicular to a
   world axis, with an offset and a flip, and a capped cross-section for solids.
-- Not included: measuring, saving.
+- Measuring: the distance between two clicked points (snapped to a corner within 8 px), the area of a selected face, the
+  length of a selected edge, and a selected body's bounds, area, volume, mass, centre and inertia.
+- Not included: saving.
 - A mesh has no source faces. A face is a connected set of triangles that meet at less than the crease angle, so a
   tangent fillet merges with its neighbours; an edge is a chain of feature segments (see `meshprep`).
 - Input that starts with neither a frame magic nor the STEP header is `load.ErrMalformed`. A STEP assembly or a STEP
@@ -40,6 +42,7 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 |---|---|---|
 | `internal/load` | L1 | splits frames, enforces limits, calls `bodywire.Read` and `Tessellate` |
 | `internal/scene` | L2 | camera, matrices, fit-to-bounds, input events to camera changes |
+| `internal/measure` | above L3 | readings of bodies, faces, edges and points, with their bounds and where they come from |
 | `internal/pick` | L2 | BVH ray picking of triangles, and the nearest feature edge to a pixel |
 | `internal/meshprep` | L3 | `decad.MeshBody` to recentred float32 positions, normals, indices, edge segments |
 | `internal/drawlist` | L4 | camera and prepared meshes to a plain-value draw list |
@@ -112,6 +115,19 @@ A failed load leaves the previous meshes and camera in place.
 - Non-finite event values are ignored, event deltas are capped, and zoom stays between fixed fractions of the
   bounds radius. Elevation is clamped below the pole, so the basis stays orthonormal.
 
+### `internal/measure`
+
+- `Measure(*decad.MeshBody) (Body, error)`: exact `Min` and `Max`; `Area` and `Volume` as decad reads them with
+  decad's bound (`HasVolume` is false for an open or inside-out mesh); `Closed`, `Shells`; and, for a closed mesh,
+  `Centroid` and `Inertia` (tensor about the centroid at unit density, mm^5, mixed entries with the physical sign),
+  computed here by signed tetrahedra from the bounds centre. decad has no public mass reading for a mesh body, so
+  these two are the mesh's own: they differ from the source solid by the tessellation, by about chord/radius.
+- `FaceArea(mesh, triangles)` and `ChainLength(mesh, segments)` are the tessellation's area and polyline length,
+  under the source's by about chord/radius for curved faces and edges and exact for planar faces and straight edges.
+  `Between(a, b)` is the delta and length of two points, and `MassGrams(volume, density)` at g/cm³.
+- Every reading the page shows carries its source: `decad` (decad's reading with its bound), `mesh` (computed here),
+  or `points` (from picked points, within the tessellation chord of the source surface at each).
+
 ### `internal/pick`
 
 - `NewIndex([]*meshprep.Mesh) *Index`: one BVH per mesh. `Index.Ray(scene.Ray, Filter) (Hit, bool)` returns the
@@ -121,6 +137,8 @@ A failed load leaves the previous meshes and camera in place.
 - `Index.Edge(camera, viewport, x, y, tolPx, surfaceDepth, slack, Filter) (EdgeHit, bool)` returns the visible
   feature edge segment nearest to the pixel within `tolPx`. An edge deeper than `surfaceDepth+slack` is hidden.
   Edges within a quarter pixel of each other are ordered by depth.
+- `Index.Vertex(...)` returns the feature edge end nearest to a pixel, visible and unclipped: the corner a
+  measurement snaps to.
 - `Index.RayClip(ray, filter, *Clip)` ignores hits on the cut-away side of a plane and goes on to the surface behind;
   `Hit.Back` says the ray met the triangle from behind. `Edge` skips segments with both ends cut away.
 
@@ -147,12 +165,16 @@ A failed load leaves the previous meshes and camera in place.
 - Each body has a `Color` and a `Visible` flag; new bodies take the next `palette` colour. A hidden body is not drawn
   and not picked. `Remove` drops a body and renumbers or drops the selection items that name later bodies. The key `m`
   cycles the display mode.
+- The distance tool (`measure distance`, key `d`) takes clicks as points instead of selecting: a corner of a feature
+  edge within 8 px, else the surface point under the cursor. The third click starts again, Escape clears. Its markers
+  and line are a segment overlay on top. `State.Readouts` lists, for the distance and for each selected item, rows of
+  `{name, value, unit, bound, source, note}`; a body's mass uses the density set with `density` (default 1 g/cm³).
 - The section is a plane perpendicular to x, y or z at an offset (clamped to the scene bounds along the axis); the
   part with coordinate at most the offset stays, or at least it when flipped. A click whose ray meets the inside of a
   cut solid is a click on the cap and selects nothing. The key `c` toggles it.
 - `Command(name, arg) (json, error)` runs `view`, `fit`, `projection`, `zoom`, `pickmode`, `clear-selection`,
   `deselect`, `fit-selection`, `display`, `background`, `body-visible`, `body-color`, `remove-body`, `isolate` and
-  `show-all`, `section`, `section-axis`, `section-offset` and `section-flip`; `State` and `StateJSON` give the
+  `show-all`, `section`, `section-axis`, `section-offset`, `section-flip`, `measure` and `density`; `State` and `StateJSON` give the
   page what it draws its panels from.
 
 ### `internal/meshprep`
@@ -181,6 +203,8 @@ A failed load leaves the previous meshes and camera in place.
   pass: a stencil count of back faces (cull front, increment), one of front faces (cull back, decrement), and a cap quad
   in `CapColor` drawn where the stencil is not zero, then reset. The count handles cavities. A sheet is clipped and not
   capped. The cap quad is a square of the bounding sphere's diameter in the plane and is cached by plane.
+- `NewSegmentOverlay(segments, colour, width, onTop)` draws world-space segments as thick lines with no item
+  (`Call.Item` is -1); vertices are relative to the first point. It carries the measuring markers and dimension line.
 - `NewTriangleOverlay(item, triangles, colour)` and `NewLineOverlay(item, segments, colour)` build a highlight once;
   `Build(camera, viewport, overlays...)` appends the overlays' calls as pass `overlays`, last. A triangle overlay reuses
   the item's vertex buffer, draws flat colour with `State.Overlay` (blend, depth less-or-equal, no depth write) and a

@@ -145,6 +145,7 @@ expected values are worked by hand from the formula, so the test does not use th
 | Pick in placed body | hit point's `Body.DistanceToPoint` on the source body ≤ tessellation tolerance + bound | placement transform not applied |
 | Differential pick | accelerated vs brute force over 256 rays per fixture: same body, triangle and bit-equal hit parameter | acceleration structure bugs |
 | Clipped pick | a ray over the box with z <= 2.5 kept skips the clipped top and hits the bottom from behind (T = 64, back flag); BVH and brute force agree over 256 clipped rays per fixture | clipped surfaces picked; BVH disagreeing under a clip |
+| Vertex snap | front view: a click 3 px from the corner (0, 0, 0) picks exactly it, the coincident back corner loses on depth, 20 px away picks nothing, a corner behind the surface depth or cut away is refused | snapping to hidden or wrong corners |
 | Tie-break | dyadic ray through a shared edge → lower triangle index | nondeterministic picks |
 | Edge pick | front view: pixel one row off the bottom front edge picks the front, not the coincident back, segment; a pixel beyond the tolerance picks nothing; the edge behind the body is hidden once the surface depth is given | wrong segment, tolerance ignored, edges picked through material |
 | Determinism | same scene twice → identical matrices | hidden state, map order |
@@ -153,6 +154,21 @@ expected values are worked by hand from the formula, so the test does not use th
 | Fit, fit bounds, projection switch | direction kept; corners inside the viewport; the target plane keeps its screen size across a projection switch | model clipped after zoom; jump on switch |
 | Ray | top-down ortho: the ray through a pixel centre starts at the analytic point; ray points projected with `ToPixel` land on their pixel | half-pixel offset; unproject not inverting the projection |
 | `FuzzCameraEvents`, `FuzzPick` | see "Hostile input and fuzzing" | NaN propagation, panics |
+
+## Measure contract
+
+Lands with `internal/measure`. Oracles are analytic first, then decad's own answer on the source body.
+
+| Test class | Oracle | Catches |
+|---|---|---|
+| Box properties | area 700 and volume 1000 within decad's bound, exact bounds, centroid (10, 5, 2.5), inertia V/12 (b² + c²) per axis, mass at 1 and 7.85 g/cm³ | formula or unit errors |
+| Cylinder properties | rotated Ø12 × 30 cylinder: centroid at the rotated (0, 0, 15); tensor I_perp E + (I_ax - I_perp) d dᵀ within 4 chord / r | placement and sign errors in the tensor |
+| Mass against decad | plate with hole and rotated cylinder: `Body.MassProperties` of the source at 1 g/cm³: mass within decad's bound plus 4 chord / r, centre within chord, diagonal inertia likewise | errors the analytic bodies miss |
+| Face areas | per fixture, the face areas sum to decad's `MeshBody.Area` within its bound and the float32 storage allowance; box faces 200, 100, 50; the cylinder wall under 2 pi r h by at most 2 pi h chord | faces dropped or counted twice |
+| Chain lengths | box edges 20, 10, 5 exactly; the plate's two rims under 2 pi r by at most 2 pi chord | wrong segments or units |
+| Distance | (1, 2, -3) to (4, 6, 9): delta (3, 4, 12), length 13 | sign and axis errors |
+| Open sheet | no volume, no mass; area 150 | volume reported for a sheet |
+| Far from origin | the 2 mm cube at 2^20 mm keeps volume, centroid and inertia | precision lost away from the origin |
 
 ## Session contract: gestures and commands
 
@@ -175,6 +191,9 @@ cameras, and compute expected cameras by hand.
 | Add, remove | add keeps the first body, names and palette colours, unions the bounds exactly and keeps the selection; a failed add changes nothing; remove renumbers or drops selection items | replace instead of append; stale selection indices |
 | Visibility | over the overlap a click meets the nearer box, and the plate once the box is hidden; no call draws a hidden body; isolate and show-all restore | hidden bodies drawn or picked |
 | Section | commands set axis, offset (clamped), flip and on; the frame has 3 stencil calls only while on; the clip uniform flips sign with the flip; a click on the cap selects nothing, flipped it selects the kept top face | wrong plane; stale state; clicks through the cap |
+| Distance tool | pixels (192, 48) and (216, 16) of the top view pick (8, 2, 5) and (11, 6, 5): distance exactly 5, dx 3, dy 4, dz 0, bound 2 × 0.1 mm; a third click restarts; Escape clears; the selection is untouched; a click 3 px from a corner snaps to it exactly, 20 px does not; a click on nothing takes no point | wrong points; snapping errors; tool leaking into selection |
+| Measure overlay | one point: 3 marker segments; two: 7 segments, no item, no depth test, 3 px wide | dimension line not drawn |
+| Selection readouts | top face 200 mm² and a bottom edge 20 mm from the mesh; body volume 1000 and area 700 from decad, bounds, mass 1 g and 7.85 g at 7.85 g/cm³, centre (10, 5, 2.5); a sheet has no volume, mass or centre; bad density or tool arguments are refused | wrong readings or sources |
 | Colour, background, display | commands set the uniforms and clear colour exactly; bad colours and modes are refused; key `m` visits the four modes in order | appearance not reaching the draw list |
 | `FuzzSessionInput` | see "Hostile input and fuzzing" | NaN, gimbal flip, division by zero in gestures |
 
@@ -253,6 +272,8 @@ evaluated in the test.
 | Pick through DOM | CDP mouse click at a CSS point at device scale 1 and 2 → `lastPick()` has the hit point on the clicked face within one pixel, and the face pixel carries the selection tint while another face keeps its shading | CSS px vs framebuffer px errors; highlight not drawn |
 | Display modes | `display` command: shaded has no edge line pixel, shaded-edges has; wireframe shows no surface off the diagonals and a body-coloured line on the edge; hidden-line shows the clear colour on the surface and the contrast line; a body behind the box is drawn in wireframe only | modes not reaching the GPU |
 | Section cap | top view of the box cut at z = 2.5: footprint probes are the flat cap colour, probes just outside are the clear colour, uncut and flipped show the top face; the cavity cut shows cap on the wall and the floor in the void | cap missing or misplaced; stencil count ignoring the inner shell |
+| Distance measure | top view: clicks on two pixels read distance 5, dx 3, dy 4 in the page state with bound 0.2, and the dimension line pixel at the midpoint is the measure colour over the box | measurements lost in the bridge |
+| Selection readouts | a click selects the top face with area 200 from the mesh; body mode reads volume 1000 and area 700 from decad | readings not reaching the page |
 | Body appearance | colour, hide and background commands change the probed pixels: red box top, the plate's palette colour behind the hidden box, a white corner | per-body state lost in the bridge |
 | Hover and edge highlight | cursor over a face → hover tint at that pixel, cursor off the canvas → the plain frame again; a selected edge draws the opaque selection colour on the background one pixel beside it | hover never drawn or never cleared; thick line not drawn |
 | Load failure | corrupt bytes → `load` rejects with L1's error text; a following `render()` still shows the previous scene; `panics()` = 0 | L1 errors lost in the JS bridge; a failed load clearing or corrupting the scene |

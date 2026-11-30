@@ -131,3 +131,74 @@ func finite(vs ...float64) bool {
 	}
 	return true
 }
+
+// VertexHit is the feature edge end nearest to a pixel.
+type VertexHit struct {
+	// Body is the index of the mesh.
+	Body int
+	// Point is the vertex in world coordinates.
+	Point r3.Vec
+	// Distance is the distance from the pixel to the vertex in pixels.
+	Distance float64
+	// Depth is the vertex's distance along the view direction in mm.
+	Depth float64
+}
+
+// Vertex returns the end of a feature edge segment nearest to the pixel (x, y),
+// within tolPx pixels, that is not hidden behind a surface (see Edge for
+// surfaceDepth and slack) and is on the kept side of clip, which may be nil. These
+// are the corners of the body: snapping a measurement to one gives its exact
+// position. Equal distances go to the nearer vertex, then the lower body.
+func (ix *Index) Vertex(
+	cam scene.Camera, vp scene.Viewport, x, y, tolPx, surfaceDepth, slack float64, f Filter, clip *Clip,
+) (VertexHit, bool) {
+	_, _, forward, ok := cam.Basis()
+	if !ok || !finite(x, y, tolPx, slack) || !(vp.Width >= 1) || !(vp.Height >= 1) {
+		return noVertex, false
+	}
+	viewProj := cam.ViewProj(vp.Aspect())
+	best := noVertex
+	found := false
+	for i, b := range ix.bodies {
+		if b.mesh == nil || (f != nil && !f(i)) {
+			continue
+		}
+		mvp := viewProj.Mul(scene.Translation(b.mesh.Origin))
+		seg := b.mesh.EdgeSegments
+		for k := range len(seg) / 3 {
+			p, ok := toPixel(mvp, seg[3*k:3*k+3], vp)
+			if !ok {
+				continue
+			}
+			dist := math.Hypot(p[0]-x, p[1]-y)
+			if dist > tolPx {
+				continue
+			}
+			w := worldPoint(b.mesh.Origin, seg[3*k:3*k+3])
+			if clip != nil && !clip.Keeps(w) {
+				continue
+			}
+			depth := w.Sub(cam.Eye).Dot(forward)
+			if depth > surfaceDepth+slack {
+				continue
+			}
+			cand := VertexHit{Body: i, Point: w, Distance: dist, Depth: depth}
+			if !found || vertexBetter(cand, best) {
+				best, found = cand, true
+			}
+		}
+	}
+	return best, found
+}
+
+var noVertex = VertexHit{Body: 0, Point: r3.Vec{X: 0, Y: 0, Z: 0}, Distance: 0, Depth: 0}
+
+func vertexBetter(a, b VertexHit) bool {
+	if math.Abs(a.Distance-b.Distance) > tieBandPx {
+		return a.Distance < b.Distance
+	}
+	if a.Depth != b.Depth {
+		return a.Depth < b.Depth
+	}
+	return a.Body < b.Body
+}

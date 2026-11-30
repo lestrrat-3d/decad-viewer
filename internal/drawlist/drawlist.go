@@ -13,6 +13,7 @@ import (
 
 	"github.com/lestrrat-3d/decad-viewer/internal/meshprep"
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
+	"github.com/lestrrat-3d/r3"
 )
 
 // Shading model, evaluated by the surface shader:
@@ -307,15 +308,19 @@ func (b *Builder) BuildStyled(cam scene.Camera, vp scene.Viewport, style Style, 
 			{Name: PassOverlays, Calls: nil},
 		},
 	}
+	var emitAt func(pass int, c Call, color [4]float32, origin r3.Vec)
 	grow := func() { list.Buffers = slices.Clone(b.buffers) }
 	appended := false
 	emit := func(pass int, c Call, color [4]float32) {
-		model := scene.Translation(b.items[c.Item].Mesh.Origin)
+		emitAt(pass, c, color, b.items[c.Item].Mesh.Origin)
+	}
+	emitAt = func(pass int, c Call, color [4]float32, origin r3.Vec) {
+		model := scene.Translation(origin)
 		c.Uniforms = uniforms(viewProj.Mul(model), view.Mul(model), c.Uniforms)
 		c.Uniforms.Viewport = [2]float32{float32(vp.Width), float32(vp.Height)}
 		c.Uniforms.Color = color
 		if style.Section != nil && c.State.Stencil != StencilCap {
-			c.Uniforms.Clip = style.Section.clipUniform(b.items[c.Item].Mesh.Origin)
+			c.Uniforms.Clip = style.Section.clipUniform(origin)
 		}
 		list.Passes[pass].Calls = append(list.Passes[pass].Calls, c)
 	}
@@ -384,7 +389,7 @@ func (b *Builder) BuildStyled(cam scene.Camera, vp scene.Viewport, style Style, 
 		grow()
 	}
 	for _, o := range overlays {
-		if !style.item(o.call.Item).Visible {
+		if o.call.Item >= 0 && !style.item(o.call.Item).Visible {
 			continue
 		}
 		c := o.call
@@ -397,7 +402,11 @@ func (b *Builder) BuildStyled(cam scene.Camera, vp scene.Viewport, style Style, 
 			c.IndexBuffer = len(list.Buffers)
 			list.Buffers = append(list.Buffers, o.indices)
 		}
-		emit(2, c, c.Uniforms.Color)
+		origin := o.origin
+		if c.Item >= 0 {
+			origin = b.items[c.Item].Mesh.Origin
+		}
+		emitAt(2, c, c.Uniforms.Color, origin)
 	}
 	return list
 }

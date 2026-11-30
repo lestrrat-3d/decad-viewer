@@ -118,3 +118,28 @@ func TestEdgeRejectsBadInput(t *testing.T) {
 	_, ok = ix.Edge(cam, vp, 128, 85, 3, math.Inf(1), 0, func(int) bool { return false }, nil)
 	require.False(t, ok)
 }
+
+// TestVertexPick catches a snap to the wrong corner or through the body: in the
+// front view the corner (0, 0, 0) is at pixel (48, 84); a click 3 px away picks
+// exactly that corner, the coincident back corner (0, 10, 0) loses on depth, a
+// click 20 px away picks nothing, and a hidden corner is refused once the surface
+// depth is given.
+func TestVertexPick(t *testing.T) {
+	m := prepared(t, "box")[0]
+	ix := pick.NewIndex([]*meshprep.Mesh{m})
+	cam, vp := front()
+
+	v, ok := ix.Vertex(cam, vp, 51, 82, 8, math.Inf(1), 0, nil, nil)
+	require.True(t, ok)
+	require.Equal(t, r3.Vec{X: 0, Y: 0, Z: 0}, v.Point)
+	require.InDelta(t, math.Hypot(3, 2), v.Distance, vtest.Bound(256, 32))
+
+	_, ok = ix.Vertex(cam, vp, 70, 64, 8, math.Inf(1), 0, nil, nil)
+	require.False(t, ok)
+	_, ok = ix.Vertex(cam, vp, 51, 82, 8, 10, 0, nil, nil)
+	require.False(t, ok, "the corner lies behind the given surface depth")
+	_, ok = ix.Vertex(cam, vp, 51, 82, 8, math.Inf(1), 0, nil, &pick.Clip{Normal: r3.Vec{X: 1, Y: 0, Z: 0}, D: 5})
+	require.False(t, ok, "the corner is cut away")
+	_, ok = ix.Vertex(cam, vp, math.NaN(), 82, 8, math.Inf(1), 0, nil, nil)
+	require.False(t, ok)
+}
