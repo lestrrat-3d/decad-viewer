@@ -7,6 +7,12 @@ Guidance for working in this repository.
 A viewer for solids and sheets built with decad. It consumes decad's public
 output only: the read-only binary body interchange and STEP export.
 
+## Read before you write
+
+| Before writing | Read |
+|---|---|
+| Tests, fixtures, fuzz targets or CI test jobs, or code in any viewer layer | `agent-docs/testing.md` |
+
 ## Hard rules
 
 - NEVER import decad internals. Use only decad's public API and its documented
@@ -24,7 +30,7 @@ go vet ./...
 golangci-lint run
 ```
 
-## Open decisions
+## Decisions
 
-- The test strategy is not designed yet. Decide it before adding rendering code.
-- The display technology (native window, browser, or WASM) is not chosen yet.
+- Display technology: Go compiled to WASM, drawing with WebGL2 in a browser. The pure-Go software rasteriser,
+  presented as a framebuffer, is the fallback.
