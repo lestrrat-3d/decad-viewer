@@ -95,6 +95,9 @@ An oracle is the independent source of the expected value. Accepted oracles, str
 
 ## L1 contract: input decoding
 
+The viewer loads binary frames only (see `agent-docs/design.md`, "Scope"). Rows with STEP input apply when STEP
+loading exists.
+
 Lands in the same PR as `internal/load`. Inputs come from `internal/fixture` (live) and the corpus (committed).
 The Input column says which reader a row exercises. Wire input (`.dcs`) is tessellated at a tolerance L1 chooses.
 STEP input goes through `decad.ReadSTEP`, which samples curves at its own fixed 0.01 mm chord.
@@ -302,12 +305,10 @@ rewrites both length fields, so the case reaches the check it names and not an e
 | STEP entity referencing itself | decad | refusal | infinite recursion |
 | input over `Limits.MaxInputBytes` | L1 | `load.ErrLimit` after reading at most the limit + 1 bytes | unbounded read into memory |
 | STEP body over `Limits.MaxTriangles` | decad via `decad.WithMaxMeshTriangles` | `decad.ErrMeshTooLarge`; `AllocBudget` holds | GPU-side out-of-memory |
-| wire body over `Limits.MaxTriangles` | L1, after tessellation | `load.ErrLimit` | over-limit bodies reaching L3 |
+| wire body over `Limits.MaxTriangles` | decad via `decad.WithMaxMeshTriangles` on `Tessellate` | `decad.ErrMeshTooLarge`; `AllocBudget` holds | over-limit bodies reaching L3; limit applied after the allocation |
 
 - The "Expected" column for decad rows states the sentinel decad returned at the decad version that added the
   row. A decad bump that changes a sentinel updates the row in the bump PR.
-- The wire-path triangle row checks refusal only, with no `AllocBudget`. It moves to pre-allocation with an
-  `AllocBudget` when decad gives `bodywire.Body.Tessellate` a limit option.
 
 Allocation checks use `vtest.AllocBudget(t, budget, fn)`, which measures the `runtime.MemStats.TotalAlloc` delta.
 Budget = 4 × the relevant limit (decompressed buffer, parsed model, one copy). A test using it is top-level and
@@ -323,8 +324,9 @@ Fuzz targets:
 | `FuzzCameraEvents` | `internal/scene` | bytes → event sequence | camera finite; basis orthonormal within `vtest.Bound` | NaN propagation, gimbal flips |
 | `FuzzPick` | `internal/scene` | ray floats incl. NaN/Inf | no panic; any hit parameter finite and ≥ 0 | NaN hits |
 
-- `FuzzLoadWire` passes a fixed tolerance no smaller than 1/1000 of the decoded body's bbox diagonal. Until decad
-  has the limit option, this bounds the mesh decad allocates for a valid-looking frame.
+- `FuzzLoadWire` passes a small `Limits.MaxTriangles`. decad refuses a mesh past it before sampling, which bounds the
+  mesh allocated for a valid-looking frame.
+- Local fuzz runs pass `-fuzzminimizetime 3s`. The default 60 s minimisation shows as a stalled exec count.
 - Seeds come from `f.Add` over `fixture.Corpus()`. Commit only crash reproducers under `testdata/fuzz/<Target>/`;
   `go test` then replays them on every run.
 - PR CI replays seeds and reproducers only (plain `go test`).
