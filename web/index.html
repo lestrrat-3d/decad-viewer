@@ -214,6 +214,18 @@
     #statusbar { padding-bottom: calc(5px + env(safe-area-inset-bottom)); }
   }
 </style>
+<style id="help-style">
+  /* help-overlay and hover-readout: self-contained */
+  #help { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+          background: rgba(16, 24, 40, .75); }
+  #help[hidden] { display: none; }
+  #help .sheet { background: var(--c-surface); border: 1px solid var(--c-line-strong); border-radius: 8px;
+                 padding: 12px 16px; max-width: min(560px, 94vw); max-height: 90vh; overflow-y: auto; }
+  #help h2 { margin: 0 0 8px; font-size: 14px; }
+  #help kbd { font: 12px ui-monospace, monospace; background: var(--c-raised); border: 1px solid var(--c-line-strong);
+              border-radius: 3px; padding: 0 5px; white-space: nowrap; }
+  #hover { color: var(--c-text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+</style>
 </head>
 <body>
 <!-- Icon sprite. Add a <symbol> and reference it with <svg class="i"><use href="#i-name"/></svg>. -->
@@ -283,6 +295,7 @@
         <input id="file-view" type="file" accept=".json,application/json"></label>
     </div>
     <div class="tgroup end">
+      <button id="btn-help" class="has-icon" aria-haspopup="dialog" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts (?)"><span class="lbl">?</span></button>
       <button id="btn-panel" class="toggle has-icon" aria-controls="panel" aria-expanded="true" aria-label="Panel" data-tip="Show or hide the panel"><svg class="i" aria-hidden="true"><use href="#i-panel"/></svg></button>
     </div>
   </header>
@@ -427,8 +440,32 @@
 
   <footer id="statusbar">
     <span id="status" role="status">loading viewer</span>
+    <span id="hover" aria-label="Under the cursor"></span>
     <span id="hint">1-7 views · F fit · Z fit selection · P projection · M display · C section · D distance · E leave exploded view · Esc clear</span>
   </footer>
+</div>
+
+<div id="help" hidden role="dialog" aria-modal="true" aria-labelledby="help-title">
+  <div class="sheet">
+    <h2 id="help-title">Keyboard shortcuts</h2>
+    <table>
+      <tr><td><kbd>1</kbd> to <kbd>7</kbd></td><td>Front, back, left, right, top, bottom, iso</td></tr>
+      <tr><td><kbd>F</kbd> <kbd>Home</kbd></td><td>Fit all</td></tr>
+      <tr><td><kbd>Z</kbd></td><td>Fit the selection</td></tr>
+      <tr><td><kbd>P</kbd></td><td>Toggle perspective and orthographic</td></tr>
+      <tr><td><kbd>M</kbd></td><td>Cycle the display mode</td></tr>
+      <tr><td><kbd>C</kbd></td><td>Toggle the section</td></tr>
+      <tr><td><kbd>D</kbd></td><td>Toggle the distance tool</td></tr>
+      <tr><td><kbd>E</kbd></td><td>Leave the exploded view</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>Clear the selection and measured points</td></tr>
+      <tr><td>Arrows</td><td>Orbit; with <kbd>Shift</kbd>, pan</td></tr>
+      <tr><td><kbd>+</kbd> <kbd>-</kbd></td><td>Zoom</td></tr>
+      <tr><td>Drag, wheel</td><td>Orbit, zoom to the cursor; <kbd>Shift</kbd> or right drag pans</td></tr>
+      <tr><td>Click</td><td>Select; <kbd>Shift</kbd> or <kbd>Ctrl</kbd> adds or removes</td></tr>
+      <tr><td><kbd>?</kbd></td><td>Show or hide this list</td></tr>
+    </table>
+    <div class="row"><span class="grow"></span><button id="help-close">Close</button></div>
+  </div>
 </div>
 
 <script src="wasm_exec.js"></script>
@@ -665,7 +702,50 @@ function setPanel(open) {
   $("btn-panel").setAttribute("aria-expanded", String(open));
 }
 
+// initHelp wires the shortcut overlay: the ? key and the toolbar button toggle
+// it, and Escape, the Close button or a click outside the sheet close it.
+function initHelp() {
+  const box = $("help");
+  const set = (open) => {
+    box.hidden = !open;
+    if (open) $("help-close").focus();
+    else $("view").focus();
+  };
+  $("btn-help").addEventListener("click", () => set(box.hidden));
+  $("help-close").addEventListener("click", () => set(false));
+  box.addEventListener("click", (ev) => { if (ev.target === box) set(false); });
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && !box.hidden) {
+      ev.stopImmediatePropagation();
+      ev.preventDefault();
+      set(false);
+      return;
+    }
+    if (ev.key !== "?" || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    const t = ev.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+    ev.preventDefault();
+    set(box.hidden);
+  });
+}
+
+// initHover shows what is under the cursor in the status bar. The program calls
+// onhover with JSON text, or "" when nothing is there, after a frame whose
+// hover changed.
+function initHover() {
+  api().onhover = (text) => {
+    const el = $("hover");
+    if (!text) { el.textContent = ""; return; }
+    const h = JSON.parse(text);
+    const parts = [];
+    if (h.point) parts.push("x " + h.point[0].toFixed(3) + "  y " + h.point[1].toFixed(3) + "  z " + h.point[2].toFixed(3) + " mm");
+    if (h.label) parts.push(h.label);
+    el.textContent = parts.join("  |  ");
+  };
+}
+
 function wire() {
+  initHelp();
   document.querySelectorAll("button[data-cmd]").forEach((b) => {
     b.addEventListener("click", () => run(b.dataset.cmd, b.dataset.arg));
   });
@@ -741,6 +821,7 @@ async function start() {
   const result = await WebAssembly.instantiateStreaming(fetch("decad-viewer.wasm"), go.importObject);
   go.run(result.instance);
   api().onchange = refresh;
+  initHover();
   globalThis.decadViewerReady = true;
   refresh();
   say("open a .dcs or .step file, or drop one here", false);

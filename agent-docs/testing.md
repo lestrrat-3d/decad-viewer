@@ -202,6 +202,7 @@ cameras, and compute expected cameras by hand.
 | Click versus drag | a drag, and the last finger of a pinch, select nothing; a tap does | gestures selecting |
 | Hover | the hover is the face under the cursor after the next frame, and clears on leave; the selection stays empty | hover selecting; hover never clearing |
 | Highlight overlays | selected face → one overlay call over its 2 triangles; hover adds one; hovering the selected face adds none; an edge → one thick-line call of 6 vertices per segment | highlights missing or doubled |
+| Hover readout | top view, pixel (192, 48) reads the point (8, 2, 5) exactly and the top face; body mode reads the body name, edge mode keeps the point and names nothing; off the box, off the canvas or a pressed button reads nothing; after the zoom key the same pixel reads a new point on z = 5 that projects back to it | readout of the wrong point or item; a stale reading after the view moved |
 | Fit selection | key `z` centres on the selected face's bounds centre; nothing selected fits the scene | fit ignoring the selection |
 | Add, remove | add keeps the first body, names and palette colours, unions the bounds exactly and keeps the selection; a failed add changes nothing; remove renumbers or drops selection items | replace instead of append; stale selection indices |
 | Visibility | over the overlap a click meets the nearer box, and the plate once the box is hidden; no call draws a hidden body; isolate and show-all restore | hidden bodies drawn or picked |
@@ -338,6 +339,7 @@ Lands with `web/index.html`. The tests run the shipped page and the shipped, hoo
 | Open and drop | the Open input replaces, the Add input appends a STEP file, a drop replaces, a Shift drop appends; a junk file is an error in the status line and the scene stays | file paths not loading |
 | Chord field | the field at 2 then 0.5 mm on one `.dcs` gives bodies reporting those chords and more triangles at 0.5; a STEP file reports 0.01 whatever the field says; 100 is an error in the status line and the scene stays | chord never reaching the decoder; STEP shown at a chord it was not read at |
 | Chrome | the empty-state card shows only with no bodies; fit-selection and clear-selection are disabled until a click selects; the panel toggle flips `aria-expanded` and hides the panel | page chrome out of step with the scene |
+| Hover and help | the cursor over the box centre fills the status bar with a point inside the box bounds and the face name, and leaving empties it; `?` and the toolbar button open the shortcut list, Escape closes it and keeps the selection, `?` in a text field does nothing | readout not reaching the page; help swallowing or leaking keys |
 | Downloads | Screenshot gives a PNG blob, Save view a JSON blob named for the format; Load view restores the saved eye | exports that never become files |
 
 Page text from files reaches the DOM only as `textContent`; there is no `innerHTML` in the page.

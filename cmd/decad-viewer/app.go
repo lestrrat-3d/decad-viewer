@@ -32,6 +32,7 @@ type app struct {
 	s  *session.Session
 
 	frame        js.Func
+	lastHover    string
 	framePending bool
 	// lastTick is the time of the previous animation frame in ms, or -1 when the
 	// animation was not running.
@@ -104,9 +105,24 @@ func (a *app) viewport() scene.Viewport {
 func (a *app) render() error {
 	a.resize()
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.s.SetViewport(a.viewport())
-	return a.r.Draw(a.s.Frame())
+	err := a.r.Draw(a.s.Frame())
+	hover := a.s.HoverJSON()
+	changed := hover != a.lastHover
+	a.lastHover = hover
+	a.mu.Unlock()
+	if changed {
+		a.notifyHover(hover)
+	}
+	return err
+}
+
+// notifyHover calls decadViewer.onhover with the hover text. It must not be
+// called with a.mu held.
+func (a *app) notifyHover(text string) {
+	if f := js.Global().Get("decadViewer").Get("onhover"); f.Type() == js.TypeFunction {
+		f.Invoke(text)
+	}
 }
 
 // advance moves the animated section planes by the time since the last frame

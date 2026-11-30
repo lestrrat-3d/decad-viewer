@@ -211,6 +211,11 @@ A failed load leaves the previous meshes and camera in place.
   size, area, volume, mass and inertia readings work as usual. The mode is saved with the view, since it is the
   factor; the section and the measure tool are saved as they are, also in the mode. The page shows a banner with an
   exit button and disables the controls the mode turns off.
+- `HoverInfo() (HoverInfo, bool)` reads what the last `Frame` found under the cursor: the surface point in world mm
+  as drawn (displaced with an exploded body), and the body, face or edge the pick mode names, with a label. It does no
+  picking: `Frame` resolves the hover once, again when the camera moved under a resting cursor and no pointer is down.
+  It is empty with the cursor off the canvas or a pointer down. `HoverJSON()` is the same as
+  `{"point": [x, y, z] or null, "label"}`, or empty.
 - `SaveView() ([]byte, error)` and `RestoreView([]byte) (warnings, error)`. The view file is JSON with
   `format` "decad-viewer-view", `version` 1, `camera` (`projection`, `eye`, `target`, `up`, `halfHeightMM`, `fovYDeg`),
   `display`, `background` (#rrggbb), `pickMode`, `section` (`on`, `axis`, `offset`, `flip`, optional `animate`, and optional `planes`, the further planes as
@@ -304,6 +309,7 @@ A failed load leaves the previous meshes and camera in place.
   the error text, `decadViewer.run(name, arg)` returning `{result}` or `{error}`, and `decadViewer.state()` returning
   the session state as JSON text.
 - A failed load leaves the previous meshes and camera in place.
+- After a frame whose hover text changed, calls `decadViewer.onhover(text)` with `HoverJSON`'s text.
 - `decadViewer.screenshot()` draws a frame, reads it back in the same task and returns `{width, height, png}` with
   `png` a Uint8Array, or `{error}`.
 - It converts pointer, wheel, key and pointer-leave events to session events and does nothing else with them. Pointer positions
@@ -353,6 +359,8 @@ click, a key or a command.
   picker or a slider in use is not rebuilt.
 - The Open options block holds the chord field in mm. It is read when a file opens, applies to `.dcs` files and is
   empty for the default 0.1 mm. A value outside the limits is an error in the status line.
+- The status bar shows the hover readout (point in mm, then body and face or edge) beside the status line. The `?`
+  key and the toolbar `?` button open a list of the shortcuts; Escape closes it before it reaches the viewer.
 - A drop of files opens them, replacing the scene, or adds them with Shift; a `.json` file is a saved view. The status
   line shows the last result, and load errors in red. Text from files and bodies reaches the page only as `textContent`.
 - The page is dark with one accent colour. Colour, spacing, radius, type, elevation and motion are CSS custom

@@ -9,9 +9,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
@@ -467,4 +470,69 @@ func TestAppChrome(t *testing.T) {
 	a.click(t, "#btn-panel")
 	a.eval(t, `getComputedStyle(document.getElementById("panel")).visibility`, &panel)
 	require.Equal(t, "visible", panel)
+}
+
+// TestAppHoverReadout catches a status bar that does not follow the cursor: over
+// the box centre the readout holds a world point inside the box bounds
+// (0..20, 0..10, 0..5 mm) and the body and face name, and once the cursor
+// leaves the canvas it is empty.
+func TestAppHoverReadout(t *testing.T) {
+	a := openApp(t, "box")
+	require.Equal(t, "", a.text(t, "#hover"))
+	x, y := a.canvasCentre(t)
+	// The browser sends no move for an unchanged position, and an earlier test
+	// may have left the mouse at the centre.
+	a.mouse(t, input.MouseMoved, x-30, y, nil)
+	a.mouse(t, input.MouseMoved, x, y, nil)
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.Poll(
+		`document.getElementById("hover").textContent !== ""`, nil, chromedp.WithPollingTimeout(10*time.Second))))
+	text := a.text(t, "#hover")
+	m := regexp.MustCompile(`^x (-?[0-9.]+)  y (-?[0-9.]+)  z (-?[0-9.]+) mm  \|  box\.dcs: face [0-9]+$`).FindStringSubmatch(text)
+	require.NotNil(t, m, text)
+	bounds := [3]float64{20, 10, 5}
+	for i, hi := range bounds {
+		v, err := strconv.ParseFloat(m[i+1], 64)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, v, -0.001)
+		require.LessOrEqual(t, v, hi+0.001)
+	}
+
+	a.mouse(t, input.MouseMoved, 4, 4, nil)
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.Poll(
+		`document.getElementById("hover").textContent === ""`, nil, chromedp.WithPollingTimeout(10*time.Second))))
+}
+
+// TestAppHelpOverlay catches a shortcut list that cannot be opened or closed:
+// the ? key and the toolbar button open it, Escape closes it without clearing
+// the selection (a second Escape does), and ? typed into a text field does not
+// open it.
+func TestAppHelpOverlay(t *testing.T) {
+	a := openApp(t, "box")
+	hidden := func() bool {
+		var h bool
+		a.eval(t, `document.getElementById("help").hidden`, &h)
+		return h
+	}
+	require.True(t, hidden())
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.SetValue("#pickmode", "body", chromedp.ByID)))
+	x, y := a.canvasCentre(t)
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.MouseClickXY(x, y)))
+	require.Equal(t, 1, a.count(t, "#selection .row"))
+
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.KeyEvent("?")))
+	require.False(t, hidden())
+	require.Contains(t, a.text(t, "#help"), "Fit the selection")
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.KeyEvent("\x1b")))
+	require.True(t, hidden())
+	require.Equal(t, 1, a.count(t, "#selection .row"))
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.KeyEvent("\x1b")))
+	require.Equal(t, 0, a.count(t, "#selection .row"))
+
+	a.click(t, "#btn-help")
+	require.False(t, hidden())
+	a.click(t, "#help-close")
+	require.True(t, hidden())
+
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.Focus("#density", chromedp.ByID), chromedp.KeyEvent("?")))
+	require.True(t, hidden())
 }
