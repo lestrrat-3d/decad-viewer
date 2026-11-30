@@ -1,0 +1,135 @@
+# Viewer design
+
+Read this file before adding a package, changing a layer's public surface, or changing the data flow.
+`agent-docs/testing.md` owns test rules and per-layer test classes. This file owns structure.
+
+## Question router
+
+Navigation only. Sections below own the rules.
+
+| Question | Section |
+|---|---|
+| What does the viewer do and not do? | Scope |
+| Which package owns what? | Package layout |
+| How do bytes become pixels? | Data flow |
+| What does each layer export? | Public surface |
+| Where do coordinates and units change? | Coordinates and units |
+| Where do test inputs come from? | Fixtures from decad |
+| How is the browser build assembled? | Browser build |
+
+## Scope
+
+The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
+
+- Input: files of one or more concatenated `DCS1`, `DCS2` or `DCS3` frames. A frame holds one body.
+- Output: an interactive WebGL2 view with orbit, pan and zoom.
+- Not included: picking, STEP loading, sections, measuring, selection, saving.
+- A STEP file, or any input that does not start with a frame magic, is `load.ErrMalformed`.
+
+## Package layout
+
+| Package | Layer | Role |
+|---|---|---|
+| `internal/load` | L1 | splits frames, enforces limits, calls `bodywire.Read` and `Tessellate` |
+| `internal/scene` | L2 | camera, matrices, fit-to-bounds, input events to camera changes |
+| `internal/meshprep` | L3 | `decad.MeshBody` to recentred float32 positions, normals, indices, edge segments |
+| `internal/drawlist` | L4 | camera and prepared meshes to a plain-value draw list |
+| `internal/present/webgl` | L5 | executes a draw list on a WebGL2 context |
+| `cmd/decad-viewer` | L5 | wasm program: canvas, DOM events, file input, render loop |
+| `cmd/decad-viewer-serve` | tooling | native command: builds the wasm program and serves the page and one `.dcs` file |
+| `web` | L5 | embedded `index.html` for the page |
+| `internal/fixture`, `internal/vtest` | test support | producer fixtures, corpus, bounded comparison helpers |
+| `_e2e` | browser tests | nested module, headless Chrome |
+
+L1 to L4 import no `syscall/js` and no cgo. Imports point down the table only: `drawlist` imports `scene` and
+`meshprep`; `meshprep` imports `load` for `load.ErrLimit`; `scene` imports nothing from the viewer.
+
+## Data flow
+
+```
+bytes --load.Decode--> []load.Body --meshprep.Prepare--> []*meshprep.Mesh
+                                                              |
+DOM events --scene.Camera.Apply--> scene.Camera ---------drawlist.Build--> drawlist.DrawList --webgl--> pixels
+```
+
+1. L5 hands the file bytes to `load.Decode`. Decode returns every body or none.
+2. L5 calls `meshprep.Prepare` once per body and keeps the meshes until the next load.
+3. L5 fits the camera to the union of the body bounds with `scene.Fit`.
+4. On each frame L5 calls `drawlist.Build` with the camera, the viewport and the meshes, then executes the result.
+5. A DOM event becomes a `scene.Event`; `Camera.Apply` changes the camera; L5 requests a new frame.
+
+A failed load leaves the previous meshes and camera in place.
+
+## Public surface
+
+### `internal/load`
+
+- `Decode(ctx, io.Reader, Limits) ([]Body, error)`.
+- `Limits{MaxInputBytes, MaxDecodedBytes, MaxTriangles, MaxBodies, ChordMM}` is a value the caller passes.
+  `DefaultLimits()` returns the viewer's values.
+- `Body{Mesh *decad.MeshBody, Sheet bool, Magic string, ChordMM float64, SenderBound}`. `SenderBound` records the
+  bound a `DCS2` or `DCS3` sender claims, and is never presented as proven.
+- Errors: `ErrMalformed` for framing faults, `ErrLimit` for limits L1 enforces, decad's sentinels unchanged, and the
+  context error.
+
+### `internal/scene`
+
+- `Camera{Projection, Eye, Target, Up, HalfHeight, FovY, Near, Far}`, all float64, millimetres and radians.
+- `Mat4` is `[16]float64`, column-major; the translation sits at elements 12 to 14.
+- `Camera.View()`, `Camera.Proj(aspect)`, `Camera.ViewProj(aspect)`, `Mat4.Mul`, `Translation`.
+- `Fit(Bounds, aspect, Projection) Camera` frames all eight bounds corners.
+- `Camera.Apply(Event, Viewport)` maps drag and wheel events: orbit about world +Z, pan, zoom about the target.
+- Non-finite event values are ignored. Elevation is clamped below the pole, so the basis stays orthonormal.
+
+### `internal/meshprep`
+
+- `Prepare(ctx, *decad.MeshBody, Options) (*Mesh, error)`.
+- `Mesh{Origin, Min, Max r3.Vec; Positions, Normals []float32; Indices []uint32; EdgeSegments []float32}`.
+  `Origin` is the bounds centre in float64. `Positions` are `float32(vertex - Origin)`.
+- Normals are smooth within a vertex's group of triangles whose face normals differ by less than
+  `Options.CreaseAngle`, and split across larger angles. Edge segments are the boundary edges, the non-manifold
+  edges and the edges whose two faces differ by at least the crease angle.
+- Zero-area triangles are dropped and counted in `Mesh.Degenerate`.
+
+### `internal/drawlist`
+
+- `Build(scene.Camera, Viewport, []Item) DrawList`, where `Item{Mesh *meshprep.Mesh, Sheet bool}`.
+- `DrawList{ClearColor, Buffers, Passes}`. Buffers hold little-endian bytes. A pass holds pipeline state and draw
+  calls. Calls carry attribute layout, the model-view-projection matrix as column-major float32, the model-view
+  rotation, the light direction and colours.
+- Pass 1 draws surfaces with polygon offset and depth test. Pass 2 draws edge lines with depth test. Solids cull back
+  faces; sheets do not and set the two-sided flag.
+
+### `internal/present/webgl`
+
+- `New(canvas js.Value) (*Renderer, error)`, `Renderer.Draw(drawlist.DrawList) error`, `Renderer.Pixels()`.
+- It holds no geometry, camera or picking math.
+
+## Coordinates and units
+
+- Lengths are millimetres. World axes are decad's; +Z is up.
+- L1 to L3 keep float64. The only float32 conversions are in `meshprep` (positions, normals) and `drawlist`
+  (matrices and colours).
+- The GPU receives positions relative to `Mesh.Origin`, and a matrix that includes the translation by `Origin`.
+  The matrix product is formed in float64 before the conversion.
+- L5 converts CSS pixels to framebuffer pixels with `devicePixelRatio`. It does nothing else with coordinates.
+
+## Fixtures from decad
+
+- `fixture.Wire(t, name)` builds the body with decad and writes it with `bodywire.Write` at a fixed verification
+  tolerance. `fixture.STEP` stays for the corpus and its drift check.
+- The committed corpus holds one `.dcs` and one `.step` file per fixture under `current/`. L1 decodes the `.dcs`
+  files; STEP files are kept only to detect writer changes in decad.
+- `sheet-open` is the catalogue's sheet body. It writes `DCS3`. `cone` writes `DCS2`.
+- The demo and the browser tests read the committed `.dcs` files from disk. Neither imports `internal/fixture`.
+
+## Browser build
+
+- `GOOS=js GOARCH=wasm go build ./cmd/decad-viewer` produces the program. `wasm_exec.js` comes from
+  `$(go env GOROOT)/lib/wasm/`.
+- Under build tag `e2e` the program registers `globalThis.decadViewerTest` (see `agent-docs/testing.md`, "L5
+  contract"). The default build registers nothing.
+- Every JS callback the program registers runs inside `guard`, which recovers a panic, adds one to the panic
+  counter and rejects the callback's promise with the panic text.
+- `go run ./cmd/decad-viewer-serve -body <file.dcs>` builds the program into a temporary directory and serves the
+  page, `wasm_exec.js`, the program and the body file at `/body.dcs` on the given address.

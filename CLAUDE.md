@@ -12,6 +12,7 @@ output only: the read-only binary body interchange and STEP export.
 | Before writing | Read |
 |---|---|
 | Tests, fixtures, fuzz targets or CI test jobs, or code in any viewer layer | `agent-docs/testing.md` |
+| Adding a package, changing a layer's public surface or the data flow | `agent-docs/design.md` |
 
 ## Hard rules
 
