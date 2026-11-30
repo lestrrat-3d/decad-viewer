@@ -56,6 +56,7 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 | `internal/present/guard` | L5 | recovers panics from JS callbacks and counts them; all GOOS |
 | `cmd/decad-viewer` | L5 | wasm program: canvas, DOM events, file input, render loop |
 | `cmd/decad-viewer-serve` | tooling | native command: builds the wasm program and serves the page and the `.dcs` and `.step` files named by `-body` |
+| `internal/spacemouse` | input device | decodes 3Dconnexion HID input reports and holds the model table; all GOOS, no `syscall/js` |
 | `internal/serve` | tooling | the HTTP server behind `decad-viewer-serve`, stopped by its context |
 | `web` | L5 | embedded `index.html`: the toolbar, side panel, canvas and status line |
 | `internal/fixture`, `internal/vtest` | test support | producer fixtures, corpus, bounded comparison helpers |
@@ -213,6 +214,16 @@ A failed load leaves the previous meshes and camera in place.
   `deselect`, `fit-selection`, `display`, `background`, `body-visible`, `body-color`, `remove-body`, `isolate` and
   `show-all`, `section`, `section-axis`, `section-offset`, `section-flip`, `section-add`, `section-remove`, `section-select`, `section-animate`, `explode`, `explode-axis`, `measure`, `density`, `save-view` (returns the JSON) and `restore-view <json>` (returns `{"warnings": [...]}`); `State` and `StateJSON` give the
   page what it draws its panels from.
+
+### `internal/spacemouse`
+
+- `Decode(id, payload) (Report, error)` decodes the payload of an input report as WebHID delivers it, without the id
+  byte: id 1 is translation and id 2 rotation (three signed 16-bit little-endian values each), id 3 a button bitmask
+  (up to 8 bytes, little-endian). A short payload is `ErrShort`, another id `ErrUnknown`.
+- `Lookup(vendorID, productID)`, `Products()` and `VendorIDs()` are the model table. A device not in the table still
+  decodes.
+- The page owns WebHID (`web/index.html`, the SpaceMouse block) and calls `decadViewer.spacemouse.describe`,
+  `product` and `vendorIds` from `cmd/decad-viewer`.
 
 ### `internal/meshprep`
 

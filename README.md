@@ -76,6 +76,31 @@ Output
 - Screenshot saves the frame as a PNG. Save view writes the camera, display mode, section, background and each body's
   colour and visibility as JSON. Load view (or dropping the `.json` file) restores it onto bodies of the same names.
 
+## SpaceMouse
+
+The panel's SpaceMouse block reads a 3Dconnexion SpaceMouse straight from the page with WebHID, with no helper
+program. It needs a Chromium-based browser (Chrome, Edge) and a page served over https or from `localhost`, and
+the browser asks you to pick the device each time the permission is new. The page decodes reports in Go
+(`internal/spacemouse`).
+
+The block is a diagnostic: it lists the paired device, shows the report layout the browser read from the device,
+and logs live reports with their bytes and decoded values. Nothing moves the camera yet.
+
+The 3DxWare driver may hold the device, and then WebHID opens it but receives no reports. The block says so after
+three seconds of silence. Try the device with the driver running and with it exited (tray icon, Exit), and over
+Bluetooth and over the receiver:
+
+1. Open the viewer on `localhost` in the browser and find SpaceMouse in the panel.
+2. Click Connect and choose the SpaceMouse in the browser's prompt.
+3. Push, tilt and press the device. The state line says "receiving data" and the live log fills when it works.
+4. If the state says no data has arrived, exit 3DxWare from its tray icon and click Connect again.
+5. Click Copy diagnostics and keep the text. It holds the vendor and product ids, the report layout and the last
+   reports, for each of the four cases (driver on or off, Bluetooth or receiver).
+
+If the driver blocks WebHID and has to stay on, the alternative is 3Dconnexion's own web interface, 3DconnexionJS,
+which needs the 3DxWare driver and the SDK from 3Dconnexion's developer area under its licence. The viewer does not
+include it.
+
 ## Layout
 
 | Path | Role |
@@ -89,6 +114,7 @@ Output
 | `internal/drawlist`, `internal/present` | backend-neutral draw lists and the WebGL2 renderer |
 | `internal/session` | the state that input, commands and the page drive |
 | `internal/measure`, `internal/output` | readings and PNG export |
+| `internal/spacemouse` | decoding of SpaceMouse HID reports, and the model table |
 | `internal/serve` | the HTTP server behind `decad-viewer-serve` |
 | `internal/fixture`, `internal/vtest` | test fixtures built with decad, the committed corpus, bounded comparison helpers |
 | `_e2e` | browser tests, a separate module |

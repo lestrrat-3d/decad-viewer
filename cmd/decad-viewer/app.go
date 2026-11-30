@@ -267,6 +267,7 @@ func (a *app) install() {
 	api.Set("run", a.callbackValue(func(_ js.Value, args []js.Value) any { return a.run(args) }))
 	api.Set("screenshot", a.callbackValue(func(js.Value, []js.Value) any { return a.screenshot() }))
 	api.Set("state", a.callbackValue(func(js.Value, []js.Value) any { return a.stateJSON() }))
+	api.Set("spacemouse", spacemouseAPI(a))
 	js.Global().Set("decadViewer", api)
 
 	opts := js.Global().Get("Object").New()
