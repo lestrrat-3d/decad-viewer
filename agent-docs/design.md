@@ -25,7 +25,8 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
   file that decad wrote, which holds one body.
 - Output: an interactive WebGL2 view with orbit, pan, zoom to the cursor, standard views, fit, keyboard shortcuts,
   and touch and trackpad gestures; picking of bodies, faces and feature edges with hover, selection, highlight and
-  a selection list.
+  a selection list; display modes (shaded, shaded with edges, wireframe, hidden line), a colour and visibility per
+  body, the background colour, and several bodies from several files.
 - Not included: sections, measuring, saving.
 - A mesh has no source faces. A face is a connected set of triangles that meet at less than the crease angle, so a
   tangent fillet merges with its neighbours; an edge is a chain of feature segments (see `meshprep`).
@@ -122,7 +123,7 @@ A failed load leaves the previous meshes and camera in place.
 
 ### `internal/session`
 
-- `New()`, `SetViewport`, `Load(ctx, []load.Body, names)`, `Frame() drawlist.DrawList`, `Camera`, `SetCamera`,
+- `New()`, `SetViewport`, `Load(ctx, []load.Body, names)` and `Add`, which appends and refits, `Frame() drawlist.DrawList`, `Camera`, `SetCamera`,
   `Bodies`, `State`. A failed `Load` leaves the previous scene and camera in place; a successful one keeps the
   projection.
 - `Pointer(PointerEvent)`: one pointer orbits, or pans with shift or a non-primary button; two touches pinch-zoom
@@ -140,8 +141,12 @@ A failed load leaves the previous meshes and camera in place.
   selected. Key `z` fits the selection and `Escape` clears it.
 - `Frame` adds overlays: a hovered item that is not selected in the hover colour, and each selected item in the
   selection colour. A face or body is its triangles tinted at the colour's alpha; an edge is thick lines.
+- Each body has a `Color` and a `Visible` flag; new bodies take the next `palette` colour. A hidden body is not drawn
+  and not picked. `Remove` drops a body and renumbers or drops the selection items that name later bodies. The key `m`
+  cycles the display mode.
 - `Command(name, arg) (json, error)` runs `view`, `fit`, `projection`, `zoom`, `pickmode`, `clear-selection`,
-  `deselect` and `fit-selection`; `State` and `StateJSON` give the
+  `deselect`, `fit-selection`, `display`, `background`, `body-visible`, `body-color`, `remove-body`, `isolate` and
+  `show-all`; `State` and `StateJSON` give the
   page what it draws its panels from.
 
 ### `internal/meshprep`
@@ -158,6 +163,12 @@ A failed load leaves the previous meshes and camera in place.
 ### `internal/drawlist`
 
 - `Build(scene.Camera, scene.Viewport, []Item) DrawList`, where `Item{Mesh *meshprep.Mesh, Sheet bool}`.
+- `BuildStyled(camera, viewport, Style, overlays...)` draws with a `Style`: `Display` (a `DisplayMode`), `Background`
+  and an `ItemStyle{Color, Visible}` per item. `Build` is `BuildStyled` with `DefaultStyle`. Shaded draws surfaces;
+  shaded-edges adds the feature edges; wireframe draws every distinct triangle edge in the item colour with no depth
+  test and no surfaces; hidden-line draws the surfaces flat in the background colour with depth, and the feature
+  edges in `ContrastColor(background)`. The wire buffer of an item is built on first use. Hidden items add no calls,
+  overlays included.
 - `NewTriangleOverlay(item, triangles, colour)` and `NewLineOverlay(item, segments, colour)` build a highlight once;
   `Build(camera, viewport, overlays...)` appends the overlays' calls as pass `overlays`, last. A triangle overlay reuses
   the item's vertex buffer, draws flat colour with `State.Overlay` (blend, depth less-or-equal, no depth write) and a
@@ -187,7 +198,8 @@ A failed load leaves the previous meshes and camera in place.
 
 ### `cmd/decad-viewer`
 
-- Registers `globalThis.decadViewer.load(Uint8Array, name?)` (frames or STEP), a promise for `{bodies}` that rejects with
+- Registers `globalThis.decadViewer.load(Uint8Array, name?, add?)` (frames or STEP; `add` appends instead of
+  replacing), a promise for `{bodies}` that rejects with
   the error text, `decadViewer.run(name, arg)` returning `{result}` or `{error}`, and `decadViewer.state()` returning
   the session state as JSON text.
 - A failed load leaves the previous meshes and camera in place.

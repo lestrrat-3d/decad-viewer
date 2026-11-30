@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
 	"github.com/lestrrat-3d/decad-viewer/internal/load"
@@ -31,6 +32,21 @@ type Body struct {
 	Magic       string
 	ChordMM     float64
 	SenderBound load.SenderBound
+	// Color is the base colour of the body's surfaces and Visible is false when
+	// the body is hidden. A hidden body is neither drawn nor picked.
+	Color   [4]float32
+	Visible bool
+}
+
+// palette holds the colours new bodies take in turn. The first is the viewer's
+// solid colour, so a lone body keeps it.
+var palette = [...][4]float32{
+	drawlist.SolidColor,
+	{0.875, 0.625, 0.5, 1},
+	{0.625, 0.875, 0.625, 1},
+	{0.875, 0.875, 0.5, 1},
+	{0.75, 0.625, 0.875, 1},
+	{0.5, 0.875, 0.875, 1},
 }
 
 // Session holds what the viewer shows and the state input changes.
@@ -41,6 +57,9 @@ type Session struct {
 	builder *drawlist.Builder
 	index   *pick.Index
 	in      inputState
+
+	display    drawlist.DisplayMode
+	background [4]float32
 
 	mode      PickMode
 	selection []Selection
@@ -70,6 +89,8 @@ func New() *Session {
 	s.builder = drawlist.NewBuilder(nil)
 	s.index = pick.NewIndex(nil)
 	s.in = newInputState()
+	s.display = drawlist.DisplayShadedEdges
+	s.background = drawlist.ClearColor
 	s.overlays = map[overlayKey]*drawlist.Overlay{}
 	return s
 }
@@ -105,40 +126,66 @@ func (s *Session) Bodies() []Body { return s.bodies }
 // ErrNoBodies is returned by Load for an empty body list.
 var ErrNoBodies = errors.New("session: no bodies to load")
 
-// Load prepares every body and, only when all succeed, replaces the shown
-// scene and fits the camera to it, keeping the projection. A failure leaves
-// the previous scene and camera untouched. names labels the bodies; a missing
-// name is "body N".
+// Load replaces the shown scene with the bodies and fits the camera to it,
+// keeping the projection. See Add for the rules.
 func (s *Session) Load(ctx context.Context, bodies []load.Body, names []string) error {
+	return s.add(ctx, bodies, names, false)
+}
+
+// Add appends the bodies to the shown scene and fits the camera to the whole.
+// Every body is prepared first and the scene changes only when all succeed; a
+// failure leaves the previous scene and camera untouched. names labels the
+// bodies; a missing name is "body N". New bodies take the next palette colour
+// and are visible.
+func (s *Session) Add(ctx context.Context, bodies []load.Body, names []string) error {
+	return s.add(ctx, bodies, names, true)
+}
+
+func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, keep bool) error {
 	if len(bodies) == 0 {
 		return ErrNoBodies
 	}
-	prepared := make([]Body, 0, len(bodies))
-	var bounds scene.Bounds
+	var all []Body
+	if keep {
+		all = slices.Clone(s.bodies)
+	}
+	base := len(all)
 	for i, b := range bodies {
 		mesh, err := meshprep.Prepare(ctx, b.Mesh, meshprep.DefaultOptions())
 		if err != nil {
 			return err
 		}
-		name := fmt.Sprintf("body %d", i+1)
+		name := fmt.Sprintf("body %d", base+i+1)
 		if i < len(names) && names[i] != "" {
 			name = names[i]
 		}
-		prepared = append(prepared, Body{
+		all = append(all, Body{
 			Name: name, Mesh: mesh, Sheet: b.Sheet, Magic: b.Magic, ChordMM: b.ChordMM, SenderBound: b.SenderBound,
+			Color: palette[(base+i)%len(palette)], Visible: true,
 		})
-		box := scene.Bounds{Min: mesh.Min, Max: mesh.Max}
+	}
+	s.bodies = all
+	if !keep {
+		s.selection = nil
+	}
+	s.hasHover, s.hasLast = false, false
+	s.rebuild()
+	s.sc = scene.Fit(s.allBounds(), s.vp.Aspect(), s.sc.Camera.Projection)
+	return nil
+}
+
+// allBounds returns the union of the bodies' bounds.
+func (s *Session) allBounds() scene.Bounds {
+	var out scene.Bounds
+	for i, b := range s.bodies {
+		box := scene.Bounds{Min: b.Mesh.Min, Max: b.Mesh.Max}
 		if i == 0 {
-			bounds = box
+			out = box
 		} else {
-			bounds = bounds.Union(box)
+			out = out.Union(box)
 		}
 	}
-	s.bodies = prepared
-	s.selection, s.hasHover, s.hasLast = nil, false, false
-	s.rebuild()
-	s.sc = scene.Fit(bounds, s.vp.Aspect(), s.sc.Camera.Projection)
-	return nil
+	return out
 }
 
 // rebuild lays out the draw buffers for the current bodies.
@@ -156,8 +203,17 @@ func (s *Session) rebuild() {
 	s.overlays = map[overlayKey]*drawlist.Overlay{}
 }
 
+// style returns the draw style of the current appearance.
+func (s *Session) style() drawlist.Style {
+	st := drawlist.Style{Display: s.display, Background: s.background, Items: make([]drawlist.ItemStyle, len(s.bodies))}
+	for i, b := range s.bodies {
+		st.Items[i] = drawlist.ItemStyle{Color: b.Color, Visible: b.Visible}
+	}
+	return st
+}
+
 // Frame returns the draw list for the current state and viewport.
 func (s *Session) Frame() drawlist.DrawList {
 	s.resolveHover()
-	return s.builder.Build(s.sc.Camera, s.vp, s.overlayList()...)
+	return s.builder.BuildStyled(s.sc.Camera, s.vp, s.style(), s.overlayList()...)
 }

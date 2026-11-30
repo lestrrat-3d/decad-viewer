@@ -216,6 +216,8 @@ type Builder struct {
 	// vertexBuffer is the index in buffers of each item's surface vertex
 	// buffer, or -1 for an item without triangles.
 	vertexBuffer []int
+	// wires holds each item's triangle edge lines, built on first use.
+	wires []*wire
 }
 
 // NewBuilder lays out the buffers and calls for items. Items with a nil Mesh
@@ -223,6 +225,10 @@ type Builder struct {
 func NewBuilder(items []Item) *Builder {
 	b := &Builder{
 		buffers: nil, surfaces: nil, edges: nil, items: slices.Clone(items), vertexBuffer: make([]int, len(items)),
+		wires: make([]*wire, len(items)),
+	}
+	for i := range b.wires {
+		b.wires[i] = new(wire)
 	}
 	for i, item := range items {
 		b.vertexBuffer[i] = -1
@@ -247,32 +253,87 @@ func NewBuilder(items []Item) *Builder {
 }
 
 // Build returns the draw list for the builder's items seen through cam on a
-// viewport vp.
+// viewport vp, in the default style: shaded with edges, every item visible in
+// its default colour, on the default background.
 func (b *Builder) Build(cam scene.Camera, vp scene.Viewport, overlays ...*Overlay) DrawList {
+	return b.BuildStyled(cam, vp, DefaultStyle(), overlays...)
+}
+
+// BuildStyled is Build with a style: the display mode, the background, and a
+// colour and visibility per item. An item beyond style.Items has the default
+// item style. Hidden items add no calls.
+func (b *Builder) BuildStyled(cam scene.Camera, vp scene.Viewport, style Style, overlays ...*Overlay) DrawList {
 	viewProj := cam.ViewProj(vp.Aspect())
 	view := cam.View()
-	fill := func(calls []Call) []Call {
-		out := slices.Clone(calls)
-		for i := range out {
-			model := scene.Translation(b.items[out[i].Item].Mesh.Origin)
-			out[i].Uniforms = uniforms(viewProj.Mul(model), view.Mul(model), out[i].Uniforms)
-			out[i].Uniforms.Viewport = [2]float32{float32(vp.Width), float32(vp.Height)}
-		}
-		return out
+	edgeColor := EdgeColor
+	if style.Display == DisplayHiddenLine {
+		edgeColor = ContrastColor(style.Background)
 	}
 	list := DrawList{
-		ClearColor: ClearColor,
+		ClearColor: style.Background,
 		Buffers:    b.buffers,
 		Passes: []Pass{
-			{Name: PassSurfaces, Calls: fill(b.surfaces)},
-			{Name: PassEdges, Calls: fill(b.edges)},
+			{Name: PassSurfaces, Calls: nil},
+			{Name: PassEdges, Calls: nil},
 			{Name: PassOverlays, Calls: nil},
 		},
 	}
-	if len(overlays) > 0 {
-		list.Buffers = slices.Clone(b.buffers)
+	grow := func() { list.Buffers = slices.Clone(b.buffers) }
+	appended := false
+	emit := func(pass int, c Call, color [4]float32) {
+		model := scene.Translation(b.items[c.Item].Mesh.Origin)
+		c.Uniforms = uniforms(viewProj.Mul(model), view.Mul(model), c.Uniforms)
+		c.Uniforms.Viewport = [2]float32{float32(vp.Width), float32(vp.Height)}
+		c.Uniforms.Color = color
+		list.Passes[pass].Calls = append(list.Passes[pass].Calls, c)
+	}
+	for _, c := range b.surfaces {
+		is := style.item(c.Item)
+		if !is.Visible {
+			continue
+		}
+		switch style.Display {
+		case DisplayShaded, DisplayShadedEdges:
+			emit(0, c, is.Color)
+		case DisplayHiddenLine:
+			flat := flatSurface(c)
+			emit(0, flat, style.Background)
+		case DisplayWireframe:
+		}
+	}
+	for _, c := range b.edges {
+		if !style.item(c.Item).Visible {
+			continue
+		}
+		if style.Display == DisplayShadedEdges || style.Display == DisplayHiddenLine {
+			emit(1, c, edgeColor)
+		}
+	}
+	if style.Display == DisplayWireframe {
+		for i := range b.items {
+			if !style.item(i).Visible {
+				continue
+			}
+			buf, count := b.wireBuffer(i)
+			if count == 0 {
+				continue
+			}
+			if !appended {
+				grow()
+				appended = true
+			}
+			c := wireCall(i, len(list.Buffers), count)
+			list.Buffers = append(list.Buffers, buf)
+			emit(1, c, style.item(i).Color)
+		}
+	}
+	if len(overlays) > 0 && !appended {
+		grow()
 	}
 	for _, o := range overlays {
+		if !style.item(o.call.Item).Visible {
+			continue
+		}
 		c := o.call
 		c.VertexBuffer = o.vertexBuffer
 		if c.VertexBuffer < 0 {
@@ -283,10 +344,7 @@ func (b *Builder) Build(cam scene.Camera, vp scene.Viewport, overlays ...*Overla
 			c.IndexBuffer = len(list.Buffers)
 			list.Buffers = append(list.Buffers, o.indices)
 		}
-		model := scene.Translation(b.items[c.Item].Mesh.Origin)
-		c.Uniforms = uniforms(viewProj.Mul(model), view.Mul(model), c.Uniforms)
-		c.Uniforms.Viewport = [2]float32{float32(vp.Width), float32(vp.Height)}
-		list.Passes[2].Calls = append(list.Passes[2].Calls, c)
+		emit(2, c, c.Uniforms.Color)
 	}
 	return list
 }
