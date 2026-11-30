@@ -444,3 +444,21 @@ func (r *Renderer) Pixels() js.Value {
 	out.Set("rgba", flipped)
 	return out
 }
+
+// Read reads the framebuffer back as RGBA bytes with rows top-down. Call it in
+// the same task as Draw: a browser may clear the drawing buffer once it has
+// presented the frame unless the context preserves it.
+func (r *Renderer) Read() (width, height int, rgba []byte) {
+	gl := r.gl
+	w, h := r.Size()
+	raw := js.Global().Get("Uint8Array").New(w * h * 4)
+	gl.Call("readPixels", 0, 0, w, h, gl.Get("RGBA"), gl.Get("UNSIGNED_BYTE"), raw)
+	bottomUp := make([]byte, w*h*4)
+	js.CopyBytesToGo(bottomUp, raw)
+	out := make([]byte, len(bottomUp))
+	stride := w * 4
+	for y := range h {
+		copy(out[y*stride:(y+1)*stride], bottomUp[(h-1-y)*stride:(h-y)*stride])
+	}
+	return w, h, out
+}

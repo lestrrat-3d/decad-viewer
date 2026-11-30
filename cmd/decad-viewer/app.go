@@ -11,6 +11,7 @@ import (
 	"syscall/js"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/load"
+	"github.com/lestrrat-3d/decad-viewer/internal/output"
 	"github.com/lestrrat-3d/decad-viewer/internal/present/guard"
 	"github.com/lestrrat-3d/decad-viewer/internal/present/webgl"
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
@@ -222,6 +223,7 @@ func (a *app) install() {
 	api := js.Global().Get("Object").New()
 	api.Set("load", a.callbackValue(func(_ js.Value, args []js.Value) any { return a.loadPromise(args) }))
 	api.Set("run", a.callbackValue(func(_ js.Value, args []js.Value) any { return a.run(args) }))
+	api.Set("screenshot", a.callbackValue(func(js.Value, []js.Value) any { return a.screenshot() }))
 	api.Set("state", a.callbackValue(func(js.Value, []js.Value) any { return a.stateJSON() }))
 	js.Global().Set("decadViewer", api)
 
@@ -271,6 +273,34 @@ func (a *app) run(args []js.Value) js.Value {
 		return out
 	}
 	out.Set("result", res)
+	return out
+}
+
+// screenshot draws one frame and returns it as {width, height, png} with png a
+// Uint8Array, or {error}. The frame is read in the same task it is drawn in, so
+// the browser has not yet cleared it.
+func (a *app) screenshot() js.Value {
+	out := js.Global().Get("Object").New()
+	a.resize()
+	a.mu.Lock()
+	a.s.SetViewport(a.viewport())
+	err := a.r.Draw(a.s.Frame())
+	w, h, rgba := a.r.Read()
+	a.mu.Unlock()
+	if err != nil {
+		out.Set("error", err.Error())
+		return out
+	}
+	data, err := output.PNG(w, h, rgba)
+	if err != nil {
+		out.Set("error", err.Error())
+		return out
+	}
+	arr := js.Global().Get("Uint8Array").New(len(data))
+	js.CopyBytesToJS(arr, data)
+	out.Set("width", w)
+	out.Set("height", h)
+	out.Set("png", arr)
 	return out
 }
 

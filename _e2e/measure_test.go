@@ -43,7 +43,7 @@ func rowValue(t *testing.T, rows []readoutRow, name string) readoutRow {
 		}
 	}
 	require.Failf(t, "no row", "%q in %v", name, rows)
-	return readoutRow{}
+	return readoutRow{Name: "", Value: 0, Bound: 0, Source: ""}
 }
 
 // TestViewerDistanceMeasure catches a measurement lost between the clicks and the
@@ -54,7 +54,7 @@ func rowValue(t *testing.T, rows []readoutRow, name string) readoutRow {
 func TestViewerDistanceMeasure(t *testing.T) {
 	v := openViewer(t)
 	_, _ = v.load(t, corpus(t, "box"))
-	v.draw(t, topDown(10, 5, 5))
+	v.draw(t, topDown(5, 5))
 	require.Empty(t, v.run(t, "measure", "distance"))
 
 	v.click(t, 112, 152) // (8, 2)
@@ -80,7 +80,7 @@ func TestViewerDistanceMeasure(t *testing.T) {
 func TestViewerSelectionReadouts(t *testing.T) {
 	v := openViewer(t)
 	_, _ = v.load(t, corpus(t, "box"))
-	v.draw(t, topDown(10, 5, 5))
+	v.draw(t, topDown(5, 5))
 
 	v.click(t, 128, 128)
 	var title string

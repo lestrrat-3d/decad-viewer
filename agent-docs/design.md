@@ -30,7 +30,8 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
   world axis, with an offset and a flip, and a capped cross-section for solids.
 - Measuring: the distance between two clicked points (snapped to a corner within 8 px), the area of a selected face, the
   length of a selected edge, and a selected body's bounds, area, volume, mass, centre and inertia.
-- Not included: saving.
+- Output: a PNG screenshot of the frame, and the view state saved as JSON and restored: camera, display mode,
+  background, pick mode, section, and each body's visibility and colour.
 - A mesh has no source faces. A face is a connected set of triangles that meet at less than the crease angle, so a
   tangent fillet merges with its neighbours; an edge is a chain of feature segments (see `meshprep`).
 - Input that starts with neither a frame magic nor the STEP header is `load.ErrMalformed`. A STEP assembly or a STEP
@@ -42,6 +43,7 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 |---|---|---|
 | `internal/load` | L1 | splits frames, enforces limits, calls `bodywire.Read` and `Tessellate` |
 | `internal/scene` | L2 | camera, matrices, fit-to-bounds, input events to camera changes |
+| `internal/output` | above L5 data | PNG encoding of a read-back frame |
 | `internal/measure` | above L3 | readings of bodies, faces, edges and points, with their bounds and where they come from |
 | `internal/pick` | L2 | BVH ray picking of triangles, and the nearest feature edge to a pixel |
 | `internal/meshprep` | L3 | `decad.MeshBody` to recentred float32 positions, normals, indices, edge segments |
@@ -115,6 +117,11 @@ A failed load leaves the previous meshes and camera in place.
 - Non-finite event values are ignored, event deltas are capped, and zoom stays between fixed fractions of the
   bounds radius. Elevation is clamped below the pole, so the basis stays orthonormal.
 
+### `internal/output`
+
+- `PNG(width, height, rgba) ([]byte, error)` encodes rows top-down RGBA to PNG. A size that is not positive, is over
+  `MaxPixels` (2^27) or does not match the byte length is `ErrSize`.
+
 ### `internal/measure`
 
 - `Measure(*decad.MeshBody) (Body, error)`: exact `Min` and `Max`; `Area` and `Volume` as decad reads them with
@@ -172,9 +179,15 @@ A failed load leaves the previous meshes and camera in place.
 - The section is a plane perpendicular to x, y or z at an offset (clamped to the scene bounds along the axis); the
   part with coordinate at most the offset stays, or at least it when flipped. A click whose ray meets the inside of a
   cut solid is a click on the cap and selects nothing. The key `c` toggles it.
+- `SaveView() ([]byte, error)` and `RestoreView([]byte) (warnings, error)`. The view file is JSON with
+  `format` "decad-viewer-view", `version` 1, `camera` (`projection`, `eye`, `target`, `up`, `halfHeightMM`, `fovYDeg`),
+  `display`, `background` (#rrggbb), `pickMode`, `section` (`on`, `axis`, `offset`, `flip`) and `bodies` (`name`,
+  `visible`, `color`). Numbers are written at full precision. A restore reads at most `MaxViewBytes` (1 MiB), refuses
+  unknown members, checks every value, and changes nothing unless all are valid (`ErrView`). Bodies match by name; a
+  saved body with no loaded namesake is a warning. The section offset is clamped to the scene bounds.
 - `Command(name, arg) (json, error)` runs `view`, `fit`, `projection`, `zoom`, `pickmode`, `clear-selection`,
   `deselect`, `fit-selection`, `display`, `background`, `body-visible`, `body-color`, `remove-body`, `isolate` and
-  `show-all`, `section`, `section-axis`, `section-offset`, `section-flip`, `measure` and `density`; `State` and `StateJSON` give the
+  `show-all`, `section`, `section-axis`, `section-offset`, `section-flip`, `measure`, `density`, `save-view` (returns the JSON) and `restore-view <json>` (returns `{"warnings": [...]}`); `State` and `StateJSON` give the
   page what it draws its panels from.
 
 ### `internal/meshprep`
@@ -239,6 +252,8 @@ A failed load leaves the previous meshes and camera in place.
   the error text, `decadViewer.run(name, arg)` returning `{result}` or `{error}`, and `decadViewer.state()` returning
   the session state as JSON text.
 - A failed load leaves the previous meshes and camera in place.
+- `decadViewer.screenshot()` draws a frame, reads it back in the same task and returns `{width, height, png}` with
+  `png` a Uint8Array, or `{error}`.
 - It converts pointer, wheel, key and pointer-leave events to session events and does nothing else with them. Pointer positions
   are relative to the canvas and scaled to framebuffer pixels.
 

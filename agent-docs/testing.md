@@ -155,6 +155,17 @@ expected values are worked by hand from the formula, so the test does not use th
 | Ray | top-down ortho: the ray through a pixel centre starts at the analytic point; ray points projected with `ToPixel` land on their pixel | half-pixel offset; unproject not inverting the projection |
 | `FuzzCameraEvents`, `FuzzPick` | see "Hostile input and fuzzing" | NaN propagation, panics |
 
+## Output contract
+
+| Test class | Oracle | Catches |
+|---|---|---|
+| PNG round trip | a 3 x 2 image of six distinct pixels decodes to the same pixels at the same positions | flipped, shifted or colour-swapped export |
+| PNG sizes | zero, negative, overflowing and mismatched sizes are `ErrSize` before any allocation | an encoder that trusts its dimensions |
+| Save and restore | a configured session saved and restored into a fresh one gives the bit-identical camera and equal modes, section and body appearance; a second save is the same JSON | state lost or rounded |
+| Hand-written view | a view written by hand sets exactly what it names; an unknown body is a warning | dependence on this program's writer |
+| Hostile view | 21 broken or hostile texts (not JSON, wrong format or version, no view direction, overflow, unknown members, bad colours, wrong types, over the size limit) are `ErrView` and change nothing | a half-applied or crashing restore |
+| `FuzzRestoreView` | see "Hostile input and fuzzing" | panics or an unusable camera from crafted views |
+
 ## Measure contract
 
 Lands with `internal/measure`. Oracles are analytic first, then decad's own answer on the source body.
@@ -274,6 +285,8 @@ evaluated in the test.
 | Section cap | top view of the box cut at z = 2.5: footprint probes are the flat cap colour, probes just outside are the clear colour, uncut and flipped show the top face; the cavity cut shows cap on the wall and the floor in the void | cap missing or misplaced; stencil count ignoring the inner shell |
 | Distance measure | top view: clicks on two pixels read distance 5, dx 3, dy 4 in the page state with bound 0.2, and the dimension line pixel at the midpoint is the measure colour over the box | measurements lost in the bridge |
 | Selection readouts | a click selects the top face with area 200 from the mesh; body mode reads volume 1000 and area 700 from decad | readings not reaching the page |
+| Screenshot | at device scale 2 the PNG is 512 px square, the front-face pixel has the face colour, the background corners the clear colour, and four probes equal the framebuffer read-back | empty, flipped or mis-sized export |
+| Save and restore through the page | after orbit, section and recolour the saved text restored into a fresh page gives the same camera and the same frame; a refused restore changes nothing | view state lost in the bridge |
 | Body appearance | colour, hide and background commands change the probed pixels: red box top, the plate's palette colour behind the hidden box, a white corner | per-body state lost in the bridge |
 | Hover and edge highlight | cursor over a face → hover tint at that pixel, cursor off the canvas → the plain frame again; a selected edge draws the opaque selection colour on the background one pixel beside it | hover never drawn or never cleared; thick line not drawn |
 | Load failure | corrupt bytes → `load` rejects with L1's error text; a following `render()` still shows the previous scene; `panics()` = 0 | L1 errors lost in the JS bridge; a failed load clearing or corrupting the scene |
@@ -392,6 +405,7 @@ Fuzz targets:
 | `FuzzMeshPrep` | `internal/meshprep` | bytes → vertex and index arrays → `decad.NewMeshBody`; refusal ends the case | no panic; output invariants | prep panics on degenerate meshes |
 | `FuzzCameraEvents` | `internal/scene` | bytes → event sequence | camera finite; basis orthonormal within `vtest.Bound` | NaN propagation, gimbal flips |
 | `FuzzSessionInput` | `internal/session` | bytes → pointer, wheel and key events on both projections | camera finite; basis orthonormal within `vtest.Bound` for the sequence length | NaN propagation, gimbal flips, gesture state corruption |
+| `FuzzRestoreView` | `internal/session` | bytes → `RestoreView` on a two-body session | no panic; the camera is finite with a basis; a frame draws and the view saves | crafted saved views |
 | `FuzzPick` | `internal/pick` | ray floats incl. NaN/Inf | no panic; BVH and brute force agree; any hit parameter finite and ≥ 0 | NaN hits |
 
 - `FuzzLoadWire` passes a small `Limits.MaxTriangles`. decad refuses a mesh past it before sampling, which bounds the
