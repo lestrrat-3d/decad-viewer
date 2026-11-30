@@ -50,6 +50,10 @@ const (
 	measureWidthPx = 3
 )
 
+// distanceNoise is the relative size under which a distance component is
+// rounding noise.
+const distanceNoise = 1e-9
+
 // measureColor is the colour of the dimension line and the point markers.
 var measureColor = [4]float32{1, 0.875, 0, 1}
 
@@ -210,8 +214,17 @@ func (s *Session) distanceReadout() Readout {
 	d := measure.Between(a.p, b.p)
 	bound := a.chordMM + b.chordMM
 	note := fmt.Sprintf("points lie on the tessellation, within %.3g mm of the source surface each", max(a.chordMM, b.chordMM))
+	// Points found by casting rays carry rounding noise of about 1e-14 mm, which
+	// would show as 1.4e-14 for a component that is really 0. Components far below
+	// the bound are rounding, so they read as 0.
+	clean := func(v float64) float64 {
+		if math.Abs(v) <= distanceNoise*max(1, d.Length) {
+			return 0
+		}
+		return v
+	}
 	row := func(name string, v float64) Row {
-		return Row{Name: name, Value: v, Unit: "mm", Bound: bound, Source: "points", Note: note}
+		return Row{Name: name, Value: clean(v), Unit: "mm", Bound: bound, Source: "points", Note: note}
 	}
 	return Readout{Title: "distance", Rows: []Row{
 		row("distance", d.Length), row("dx", d.Delta.X), row("dy", d.Delta.Y), row("dz", d.Delta.Z),
