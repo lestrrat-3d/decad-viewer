@@ -26,8 +26,9 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 - Output: an interactive WebGL2 view with orbit, pan, zoom to the cursor, standard views, fit, keyboard shortcuts,
   and touch and trackpad gestures; picking of bodies, faces and feature edges with hover, selection, highlight and
   a selection list; display modes (shaded, shaded with edges, wireframe, hidden line), a colour and visibility per
-  body, the background colour, and several bodies from several files.
-- Not included: sections, measuring, saving.
+  body, the background colour, and several bodies from several files; an interactive clip plane perpendicular to a
+  world axis, with an offset and a flip, and a capped cross-section for solids.
+- Not included: measuring, saving.
 - A mesh has no source faces. A face is a connected set of triangles that meet at less than the crease angle, so a
   tangent fillet merges with its neighbours; an edge is a chain of feature segments (see `meshprep`).
 - Input that starts with neither a frame magic nor the STEP header is `load.ErrMalformed`. A STEP assembly or a STEP
@@ -120,6 +121,8 @@ A failed load leaves the previous meshes and camera in place.
 - `Index.Edge(camera, viewport, x, y, tolPx, surfaceDepth, slack, Filter) (EdgeHit, bool)` returns the visible
   feature edge segment nearest to the pixel within `tolPx`. An edge deeper than `surfaceDepth+slack` is hidden.
   Edges within a quarter pixel of each other are ordered by depth.
+- `Index.RayClip(ray, filter, *Clip)` ignores hits on the cut-away side of a plane and goes on to the surface behind;
+  `Hit.Back` says the ray met the triangle from behind. `Edge` skips segments with both ends cut away.
 
 ### `internal/session`
 
@@ -144,9 +147,12 @@ A failed load leaves the previous meshes and camera in place.
 - Each body has a `Color` and a `Visible` flag; new bodies take the next `palette` colour. A hidden body is not drawn
   and not picked. `Remove` drops a body and renumbers or drops the selection items that name later bodies. The key `m`
   cycles the display mode.
+- The section is a plane perpendicular to x, y or z at an offset (clamped to the scene bounds along the axis); the
+  part with coordinate at most the offset stays, or at least it when flipped. A click whose ray meets the inside of a
+  cut solid is a click on the cap and selects nothing. The key `c` toggles it.
 - `Command(name, arg) (json, error)` runs `view`, `fit`, `projection`, `zoom`, `pickmode`, `clear-selection`,
   `deselect`, `fit-selection`, `display`, `background`, `body-visible`, `body-color`, `remove-body`, `isolate` and
-  `show-all`; `State` and `StateJSON` give the
+  `show-all`, `section`, `section-axis`, `section-offset` and `section-flip`; `State` and `StateJSON` give the
   page what it draws its panels from.
 
 ### `internal/meshprep`
@@ -169,6 +175,12 @@ A failed load leaves the previous meshes and camera in place.
   test and no surfaces; hidden-line draws the surfaces flat in the background colour with depth, and the feature
   edges in `ContrastColor(background)`. The wire buffer of an item is built on first use. Hidden items add no calls,
   overlays included.
+- `Style.Section` (`Section{Normal, D}`, the part with `dot(Normal, p) >= D` stays) clips every call: each call's
+  `Uniforms.Clip` is the plane in the call's mesh coordinates, and the shaders discard fragments on the cut side. With a
+  section, solids draw two-sided with `ColorInterior` half-strength insides and get three more calls in the surfaces
+  pass: a stencil count of back faces (cull front, increment), one of front faces (cull back, decrement), and a cap quad
+  in `CapColor` drawn where the stencil is not zero, then reset. The count handles cavities. A sheet is clipped and not
+  capped. The cap quad is a square of the bounding sphere's diameter in the plane and is cached by plane.
 - `NewTriangleOverlay(item, triangles, colour)` and `NewLineOverlay(item, segments, colour)` build a highlight once;
   `Build(camera, viewport, overlays...)` appends the overlays' calls as pass `overlays`, last. A triangle overlay reuses
   the item's vertex buffer, draws flat colour with `State.Overlay` (blend, depth less-or-equal, no depth write) and a

@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
@@ -60,6 +61,7 @@ type Session struct {
 
 	display    drawlist.DisplayMode
 	background [4]float32
+	section    sectionState
 
 	mode      PickMode
 	selection []Selection
@@ -89,6 +91,7 @@ func New() *Session {
 	s.builder = drawlist.NewBuilder(nil)
 	s.index = pick.NewIndex(nil)
 	s.in = newInputState()
+	s.section = sectionState{on: false, axis: 0, offset: math.NaN(), flip: false, lo: 0, hi: 0}
 	s.display = drawlist.DisplayShadedEdges
 	s.background = drawlist.ClearColor
 	s.overlays = map[overlayKey]*drawlist.Overlay{}
@@ -171,6 +174,7 @@ func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, k
 	s.hasHover, s.hasLast = false, false
 	s.rebuild()
 	s.sc = scene.Fit(s.allBounds(), s.vp.Aspect(), s.sc.Camera.Projection)
+	s.section.fit(s.allBounds())
 	return nil
 }
 
@@ -205,7 +209,13 @@ func (s *Session) rebuild() {
 
 // style returns the draw style of the current appearance.
 func (s *Session) style() drawlist.Style {
-	st := drawlist.Style{Display: s.display, Background: s.background, Items: make([]drawlist.ItemStyle, len(s.bodies))}
+	st := drawlist.Style{
+		Display: s.display, Background: s.background, Items: make([]drawlist.ItemStyle, len(s.bodies)), Section: nil,
+	}
+	if s.section.on {
+		plane, _ := s.section.planes()
+		st.Section = &plane
+	}
 	for i, b := range s.bodies {
 		st.Items[i] = drawlist.ItemStyle{Color: b.Color, Visible: b.Visible}
 	}

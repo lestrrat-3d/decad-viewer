@@ -295,3 +295,67 @@ func FuzzPick(f *testing.F) {
 		require.Equal(t, slow.Body, fast.Body)
 	})
 }
+
+// TestRayClip catches a clipped-away surface being hit: with the plane keeping
+// z <= 2.5 the downward ray over the box passes the clipped top face and meets
+// the bottom face from inside, 64 mm along, flagged as a back hit; unclipped it
+// meets the top face from outside; a plane keeping everything changes nothing.
+func TestRayClip(t *testing.T) {
+	ix := pick.NewIndex(prepared(t, "box"))
+	r := rayAt(t, 128.5, 64.5)
+
+	hit, ok := ix.RayClip(r, nil, &pick.Clip{Normal: r3.Vec{X: 0, Y: 0, Z: -1}, D: -2.5})
+	require.True(t, ok)
+	require.Equal(t, 64.0, hit.T)
+	require.Equal(t, 0.0, hit.Point.Z)
+	require.True(t, hit.Back)
+
+	hit, ok = ix.Ray(r, nil)
+	require.True(t, ok)
+	require.Equal(t, 59.0, hit.T)
+	require.False(t, hit.Back)
+
+	hit, ok = ix.RayClip(r, nil, &pick.Clip{Normal: r3.Vec{X: 0, Y: 0, Z: -1}, D: 100})
+	require.False(t, ok, "a plane that keeps nothing hits nothing")
+	hit, ok = ix.RayClip(r, nil, &pick.Clip{Normal: r3.Vec{X: 0, Y: 0, Z: -1}, D: -100})
+	require.True(t, ok)
+	require.Equal(t, 59.0, hit.T)
+	require.True(t, pick.Clip{Normal: r3.Vec{X: 0, Y: 0, Z: 1}, D: 2}.Keeps(r3.Vec{X: 0, Y: 0, Z: 2}), "the plane itself is kept")
+}
+
+// TestDifferentialPickClipped catches acceleration bugs under a clip: over 256
+// rays the BVH and the brute-force search agree on body, triangle, back flag
+// and distance when part of the fixture is cut away.
+func TestDifferentialPickClipped(t *testing.T) {
+	for _, name := range []string{"plate-hole", "cylinder-rotated", "cavity"} {
+		t.Run(name, func(t *testing.T) {
+			m := prepared(t, name)
+			ix := pick.NewIndex(m)
+			clip := &pick.Clip{Normal: r3.Vec{X: 0, Y: 0, Z: -1}, D: -m[0].Origin.Z}
+			rng := rand.New(rand.NewPCG(5, 6))
+			hits := 0
+			for range 256 {
+				ext := m[0].Max.Sub(m[0].Min)
+				from := m[0].Origin.Add(r3.Vec{X: rng.Float64() - 0.5, Y: rng.Float64() - 0.5, Z: rng.Float64() - 0.5}.Scale(4 * ext.Len()))
+				aim := m[0].Min.Add(r3.Vec{X: rng.Float64() * ext.X, Y: rng.Float64() * ext.Y, Z: rng.Float64() * ext.Z})
+				dir, ok := aim.Sub(from).Normalize()
+				if !ok {
+					continue
+				}
+				r := scene.Ray{Origin: from, Dir: dir}
+				fast, okFast := ix.RayClip(r, nil, clip)
+				slow, okSlow := ix.RayBruteClip(r, nil, clip)
+				require.Equal(t, okSlow, okFast)
+				if !okFast {
+					continue
+				}
+				hits++
+				require.Equal(t, slow.Triangle, fast.Triangle)
+				require.Equal(t, slow.Back, fast.Back)
+				require.Equal(t, math.Float64bits(slow.T), math.Float64bits(fast.T))
+				require.True(t, clip.Keeps(fast.Point) || clip.Normal.Dot(fast.Point)-clip.D > -vtest.Bound(100, 16))
+			}
+			require.Greater(t, hits, 16)
+		})
+	}
+}

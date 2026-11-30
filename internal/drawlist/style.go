@@ -45,6 +45,10 @@ type Style struct {
 	// Items styles item i at Items[i]; an item beyond the slice has the default
 	// style.
 	Items []ItemStyle
+	// Section is the clip plane, or nil for none. With a section, solids draw
+	// two-sided with half-strength insides and get a flat cap in CapColor
+	// where the plane cuts them; sheets are only clipped.
+	Section *Section
 }
 
 // DefaultItemStyle is the style of an item the Style does not mention.
@@ -52,7 +56,7 @@ func DefaultItemStyle() ItemStyle { return ItemStyle{Color: SolidColor, Visible:
 
 // DefaultStyle is shaded with edges on the default background.
 func DefaultStyle() Style {
-	return Style{Display: DisplayShadedEdges, Background: ClearColor, Items: nil}
+	return Style{Display: DisplayShadedEdges, Background: ClearColor, Items: nil, Section: nil}
 }
 
 func (s Style) item(i int) ItemStyle {
@@ -126,7 +130,7 @@ func wireCall(item, vertexBuffer, count int) Call {
 	var c Call
 	c.State = State{
 		Program: ProgramLine, CullBack: false, TwoSided: false, DepthTest: false,
-		PolygonOffset: false, OffsetFactor: 0, OffsetUnits: 0, Overlay: false,
+		PolygonOffset: false, OffsetFactor: 0, OffsetUnits: 0, Overlay: false, CullFront: false, Stencil: StencilNone,
 	}
 	c.Mode = Lines
 	c.Item = item
