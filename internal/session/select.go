@@ -70,6 +70,9 @@ func (m PickMode) String() string {
 	return "auto"
 }
 
+// noSurface is the zero hit returned when nothing is under the pixel.
+var noSurface = pick.Hit{Body: 0, Triangle: 0, Face: 0, Back: false, T: 0, Point: r3.Vec{X: 0, Y: 0, Z: 0}}
+
 var noLastPick = LastPick{
 	Body: 0, Triangle: 0, Point: r3.Vec{X: 0, Y: 0, Z: 0}, Selected: Selection{Kind: KindBody, Body: 0, Index: 0},
 }
@@ -100,7 +103,12 @@ func (s *Session) PickAt(x, y float64) (sel Selection, surface pick.Hit, hasSurf
 	if !ok {
 		return Selection{Kind: KindBody, Body: 0, Index: 0}, surface, false, false
 	}
-	surface, hasSurface = s.index.Ray(ray, s.bodyVisible)
+	surface, hasSurface = s.index.RayClip(ray, s.bodyVisible, s.clip())
+	if hasSurface && s.section.on && surface.Back && !s.bodies[surface.Body].Sheet {
+		// Through a cut solid the ray meets an inner face: the pixel shows the
+		// cut surface, which is not selectable.
+		return Selection{Kind: KindBody, Body: 0, Index: 0}, noSurface, false, false
+	}
 	if s.mode == PickAuto || s.mode == PickEdge {
 		if e, ok := s.edgeAt(x, y, surface, hasSurface); ok {
 			return Selection{Kind: KindEdge, Body: e.Body, Index: e.Chain}, surface, hasSurface, true
@@ -126,7 +134,7 @@ func (s *Session) edgeAt(x, y float64, surface pick.Hit, hasSurface bool) (pick.
 	// An edge lies on its surface, so allow a little depth slack: a few pixels
 	// of world size, and a thousandth of the scene.
 	slack := 3*s.worldPerPixel() + 1e-3*s.sc.Bounds.Radius()
-	return s.index.Edge(s.sc.Camera, s.vp, x, y, edgeTolPx, depth, slack, s.bodyVisible)
+	return s.index.Edge(s.sc.Camera, s.vp, x, y, edgeTolPx, depth, slack, s.bodyVisible, s.clip())
 }
 
 // worldPerPixel returns the mm one pixel covers at the target.

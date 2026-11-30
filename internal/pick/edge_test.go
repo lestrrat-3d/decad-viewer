@@ -44,7 +44,7 @@ func TestEdgePick(t *testing.T) {
 	ix := pick.NewIndex([]*meshprep.Mesh{m})
 	cam, vp := front()
 
-	hit, ok := ix.Edge(cam, vp, 128, 85, 3, math.Inf(1), 0, nil)
+	hit, ok := ix.Edge(cam, vp, 128, 85, 3, math.Inf(1), 0, nil, nil)
 	require.True(t, ok)
 	a, b := segmentEnds(m, hit.Segment)
 	require.Equal(t, 0.0, a.Y)
@@ -55,9 +55,9 @@ func TestEdgePick(t *testing.T) {
 	require.InDelta(t, 64, hit.Depth, vtest.Bound(64, 32)) // the eye is 64 mm in front of y = 0
 	require.Equal(t, int(m.EdgeChain[hit.Segment]), hit.Chain)
 
-	_, ok = ix.Edge(cam, vp, 128, 64, 3, math.Inf(1), 0, nil)
+	_, ok = ix.Edge(cam, vp, 128, 64, 3, math.Inf(1), 0, nil, nil)
 	require.False(t, ok, "pixel (128, 64) is 20 px from the nearest edge")
-	_, ok = ix.Edge(cam, vp, 128, 87.5, 3, math.Inf(1), 0, nil)
+	_, ok = ix.Edge(cam, vp, 128, 87.5, 3, math.Inf(1), 0, nil, nil)
 	require.False(t, ok, "3.5 px is outside a 3 px tolerance")
 }
 
@@ -75,7 +75,7 @@ func TestEdgeHiddenBehindSurface(t *testing.T) {
 	x, y, _, ok := cam.ToPixel(mid, vp)
 	require.True(t, ok)
 
-	hit, ok := ix.Edge(cam, vp, x, y, 2, math.Inf(1), 0, nil)
+	hit, ok := ix.Edge(cam, vp, x, y, 2, math.Inf(1), 0, nil, nil)
 	require.True(t, ok)
 	a, b := segmentEnds(m, hit.Segment)
 	require.Equal(t, r3.Vec{X: 0, Y: 10, Z: 0}.Add(r3.Vec{X: 0, Y: 0, Z: 0}), minZ(a, b))
@@ -88,7 +88,7 @@ func TestEdgeHiddenBehindSurface(t *testing.T) {
 	_, _, forward, ok := cam.Basis()
 	require.True(t, ok)
 	depth := surface.Point.Sub(cam.Eye).Dot(forward)
-	_, ok = ix.Edge(cam, vp, x, y, 2, depth, 0.01, nil)
+	_, ok = ix.Edge(cam, vp, x, y, 2, depth, 0.01, nil, nil)
 	require.False(t, ok, "the back edge is hidden behind the box")
 }
 
@@ -111,10 +111,10 @@ func maxZ(a, b r3.Vec) r3.Vec {
 func TestEdgeRejectsBadInput(t *testing.T) {
 	ix := pick.NewIndex(prepared(t, "box"))
 	cam, vp := front()
-	_, ok := ix.Edge(cam, vp, math.NaN(), 85, 3, math.Inf(1), 0, nil)
+	_, ok := ix.Edge(cam, vp, math.NaN(), 85, 3, math.Inf(1), 0, nil, nil)
 	require.False(t, ok)
-	_, ok = ix.Edge(cam, scene.Viewport{Width: 0, Height: 0}, 128, 85, 3, math.Inf(1), 0, nil)
+	_, ok = ix.Edge(cam, scene.Viewport{Width: 0, Height: 0}, 128, 85, 3, math.Inf(1), 0, nil, nil)
 	require.False(t, ok)
-	_, ok = ix.Edge(cam, vp, 128, 85, 3, math.Inf(1), 0, func(int) bool { return false })
+	_, ok = ix.Edge(cam, vp, 128, 85, 3, math.Inf(1), 0, func(int) bool { return false }, nil)
 	require.False(t, ok)
 }

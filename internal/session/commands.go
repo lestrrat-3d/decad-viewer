@@ -36,6 +36,10 @@ var presetNames = map[string]scene.ViewPreset{
 //	remove-body <index>
 //	isolate <index>
 //	show-all
+//	section <on|off|toggle>
+//	section-axis <x|y|z>
+//	section-offset <mm>
+//	section-flip
 //	pickmode <auto|body|face|edge>
 //	clear-selection
 //	deselect <index in the selection list>
@@ -119,6 +123,10 @@ func (s *Session) Command(name, arg string) (string, error) {
 		s.Isolate(i)
 	case "show-all":
 		s.ShowAll()
+	case "section", "section-axis", "section-offset", "section-flip":
+		if err := s.sectionCommand(name, arg); err != nil {
+			return "", err
+		}
 	case "zoom":
 		key := map[string]string{"in": "+", "out": "-"}[arg]
 		if key == "" {
@@ -158,6 +166,7 @@ type State struct {
 	Display    string          `json:"display"`
 	Background string          `json:"background"`
 	Selection  []SelectionInfo `json:"selection"`
+	Section    SectionInfo     `json:"section"`
 }
 
 // State returns a snapshot of the session for the page.
@@ -165,7 +174,7 @@ func (s *Session) State() State {
 	st := State{
 		Bodies: make([]BodyInfo, 0, len(s.bodies)), Projection: "persp", PickMode: s.mode.String(),
 		Display: DisplayName(s.display), Background: HexColor(s.background),
-		Selection: make([]SelectionInfo, 0, len(s.selection)),
+		Selection: make([]SelectionInfo, 0, len(s.selection)), Section: s.sectionInfo(),
 	}
 	for _, sel := range s.selection {
 		st.Selection = append(st.Selection, SelectionInfo{

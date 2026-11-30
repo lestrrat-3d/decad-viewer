@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"math"
 	"slices"
+	"sync/atomic"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/meshprep"
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
@@ -127,7 +128,29 @@ type State struct {
 	// Overlay blends the call's colour over what is drawn, tests depth with
 	// less-or-equal and does not write depth.
 	Overlay bool
+	// CullFront discards front-facing triangles. It is for the stencil
+	// counting of section caps.
+	CullFront bool
+	// Stencil selects the stencil behaviour of a section cap call.
+	Stencil StencilMode
 }
+
+// StencilMode is how a call uses the stencil buffer.
+type StencilMode uint8
+
+const (
+	// StencilNone leaves the stencil buffer alone.
+	StencilNone StencilMode = iota
+	// StencilCountBack adds one for every back-facing fragment and draws no
+	// colour and no depth.
+	StencilCountBack
+	// StencilCountFront subtracts one for every front-facing fragment and
+	// draws no colour and no depth.
+	StencilCountFront
+	// StencilCap draws only where the stencil value is not zero, and resets
+	// the stencil value to zero there.
+	StencilCap
+)
 
 // Uniforms are the per-call shader inputs.
 type Uniforms struct {
@@ -149,6 +172,10 @@ type Uniforms struct {
 	// pixels; only ProgramThickLine reads them.
 	Viewport [2]float32
 	Width    float32
+	// Clip is the clip plane in the call's mesh coordinates: a fragment at
+	// position p is discarded when dot(Clip[0:3], p) is less than Clip[3]. The
+	// zero value discards nothing.
+	Clip [4]float32
 }
 
 // Call is one draw.
@@ -218,6 +245,8 @@ type Builder struct {
 	vertexBuffer []int
 	// wires holds each item's triangle edge lines, built on first use.
 	wires []*wire
+	// caps holds the cap quads of the last section plane.
+	caps atomic.Pointer[capSet]
 }
 
 // NewBuilder lays out the buffers and calls for items. Items with a nil Mesh
@@ -225,7 +254,7 @@ type Builder struct {
 func NewBuilder(items []Item) *Builder {
 	b := &Builder{
 		buffers: nil, surfaces: nil, edges: nil, items: slices.Clone(items), vertexBuffer: make([]int, len(items)),
-		wires: make([]*wire, len(items)),
+		wires: make([]*wire, len(items)), caps: atomic.Pointer[capSet]{},
 	}
 	for i := range b.wires {
 		b.wires[i] = new(wire)
@@ -285,6 +314,9 @@ func (b *Builder) BuildStyled(cam scene.Camera, vp scene.Viewport, style Style, 
 		c.Uniforms = uniforms(viewProj.Mul(model), view.Mul(model), c.Uniforms)
 		c.Uniforms.Viewport = [2]float32{float32(vp.Width), float32(vp.Height)}
 		c.Uniforms.Color = color
+		if style.Section != nil && c.State.Stencil != StencilCap {
+			c.Uniforms.Clip = style.Section.clipUniform(b.items[c.Item].Mesh.Origin)
+		}
 		list.Passes[pass].Calls = append(list.Passes[pass].Calls, c)
 	}
 	for _, c := range b.surfaces {
@@ -294,11 +326,32 @@ func (b *Builder) BuildStyled(cam scene.Camera, vp scene.Viewport, style Style, 
 		}
 		switch style.Display {
 		case DisplayShaded, DisplayShadedEdges:
+			if style.Section != nil && !b.items[c.Item].Sheet {
+				c.State.CullBack, c.State.TwoSided = false, true
+				c.Uniforms.BackColor = interiorColor(is.Color)
+			}
 			emit(0, c, is.Color)
 		case DisplayHiddenLine:
 			flat := flatSurface(c)
 			emit(0, flat, style.Background)
 		case DisplayWireframe:
+		}
+	}
+	if style.Section != nil && style.Display != DisplayWireframe {
+		quads := b.capQuads(*style.Section)
+		for _, c := range b.surfaces {
+			if !style.item(c.Item).Visible || b.items[c.Item].Sheet || len(quads[c.Item].Data) == 0 {
+				continue
+			}
+			if !appended {
+				grow()
+				appended = true
+			}
+			quad := len(list.Buffers)
+			list.Buffers = append(list.Buffers, quads[c.Item])
+			emit(0, countCall(c, StencilCountBack), c.Uniforms.Color)
+			emit(0, countCall(c, StencilCountFront), c.Uniforms.Color)
+			emit(0, capCall(c.Item, quad), CapColor)
 		}
 	}
 	for _, c := range b.edges {
@@ -359,7 +412,7 @@ func surfaceCall(item Item, index, vertexBuffer int) Call {
 	var c Call
 	c.State = State{
 		Program: ProgramSurface, CullBack: !item.Sheet, TwoSided: item.Sheet, DepthTest: true,
-		PolygonOffset: true, OffsetFactor: offsetFactor, OffsetUnits: offsetUnits, Overlay: false,
+		PolygonOffset: true, OffsetFactor: offsetFactor, OffsetUnits: offsetUnits, Overlay: false, CullFront: false, Stencil: StencilNone,
 	}
 	c.Mode = Triangles
 	c.Item = index
@@ -378,7 +431,7 @@ func edgeCall(item Item, index, vertexBuffer int) Call {
 	var c Call
 	c.State = State{
 		Program: ProgramLine, CullBack: false, TwoSided: false, DepthTest: true,
-		PolygonOffset: false, OffsetFactor: 0, OffsetUnits: 0, Overlay: false,
+		PolygonOffset: false, OffsetFactor: 0, OffsetUnits: 0, Overlay: false, CullFront: false, Stencil: StencilNone,
 	}
 	c.Mode = Lines
 	c.Item = index

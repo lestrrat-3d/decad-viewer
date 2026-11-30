@@ -144,6 +144,7 @@ expected values are worked by hand from the formula, so the test does not use th
 | Miss | ray outside all bounds → no hit | false positives |
 | Pick in placed body | hit point's `Body.DistanceToPoint` on the source body ≤ tessellation tolerance + bound | placement transform not applied |
 | Differential pick | accelerated vs brute force over 256 rays per fixture: same body, triangle and bit-equal hit parameter | acceleration structure bugs |
+| Clipped pick | a ray over the box with z <= 2.5 kept skips the clipped top and hits the bottom from behind (T = 64, back flag); BVH and brute force agree over 256 clipped rays per fixture | clipped surfaces picked; BVH disagreeing under a clip |
 | Tie-break | dyadic ray through a shared edge → lower triangle index | nondeterministic picks |
 | Edge pick | front view: pixel one row off the bottom front edge picks the front, not the coincident back, segment; a pixel beyond the tolerance picks nothing; the edge behind the body is hidden once the surface depth is given | wrong segment, tolerance ignored, edges picked through material |
 | Determinism | same scene twice → identical matrices | hidden state, map order |
@@ -173,6 +174,7 @@ cameras, and compute expected cameras by hand.
 | Fit selection | key `z` centres on the selected face's bounds centre; nothing selected fits the scene | fit ignoring the selection |
 | Add, remove | add keeps the first body, names and palette colours, unions the bounds exactly and keeps the selection; a failed add changes nothing; remove renumbers or drops selection items | replace instead of append; stale selection indices |
 | Visibility | over the overlap a click meets the nearer box, and the plate once the box is hidden; no call draws a hidden body; isolate and show-all restore | hidden bodies drawn or picked |
+| Section | commands set axis, offset (clamped), flip and on; the frame has 3 stencil calls only while on; the clip uniform flips sign with the flip; a click on the cap selects nothing, flipped it selects the kept top face | wrong plane; stale state; clicks through the cap |
 | Colour, background, display | commands set the uniforms and clear colour exactly; bad colours and modes are refused; key `m` visits the four modes in order | appearance not reaching the draw list |
 | `FuzzSessionInput` | see "Hostile input and fuzzing" | NaN, gimbal flip, division by zero in gestures |
 
@@ -209,6 +211,7 @@ Lands with `internal/drawlist`.
 | Pass order | surfaces with polygon offset, then edges with depth test on, then overlays | edges hidden by z-fighting or drawn through bodies |
 | Matrix upload | uniform equals the L2 camera × placement matrix converted to float32 in column-major order; translation at elements 12–14 | transposed matrices |
 | Overlays | a triangle overlay holds exactly the named triangles' indices over the item's vertex buffer, in blend state with a polygon offset toward the eye; a line overlay has 6 vertices of 7 floats per segment with the hand-worked side signs; empty or out-of-range lists give nil; two builds share the overlay's buffers by address | highlights over wrong triangles; thick-line quads inside out; re-upload every frame |
+| Section | plane keeping z <= 1.5: every clipped call has the hand-worked clip uniform (0, 0, -1, 1), a solid gets count-back, count-front and cap calls with the stated cull, stencil and depth state, a sheet only its clipped call; the cap quad lies exactly in the plane and covers the footprint; off, hidden, wireframe or a plane that misses the box give no stencil call; the quad is cached by plane | wrong side or amount clipped; missing or wrong cap calls; sheets capped |
 | Display modes | shaded: surfaces only; shaded-edges adds edges; wireframe: no surfaces, one depth-test-free line call in the body colour; hidden-line: flat background-coloured surfaces with depth and contrast-coloured edges, dark lines on a light background | modes drawing the wrong passes or states |
 | Wire buffer | box: 6 faces × (4 border edges + 1 diagonal) = 30 edges, 60 vertices, every segment a triangle edge; built once and shared by address | missing or doubled edges; rebuilt each frame |
 | Style | hidden items have no call in any pass, overlays included; colours go to the item named; the background is the clear colour; items past the style use the default | hidden bodies drawn; colours on the wrong body |
@@ -249,6 +252,7 @@ evaluated in the test.
 | Pointer through DOM | CDP mouse drag, wheel at device scale 1 and 2, touch pinch and key presses → `getView()` equals the hand-worked camera; key 5 renders the top face colour at the centre | events lost between DOM and session; CSS px vs framebuffer px |
 | Pick through DOM | CDP mouse click at a CSS point at device scale 1 and 2 → `lastPick()` has the hit point on the clicked face within one pixel, and the face pixel carries the selection tint while another face keeps its shading | CSS px vs framebuffer px errors; highlight not drawn |
 | Display modes | `display` command: shaded has no edge line pixel, shaded-edges has; wireframe shows no surface off the diagonals and a body-coloured line on the edge; hidden-line shows the clear colour on the surface and the contrast line; a body behind the box is drawn in wireframe only | modes not reaching the GPU |
+| Section cap | top view of the box cut at z = 2.5: footprint probes are the flat cap colour, probes just outside are the clear colour, uncut and flipped show the top face; the cavity cut shows cap on the wall and the floor in the void | cap missing or misplaced; stencil count ignoring the inner shell |
 | Body appearance | colour, hide and background commands change the probed pixels: red box top, the plate's palette colour behind the hidden box, a white corner | per-body state lost in the bridge |
 | Hover and edge highlight | cursor over a face → hover tint at that pixel, cursor off the canvas → the plain frame again; a selected edge draws the opaque selection colour on the background one pixel beside it | hover never drawn or never cleared; thick line not drawn |
 | Load failure | corrupt bytes → `load` rejects with L1's error text; a following `render()` still shows the previous scene; `panics()` = 0 | L1 errors lost in the JS bridge; a failed load clearing or corrupting the scene |

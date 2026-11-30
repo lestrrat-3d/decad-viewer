@@ -50,7 +50,7 @@ func (b *Builder) NewTriangleOverlay(item int, triangles []int, colour [4]float3
 	c := &o.call
 	c.State = State{
 		Program: ProgramLine, CullBack: false, TwoSided: false, DepthTest: true,
-		PolygonOffset: true, OffsetFactor: -1, OffsetUnits: -1, Overlay: true,
+		PolygonOffset: true, OffsetFactor: -1, OffsetUnits: -1, Overlay: true, CullFront: false, Stencil: StencilNone,
 	}
 	c.Mode = Triangles
 	c.Item = item
@@ -107,7 +107,7 @@ func (b *Builder) NewLineOverlay(item int, segments []int, colour [4]float32) *O
 	c := &o.call
 	c.State = State{
 		Program: ProgramThickLine, CullBack: false, TwoSided: false, DepthTest: true,
-		PolygonOffset: false, OffsetFactor: 0, OffsetUnits: 0, Overlay: true,
+		PolygonOffset: false, OffsetFactor: 0, OffsetUnits: 0, Overlay: true, CullFront: false, Stencil: StencilNone,
 	}
 	c.Mode = TriangleList
 	c.Item = item

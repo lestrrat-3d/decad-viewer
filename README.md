@@ -9,7 +9,7 @@ rendering or UI dependencies.
 ## Status
 
 The viewer loads binary body frames written by decad's `bodywire.Write`, and STEP files written by decad's
-`export.STEP`, and shows them in a browser with WebGL2. It shows several bodies with a colour and visibility each. It has no sections or measuring yet.
+`export.STEP`, and shows them in a browser with WebGL2. It shows several bodies with a colour and visibility each. It cuts sections with a capped cross-section (C toggles it). It has no measuring yet.
 
 Controls:
 

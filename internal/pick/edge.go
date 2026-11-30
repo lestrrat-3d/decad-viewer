@@ -37,8 +37,11 @@ const tieBandPx = 0.25
 // surface under the pixel along the view direction in mm, or +Inf when there is
 // none; an edge deeper than surfaceDepth+slack is hidden. Segments with an
 // endpoint on or behind the camera plane are skipped. Edges at nearly the same
-// pixel distance are ordered by depth.
-func (ix *Index) Edge(cam scene.Camera, vp scene.Viewport, x, y, tolPx, surfaceDepth, slack float64, f Filter) (EdgeHit, bool) {
+// pixel distance are ordered by depth. A segment with both ends on the cut-away
+// side of clip, which may be nil, is skipped.
+func (ix *Index) Edge(
+	cam scene.Camera, vp scene.Viewport, x, y, tolPx, surfaceDepth, slack float64, f Filter, clip *Clip,
+) (EdgeHit, bool) {
 	_, _, forward, ok := cam.Basis()
 	if !ok || !finite(x, y, tolPx, slack) || !(vp.Width >= 1) || !(vp.Height >= 1) {
 		return noEdge, false
@@ -64,6 +67,9 @@ func (ix *Index) Edge(cam scene.Camera, vp scene.Viewport, x, y, tolPx, surfaceD
 			}
 			a := worldPoint(b.mesh.Origin, seg[6*k:6*k+3])
 			c := worldPoint(b.mesh.Origin, seg[6*k+3:6*k+6])
+			if clip != nil && !clip.Keeps(a) && !clip.Keeps(c) {
+				continue
+			}
 			pt := a.Add(c.Sub(a).Scale(s))
 			depth := pt.Sub(cam.Eye).Dot(forward)
 			if depth > surfaceDepth+slack {

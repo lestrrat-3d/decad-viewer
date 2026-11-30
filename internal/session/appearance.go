@@ -103,6 +103,7 @@ func (s *Session) Remove(i int) {
 	s.rebuild()
 	if len(s.bodies) > 0 {
 		s.sc.Bounds = s.allBounds()
+		s.section.fit(s.allBounds())
 		s.sc.SetCamera(s.sc.Camera)
 	}
 }

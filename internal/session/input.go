@@ -297,6 +297,7 @@ var keyPresets = map[string]scene.ViewPreset{
 //
 //	1 to 7      front, back, left, right, top, bottom, iso
 //	f, Home     fit the whole scene
+//	c           toggle the section
 //	m           cycle the display mode
 //	z           fit the selection, or the scene when nothing is selected
 //	Escape      clear the selection
@@ -315,6 +316,8 @@ func (s *Session) Key(ev KeyEvent) bool {
 	switch ev.Key {
 	case "f", "F", "Home":
 		s.sc.Fit(s.vp.Aspect())
+	case "c", "C":
+		s.SetSection(!s.section.on)
 	case "m", "M":
 		s.CycleDisplay()
 	case "z", "Z":

@@ -19,9 +19,12 @@ in vec3 aPos;
 in vec3 aNormal;
 uniform mat4 uMVP;
 uniform mat3 uNormal;
+uniform vec4 uClip;
 out vec3 vNormal;
+out float vClip;
 void main() {
 	vNormal = uNormal * aNormal;
+	vClip = dot(uClip.xyz, aPos) - uClip.w;
 	gl_Position = uMVP * vec4(aPos, 1.0);
 }
 `
@@ -29,6 +32,7 @@ void main() {
 const surfaceFragmentSource = `#version 300 es
 precision highp float;
 in vec3 vNormal;
+in float vClip;
 uniform vec3 uLight;
 uniform vec4 uColor;
 uniform vec4 uBackColor;
@@ -37,6 +41,9 @@ uniform float uDiffuse;
 uniform bool uTwoSided;
 out vec4 outColor;
 void main() {
+	if (vClip < 0.0) {
+		discard;
+	}
 	vec3 n = normalize(vNormal);
 	vec4 base = uColor;
 	if (uTwoSided && !gl_FrontFacing) {
@@ -51,16 +58,23 @@ void main() {
 const lineVertexSource = `#version 300 es
 in vec3 aPos;
 uniform mat4 uMVP;
+uniform vec4 uClip;
+out float vClip;
 void main() {
+	vClip = dot(uClip.xyz, aPos) - uClip.w;
 	gl_Position = uMVP * vec4(aPos, 1.0);
 }
 `
 
 const lineFragmentSource = `#version 300 es
 precision highp float;
+in float vClip;
 uniform vec4 uColor;
 out vec4 outColor;
 void main() {
+	if (vClip < 0.0) {
+		discard;
+	}
 	outColor = uColor;
 }
 `
@@ -75,7 +89,10 @@ in float aSide;
 uniform mat4 uMVP;
 uniform vec2 uViewport;
 uniform float uWidth;
+uniform vec4 uClip;
+out float vClip;
 void main() {
+	vClip = dot(uClip.xyz, aPos) - uClip.w;
 	vec4 p = uMVP * vec4(aPos, 1.0);
 	vec4 q = uMVP * vec4(aOther, 1.0);
 	if (p.w <= 0.0 || q.w <= 0.0) {
@@ -126,6 +143,7 @@ func New(canvas js.Value, preserveDrawingBuffer bool) (*Renderer, error) {
 	attrs := js.Global().Get("Object").New()
 	attrs.Set("preserveDrawingBuffer", preserveDrawingBuffer)
 	attrs.Set("antialias", false)
+	attrs.Set("stencil", true)
 	gl := canvas.Call("getContext", "webgl2", attrs)
 	if gl.IsNull() || gl.IsUndefined() {
 		return nil, fmt.Errorf("webgl: WebGL2 is not available")
@@ -136,13 +154,13 @@ func New(canvas js.Value, preserveDrawingBuffer bool) (*Renderer, error) {
 	r.buffers = map[*byte]js.Value{}
 	var err error
 	if r.surface, err = r.link(surfaceVertexSource, surfaceFragmentSource,
-		[]string{"uMVP", "uNormal", "uLight", "uColor", "uBackColor", "uAmbient", "uDiffuse", "uTwoSided"}); err != nil {
+		[]string{"uMVP", "uNormal", "uLight", "uColor", "uBackColor", "uAmbient", "uDiffuse", "uTwoSided", "uClip"}); err != nil {
 		return nil, err
 	}
-	if r.line, err = r.link(lineVertexSource, lineFragmentSource, []string{"uMVP", "uColor"}); err != nil {
+	if r.line, err = r.link(lineVertexSource, lineFragmentSource, []string{"uMVP", "uColor", "uClip"}); err != nil {
 		return nil, err
 	}
-	if r.thick, err = r.link(thickVertexSource, lineFragmentSource, []string{"uMVP", "uColor", "uViewport", "uWidth"}); err != nil {
+	if r.thick, err = r.link(thickVertexSource, lineFragmentSource, []string{"uMVP", "uColor", "uViewport", "uWidth", "uClip"}); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -210,8 +228,10 @@ func (r *Renderer) Draw(list drawlist.DrawList) error {
 	gl.Call("viewport", 0, 0, w, h)
 	gl.Call("clearColor", list.ClearColor[0], list.ClearColor[1], list.ClearColor[2], list.ClearColor[3])
 	gl.Call("clearDepth", 1)
+	gl.Call("clearStencil", 0)
 	gl.Call("depthMask", true)
-	gl.Call("clear", gl.Get("COLOR_BUFFER_BIT").Int()|gl.Get("DEPTH_BUFFER_BIT").Int())
+	gl.Call("colorMask", true, true, true, true)
+	gl.Call("clear", gl.Get("COLOR_BUFFER_BIT").Int()|gl.Get("DEPTH_BUFFER_BIT").Int()|gl.Get("STENCIL_BUFFER_BIT").Int())
 
 	handles := r.sync(list.Buffers)
 	for _, pass := range list.Passes {
@@ -277,6 +297,7 @@ func (r *Renderer) drawCall(handles []js.Value, c drawlist.Call) {
 	u := c.Uniforms
 	gl.Call("uniformMatrix4fv", p.loc["uMVP"], false, float32Array(u.MVP[:]))
 	gl.Call("uniform4fv", p.loc["uColor"], float32Array(u.Color[:]))
+	gl.Call("uniform4fv", p.loc["uClip"], float32Array(u.Clip[:]))
 	if c.State.Program == drawlist.ProgramThickLine {
 		gl.Call("uniform2fv", p.loc["uViewport"], float32Array(u.Viewport[:]))
 		gl.Call("uniform1f", p.loc["uWidth"], u.Width)
@@ -332,7 +353,7 @@ func (r *Renderer) setState(s drawlist.State) {
 		gl.Call("disable", gl.Get(capability))
 	}
 	toggle("DEPTH_TEST", s.DepthTest)
-	toggle("CULL_FACE", s.CullBack)
+	toggle("CULL_FACE", s.CullBack || s.CullFront)
 	toggle("POLYGON_OFFSET_FILL", s.PolygonOffset)
 	toggle("BLEND", s.Overlay)
 	if s.Overlay {
@@ -341,12 +362,41 @@ func (r *Renderer) setState(s drawlist.State) {
 	} else {
 		gl.Call("depthFunc", gl.Get("LESS"))
 	}
-	gl.Call("depthMask", !s.Overlay)
+	counting := s.Stencil == drawlist.StencilCountBack || s.Stencil == drawlist.StencilCountFront
+	gl.Call("depthMask", !s.Overlay && !counting)
 	if s.CullBack {
 		gl.Call("cullFace", gl.Get("BACK"))
 	}
+	if s.CullFront {
+		gl.Call("cullFace", gl.Get("FRONT"))
+	}
+	r.setStencil(s.Stencil)
 	if s.PolygonOffset {
 		gl.Call("polygonOffset", s.OffsetFactor, s.OffsetUnits)
+	}
+}
+
+// setStencil sets the stencil test and the colour mask for a stencil mode.
+func (r *Renderer) setStencil(m drawlist.StencilMode) {
+	gl := r.gl
+	colour := m != drawlist.StencilCountBack && m != drawlist.StencilCountFront
+	gl.Call("colorMask", colour, colour, colour, colour)
+	if m == drawlist.StencilNone {
+		gl.Call("disable", gl.Get("STENCIL_TEST"))
+		return
+	}
+	gl.Call("enable", gl.Get("STENCIL_TEST"))
+	switch m {
+	case drawlist.StencilCountBack:
+		gl.Call("stencilFunc", gl.Get("ALWAYS"), 0, 0xff)
+		gl.Call("stencilOp", gl.Get("KEEP"), gl.Get("KEEP"), gl.Get("INCR_WRAP"))
+	case drawlist.StencilCountFront:
+		gl.Call("stencilFunc", gl.Get("ALWAYS"), 0, 0xff)
+		gl.Call("stencilOp", gl.Get("KEEP"), gl.Get("KEEP"), gl.Get("DECR_WRAP"))
+	case drawlist.StencilCap:
+		gl.Call("stencilFunc", gl.Get("NOTEQUAL"), 0, 0xff)
+		gl.Call("stencilOp", gl.Get("KEEP"), gl.Get("ZERO"), gl.Get("ZERO"))
+	case drawlist.StencilNone:
 	}
 }
 

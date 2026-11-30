@@ -14,7 +14,7 @@ import (
 )
 
 // noHit is the zero Hit returned with a false flag.
-var noHit = Hit{Body: 0, Triangle: 0, Face: 0, T: 0, Point: r3.Vec{X: 0, Y: 0, Z: 0}}
+var noHit = Hit{Body: 0, Triangle: 0, Face: 0, Back: false, T: 0, Point: r3.Vec{X: 0, Y: 0, Z: 0}}
 
 // Hit is the nearest surface a ray meets.
 type Hit struct {
@@ -25,6 +25,9 @@ type Hit struct {
 	Triangle int
 	// Face is the mesh face id of the triangle.
 	Face int
+	// Back is true when the ray meets the triangle from behind, that is from
+	// its inner side for a solid wound counter-clockwise from outside.
+	Back bool
 	// T is the distance along the ray in mm.
 	T float64
 	// Point is the hit point in world coordinates.
@@ -172,21 +175,44 @@ func (c candidate) better(t float64, tri int) bool {
 // as a unit vector. A ray with a non-finite origin or direction, a zero
 // direction, or an origin beyond 1e9 mm hits nothing.
 func (ix *Index) Ray(r scene.Ray, f Filter) (Hit, bool) {
-	return ix.cast(r, f, false)
+	return ix.cast(r, f, nil, false)
+}
+
+// Clip is a clip plane: points p with dot(Normal, p) >= D are kept, the rest
+// are cut away and cannot be hit. Normal is a unit vector.
+type Clip struct {
+	Normal r3.Vec
+	D      float64
+}
+
+// Keeps reports whether the point is on the kept side of the plane.
+func (c Clip) Keeps(p r3.Vec) bool { return c.Normal.Dot(p) >= c.D }
+
+// RayClip is Ray against the part of the bodies that clip keeps. A nil clip
+// keeps everything. A triangle hit on the cut-away side does not count, and
+// the ray goes on to the next surface behind it.
+func (ix *Index) RayClip(r scene.Ray, f Filter, clip *Clip) (Hit, bool) {
+	return ix.cast(r, f, clip, false)
 }
 
 // RayBrute is Ray without the BVH: it tests every triangle. It exists to
 // check the BVH.
 func (ix *Index) RayBrute(r scene.Ray, f Filter) (Hit, bool) {
-	return ix.cast(r, f, true)
+	return ix.cast(r, f, nil, true)
 }
 
-func (ix *Index) cast(r scene.Ray, f Filter, brute bool) (Hit, bool) {
+// RayBruteClip is RayClip without the BVH.
+func (ix *Index) RayBruteClip(r scene.Ray, f Filter, clip *Clip) (Hit, bool) {
+	return ix.cast(r, f, clip, true)
+}
+
+func (ix *Index) cast(r scene.Ray, f Filter, clip *Clip, brute bool) (Hit, bool) {
 	dir, ok := usableRay(r)
 	if !ok {
 		return noHit, false
 	}
 	r.Dir = dir
+	accept := func(t float64) bool { return clip == nil || clip.Keeps(r.At(t)) }
 	var best Hit
 	found := false
 	for i, b := range ix.bodies {
@@ -198,12 +224,12 @@ func (ix *Index) cast(r scene.Ray, f Filter, brute bool) (Hit, bool) {
 		var c candidate
 		if brute {
 			for t := range len(b.tris) / 9 {
-				if tt, ok := hitTriangle(o, r.Dir, b.tris[9*t:9*t+9]); ok && c.better(tt, t) {
+				if tt, ok := hitTriangle(o, r.Dir, b.tris[9*t:9*t+9]); ok && accept(tt) && c.better(tt, t) {
 					c = candidate{t: tt, tri: t, ok: true}
 				}
 			}
 		} else if len(b.nodes) > 0 {
-			b.walk(0, o, r.Dir, &c)
+			b.walk(0, o, r.Dir, accept, &c)
 		}
 		if !c.ok || (found && c.t >= best.T) {
 			continue
@@ -212,10 +238,19 @@ func (ix *Index) cast(r scene.Ray, f Filter, brute bool) (Hit, bool) {
 		if c.tri < len(b.mesh.TriFace) {
 			face = int(b.mesh.TriFace[c.tri])
 		}
-		best = Hit{Body: i, Triangle: c.tri, Face: face, T: c.t, Point: r.At(c.t)}
+		best = Hit{Body: i, Triangle: c.tri, Face: face, Back: b.back(c.tri, r.Dir), T: c.t, Point: r.At(c.t)}
 		found = true
 	}
 	return best, found
+}
+
+// back reports whether the direction d meets triangle t from behind: it points
+// along the triangle's counter-clockwise normal.
+func (b *body) back(t int, d r3.Vec) bool {
+	tri := b.tris[9*t : 9*t+9]
+	e1 := r3.Vec{X: tri[3] - tri[0], Y: tri[4] - tri[1], Z: tri[5] - tri[2]}
+	e2 := r3.Vec{X: tri[6] - tri[0], Y: tri[7] - tri[1], Z: tri[8] - tri[2]}
+	return e1.Cross(e2).Dot(d) > 0
 }
 
 // maxCoordMM is the largest ray origin coordinate picking accepts: far beyond
@@ -234,7 +269,7 @@ func usableRay(r scene.Ray) (r3.Vec, bool) {
 }
 
 // walk visits the nodes the ray enters before the best distance so far.
-func (b *body) walk(at int, o, d r3.Vec, c *candidate) {
+func (b *body) walk(at int, o, d r3.Vec, accept func(float64) bool, c *candidate) {
 	n := &b.nodes[at]
 	tEnter, ok := hitBox(o, d, n.lo, n.hi)
 	if !ok || (c.ok && tEnter > c.t+boxSlack*(1+math.Abs(c.t))) {
@@ -242,14 +277,14 @@ func (b *body) walk(at int, o, d r3.Vec, c *candidate) {
 	}
 	if n.count > 0 {
 		for _, t := range b.order[n.first : n.first+n.count] {
-			if tt, ok := hitTriangle(o, d, b.tris[9*int(t):9*int(t)+9]); ok && c.better(tt, int(t)) {
+			if tt, ok := hitTriangle(o, d, b.tris[9*int(t):9*int(t)+9]); ok && accept(tt) && c.better(tt, int(t)) {
 				*c = candidate{t: tt, tri: int(t), ok: true}
 			}
 		}
 		return
 	}
-	b.walk(int(n.left), o, d, c)
-	b.walk(int(n.left)+1, o, d, c)
+	b.walk(int(n.left), o, d, accept, c)
+	b.walk(int(n.left)+1, o, d, accept, c)
 }
 
 // boxSlack widens boxes, and the distances compared against them, by a relative
