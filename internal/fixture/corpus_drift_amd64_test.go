@@ -59,9 +59,11 @@ func TestCorpusMatchesProducer(t *testing.T) {
 		want[f.Path] = f.SHA256
 	}
 	for _, name := range fixture.Names() {
-		p := "current/" + name + ".step"
-		require.Equal(t, want[p], sum(fixture.STEP(t, name)),
-			"producer bytes for %s differ from the corpus; regenerate with -update", name)
+		for _, format := range corpusFormats {
+			p := "current/" + name + "." + format
+			require.Equal(t, want[p], sum(producerBytes(t, name, format)),
+				"producer bytes for %s differ from the corpus; regenerate with -update", p)
+		}
 	}
 }
 
@@ -92,35 +94,47 @@ func updateCorpus(t *testing.T) {
 	}
 
 	for _, name := range fixture.Names() {
-		data := fixture.STEP(t, name)
 		body := fixture.Build(t, name)
 		box, err := body.Bounds()
 		require.NoError(t, err)
-		rel := "current/" + name + ".step"
-		entry := fixture.ManifestFile{
-			Path: rel, Fixture: name, Format: "step", SHA256: sum(data),
-			Min: box.Min, Max: box.Max, Sheet: body.Kind() == decad.BodySheet,
-		}
-
-		if prev, ok := oldByPath[rel]; ok && prev.SHA256 != entry.SHA256 {
-			if _, kept := hasCompat[name+".step"]; !kept {
-				moved := "compat/" + old.Decad + "/" + name + ".step"
-				prevBytes, err := os.ReadFile(filepath.Join(corpusDir, rel))
-				require.NoError(t, err)
-				require.Equal(t, prev.SHA256, sum(prevBytes), "old %s does not match its manifest entry", rel)
-				writeCorpusFile(t, moved, prevBytes)
-				prev.Path = moved
-				m.Files = append(m.Files, prev)
+		for _, format := range corpusFormats {
+			data := producerBytes(t, name, format)
+			rel := "current/" + name + "." + format
+			entry := fixture.ManifestFile{
+				Path: rel, Fixture: name, Format: format, SHA256: sum(data),
+				Min: box.Min, Max: box.Max, Sheet: body.Kind() == decad.BodySheet,
 			}
+
+			if prev, ok := oldByPath[rel]; ok && prev.SHA256 != entry.SHA256 {
+				if _, kept := hasCompat[name+"."+format]; !kept {
+					moved := "compat/" + old.Decad + "/" + name + "." + format
+					prevBytes, err := os.ReadFile(filepath.Join(corpusDir, rel))
+					require.NoError(t, err)
+					require.Equal(t, prev.SHA256, sum(prevBytes), "old %s does not match its manifest entry", rel)
+					writeCorpusFile(t, moved, prevBytes)
+					prev.Path = moved
+					m.Files = append(m.Files, prev)
+				}
+			}
+			writeCorpusFile(t, rel, data)
+			m.Files = append(m.Files, entry)
 		}
-		writeCorpusFile(t, rel, data)
-		m.Files = append(m.Files, entry)
 	}
 
 	slices.SortFunc(m.Files, func(a, b fixture.ManifestFile) int { return strings.Compare(a.Path, b.Path) })
 	out, err := json.MarshalIndent(m, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(corpusDir, fixture.ManifestName), append(out, '\n'), 0o644))
+}
+
+// producerBytes returns the bytes decad writes for a fixture in a corpus
+// format.
+func producerBytes(t *testing.T, name, format string) []byte {
+	t.Helper()
+	if format == "dcs" {
+		return fixture.Wire(t, name)
+	}
+	return fixture.STEP(t, name)
 }
 
 func writeCorpusFile(t *testing.T, rel string, data []byte) {

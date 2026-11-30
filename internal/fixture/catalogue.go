@@ -25,6 +25,7 @@ var catalogue = []entry{
 	{"cylinder-rotated", buildCylinderRotated},
 	{"cavity", buildCavity},
 	{"cone", buildCone},
+	{"sheet-open", buildSheetOpen},
 }
 
 // The rotated cylinder is turned about an axis that is parallel to no world
@@ -144,5 +145,28 @@ func buildCone(t testing.TB) *decad.Body {
 		decad.SketchLine{Start: decad.Point2{U: 0, V: 0}, End: decad.Point2{U: 0, V: 15}},
 		decad.FullRevolution{}).Do(t.Context())
 	require.NoError(t, err)
+	return body
+}
+
+// buildSheetOpen extrudes an open two-line chain 5 mm along the sketch normal.
+// The result is a sheet of two perpendicular planar walls: 20 mm along X, then
+// 10 mm along Y.
+func buildSheetOpen(t testing.TB) *decad.Body {
+	s := newSketch(t)
+	a, b, c := s.CreatePoint(0, 0), s.CreatePoint(20, 0), s.CreatePoint(20, 10)
+	for _, p := range []*sketch.Point{a, b, c} {
+		s.Fix(p)
+	}
+	s.CreateLine(a, b)
+	s.CreateLine(b, c)
+	_, err := s.Solve(t.Context())
+	require.NoError(t, err)
+	chains := s.Chains()
+	require.Len(t, chains, 1)
+
+	body, err := decad.Extrude(decad.New(), s, chains[0],
+		decad.Distance{D: mm(5), Dir: decad.Along}).Do(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, decad.BodySheet, body.Kind())
 	return body
 }

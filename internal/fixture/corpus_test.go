@@ -24,6 +24,10 @@ var update = flag.Bool("update", false, "rewrite internal/fixture/testdata/corpu
 // readSTEPChordMM is the chord at which decad.ReadSTEP samples curves.
 const readSTEPChordMM = 0.01
 
+// corpusFormats lists the corpus file formats: the STEP writer's output and
+// the binary body interchange.
+var corpusFormats = []string{"step", "dcs"}
+
 const decadModule = "github.com/lestrrat-3d/decad"
 
 // goMod holds what the corpus manifest must agree with in go.mod.
@@ -89,7 +93,7 @@ func TestCorpusManifest(t *testing.T) {
 		_, dup := listed[f.Path]
 		require.False(t, dup, "duplicate manifest entry %s", f.Path)
 		listed[f.Path] = struct{}{}
-		require.Equal(t, "step", f.Format)
+		require.Contains(t, corpusFormats, f.Format)
 
 		data, err := fs.ReadFile(corpus, f.Path)
 		require.NoError(t, err, "manifest lists a missing file")
@@ -98,7 +102,7 @@ func TestCorpusManifest(t *testing.T) {
 		base := f.Fixture + "." + f.Format
 		switch {
 		case f.Path == "current/"+base:
-			current[f.Fixture] = struct{}{}
+			current[f.Fixture+"."+f.Format] = struct{}{}
 		case strings.HasPrefix(f.Path, "compat/") && path.Base(f.Path) == base && path.Dir(path.Dir(f.Path)) == "compat":
 			_, dup := compat[f.Fixture+"."+f.Format]
 			require.False(t, dup, "more than one compat file for %s", base)
@@ -109,8 +113,10 @@ func TestCorpusManifest(t *testing.T) {
 	}
 
 	for _, name := range fixture.Names() {
-		_, ok := current[name]
-		require.True(t, ok, "no current file for fixture %s", name)
+		for _, format := range corpusFormats {
+			_, ok := current[name+"."+format]
+			require.True(t, ok, "no current %s file for fixture %s", format, name)
+		}
 	}
 
 	err = fs.WalkDir(corpus, ".", func(p string, d fs.DirEntry, err error) error {
@@ -124,7 +130,7 @@ func TestCorpusManifest(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestCorpusDecodes catches files from the current or an older decad that no
+// TestCorpusDecodes catches STEP files from the current or an older decad that no
 // longer decode, decode to the wrong place, or come back with a sheet flag the
 // manifest does not record. Bounds from the manifest come from the source body
 // at generation time, so the mesh must land on them within the chord.
@@ -135,6 +141,10 @@ func TestCorpusDecodes(t *testing.T) {
 	require.NotEmpty(t, m.Files)
 
 	for _, f := range m.Files {
+		// The binary frames are decoded by internal/load's corpus test.
+		if f.Format != "step" {
+			continue
+		}
 		t.Run(f.Path, func(t *testing.T) {
 			data, err := fs.ReadFile(corpus, f.Path)
 			require.NoError(t, err)

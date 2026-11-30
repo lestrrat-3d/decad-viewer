@@ -49,7 +49,7 @@ type ManifestFile struct {
 	Path string `json:"path"`
 	// Fixture is the catalogue name the file was produced from.
 	Fixture string `json:"fixture"`
-	// Format is "step".
+	// Format is "step" or "dcs".
 	Format string `json:"format"`
 	// SHA256 is the lower-case hex digest of the file's bytes.
 	SHA256 string `json:"sha256"`
