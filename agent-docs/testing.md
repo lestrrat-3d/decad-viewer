@@ -314,8 +314,17 @@ no device in CI.
 | Axes | hand-written bytes: `01 00 ff ff 5e 01` is (1, -1, 350); `00 80 ff 7f 00 01` is (-32768, 32767, 256) | byte order, sign, axis order |
 | Buttons | `05 80` is bits 0, 2 and 15; bytes past the eighth are ignored | bit order or width |
 | Refusals | 5-byte axis report, empty button report: `ErrShort`; id 9: `ErrUnknown` | short or unknown reports read as zeros |
+| Motion axes | full deflection of each axis for 1/16 s gives the hand-worked pan, zoom and orbit of the documented rates, in the documented direction; beyond full scale is full scale; tilt and twist add and cap | wrong axis, sign or rate |
+| Sensitivity, step | sensitivity 2 doubles; a frame time over `MaxStep` counts as `MaxStep`; zero, negative and NaN give no motion | unbounded or invalid frame times |
+| Dead zone | 87 of 350 is inside a 0.25 zone and moves nothing; full scale moves fully; 89 is the stretched value | jump at the zone edge; motion inside it |
+| Locks, invert | each of pan, orbit and zoom off silences exactly its axes; dominant keeps the first strongest axis; invert flips only its axis; disabled or reset gives no motion | a lock that leaks; invert on the wrong axis |
+| Button edges and map | a held button reports once, a release nothing, two bytes name buttons 1 and 9; unknown actions and buttons outside 0 to 63 are refused | repeated or lost presses |
+| Settings | a configured navigator saves and loads to equal state and equal text; 16 broken texts are `ErrSettings` and change nothing | half-applied settings |
+| `FuzzNavigator`, `FuzzLoadSettings` | see "Hostile input and fuzzing" | NaN or unbounded motion; crafted settings |
+| Navigate (session) | on the top-down ortho camera a pan of 1/4 view height moves the target 4 mm; one octave in halves the half height; an orbit step equals the drag of the same angle; zero motion returns false; NaN, infinity and 1e300 keep the camera finite | wrong direction or scale; non-finite camera |
 | Model table | the Pro Wireless receiver is `0x256f:0xc632` with 15 buttons; the same product id under the other vendor is absent | lost or confused entries |
 | `FuzzDecode` | see "Hostile input and fuzzing" | panics, wrong kinds |
+| Navigation through the page | with the fake device: a full push right moves the target toward -X and stops with a zero report; a push away zooms in; Pan off or navigation off leaves the target; button 1 shows the iso view; an assigned button 5 shows the front view; settings reach local storage | reports not reaching the camera; locks ignored; buttons not running |
 | Block through the page | `_e2e` replaces `navigator.hid` with a fake device: Connect, reports and their decoded log lines, the summary per id, the descriptor, the no-data hint and its removal, denied, cancelled, disconnect and unplug states | block not following the device |
 
 ## Page contract
@@ -455,8 +464,10 @@ Fuzz targets:
 | `FuzzLoadSTEP` | `internal/load` | bytes; seeds = every `.step` in the corpus | same, with triangle limit via `decad.WithMaxMeshTriangles` | STEP parser panics, recursion |
 | `FuzzMeshPrep` | `internal/meshprep` | bytes → vertex and index arrays → `decad.NewMeshBody`; refusal ends the case | no panic; output invariants | prep panics on degenerate meshes |
 | `FuzzCameraEvents` | `internal/scene` | bytes → event sequence | camera finite; basis orthonormal within `vtest.Bound` | NaN propagation, gimbal flips |
-| `FuzzSessionInput` | `internal/session` | bytes → pointer, wheel and key events on both projections | camera finite; basis orthonormal within `vtest.Bound` for the sequence length | NaN propagation, gimbal flips, gesture state corruption |
+| `FuzzSessionInput` | `internal/session` | bytes → pointer, wheel and key events on both projections, and `Navigate` steps | camera finite; basis orthonormal within `vtest.Bound` for the sequence length | NaN propagation, gimbal flips, gesture state corruption |
 | `FuzzDecode` | `internal/spacemouse` | report id and bytes | no panic; an error is `ErrShort` or `ErrUnknown` with a `KindUnknown` report; a result has the kind of its report id and a description | panics or a wrong kind on odd reports |
+| `FuzzNavigator` | `internal/spacemouse` | report, dead zone, sensitivity, flags | motion finite and within the rates times the capped step | NaN or unbounded motion |
+| `FuzzLoadSettings` | `internal/spacemouse` | settings text | `ErrSettings` with state unchanged, or a configuration in range that saves and loads to the same text | crafted settings |
 | `FuzzRestoreView` | `internal/session` | bytes → `RestoreView` on a two-body session | no panic; the camera is finite with a basis; a frame draws and the view saves | crafted saved views |
 | `FuzzPick` | `internal/pick` | ray floats incl. NaN/Inf | no panic; BVH and brute force agree; any hit parameter finite and ≥ 0 | NaN hits |
 

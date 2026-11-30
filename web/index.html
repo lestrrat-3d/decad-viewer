@@ -416,6 +416,26 @@
           <button id="sm-copy" title="Copy the diagnostics as text">Copy diagnostics</button>
         </div>
         <div id="sm-state" data-state="idle" role="status">Not connected.</div>
+        <details id="sm-settings" open>
+          <summary>Navigation</summary>
+          <div class="row"><label><input id="sm-enabled" type="checkbox" checked> Move the camera and run buttons</label></div>
+          <div class="row"><label for="sm-sens" class="label">Sensitivity</label>
+            <input id="sm-sens" type="range" min="0.05" max="5" step="0.05" value="1"><span id="sm-sens-value" class="num"></span></div>
+          <div class="row"><label for="sm-dead" class="label">Dead zone</label>
+            <input id="sm-dead" type="range" min="0" max="0.9" step="0.01" value="0.1"><span id="sm-dead-value" class="num"></span></div>
+          <div class="row"><span class="label">Axes</span>
+            <label><input id="sm-pan" type="checkbox" checked> Pan</label>
+            <label><input id="sm-orbit" type="checkbox" checked> Orbit</label>
+            <label><input id="sm-zoom" type="checkbox" checked> Zoom</label></div>
+          <div class="row"><label><input id="sm-dominant" type="checkbox"> One axis at a time</label></div>
+          <div class="row" id="sm-invert"><span class="label">Invert</span></div>
+          <div id="sm-buttons"></div>
+          <div class="row">
+            <select id="sm-action" aria-label="Button action"></select>
+            <button id="sm-learn" aria-pressed="false" title="Then press the device button to assign">Assign a button</button>
+          </div>
+          <div class="row"><button id="sm-reset-settings">Reset settings</button></div>
+        </details>
         <div id="sm-hint" hidden></div>
         <div id="sm-devices"></div>
         <div id="sm-summary" class="empty"></div>
@@ -865,7 +885,8 @@ start().catch((e) => say(String(e), true));
       setState("connected", "Connected: receiving data.");
     }
     const go = goApi();
-    const decoded = go ? go.describe(ev.reportId, data) : "decoder not loaded";
+    const decoded = go ? go.report(ev.reportId, data) : "decoder not loaded";
+    if (sm.learning && !go.learning()) endLearn();
     const t = ((performance.now() - sm.opened) / 1000).toFixed(3);
     sm.lines.push("+" + t + "s id=" + ev.reportId + " len=" + data.length + " " + hex(data) + "  " + decoded);
     if (sm.lines.length > LOG_LINES) sm.lines.shift();
@@ -873,6 +894,7 @@ start().catch((e) => say(String(e), true));
   }
 
   function detach() {
+    if (goApi()) goApi().reset();
     if (sm.device) sm.device.removeEventListener("inputreport", onReport);
     clearTimeout(sm.noData);
     sm.device = null;
@@ -982,7 +1004,149 @@ start().catch((e) => say(String(e), true));
     });
   }
 
+  // ---- Navigation settings. Go owns them; the controls read and write its JSON text.
+  const AXES = ["Tx", "Ty", "Tz", "Rx", "Ry", "Rz"];
+  const STORE = "decad-viewer.spacemouse";
+  let cur = null;
+
+  function stored() {
+    try { return localStorage.getItem(STORE); } catch (e) { return null; }
+  }
+
+  function save(text) {
+    try { localStorage.setItem(STORE, text); } catch (e) { /* storage blocked: settings last for the visit */ }
+  }
+
+  // push sends the current settings to Go, which refuses bad ones, and keeps
+  // what Go accepted in local storage. It returns the error text, or "".
+  function push() {
+    const go = goApi();
+    if (!go) return "decoder not loaded";
+    const err = go.setSettings(JSON.stringify(cur));
+    if (err) {
+      setHint("Settings refused: " + err);
+      cur = JSON.parse(go.settings());
+      showSettings();
+      return err;
+    }
+    save(go.settings());
+    return "";
+  }
+
+  function showSettings() {
+    q("sm-enabled").checked = cur.enabled;
+    q("sm-sens").value = cur.sensitivity;
+    q("sm-sens-value").textContent = "×" + cur.sensitivity;
+    q("sm-dead").value = cur.deadZone;
+    q("sm-dead-value").textContent = Math.round(cur.deadZone * 100) + "%";
+    q("sm-pan").checked = cur.pan;
+    q("sm-orbit").checked = cur.orbit;
+    q("sm-zoom").checked = cur.zoom;
+    q("sm-dominant").checked = cur.dominant;
+    AXES.forEach((a, i) => { q("sm-inv-" + a).checked = cur.invert[i]; });
+    const host = q("sm-buttons");
+    const entries = Object.entries(cur.buttons).sort((a, b) => Number(a[0]) - Number(b[0]));
+    if (entries.length === 0) {
+      host.replaceChildren(Object.assign(document.createElement("div"), { className: "empty", textContent: "No buttons assigned." }));
+      return;
+    }
+    host.replaceChildren(...entries.map(([n, action]) => {
+      const del = Object.assign(document.createElement("button"), { textContent: "×", title: "Remove" });
+      del.setAttribute("aria-label", "Remove button " + n);
+      del.addEventListener("click", () => { goApi().clearButton(Number(n)); readSettings(true); });
+      const row = document.createElement("div");
+      row.className = "row";
+      const text = document.createElement("span");
+      text.className = "grow";
+      text.textContent = "Button " + n + ": " + action;
+      row.append(text, del);
+      return row;
+    }));
+  }
+
+  // readSettings takes Go's settings into the controls, and stores them when
+  // save is set.
+  function readSettings(store) {
+    cur = JSON.parse(goApi().settings());
+    showSettings();
+    if (store) save(goApi().settings());
+  }
+
+  function fromControls() {
+    cur.enabled = q("sm-enabled").checked;
+    cur.sensitivity = Number(q("sm-sens").value);
+    cur.deadZone = Number(q("sm-dead").value);
+    cur.pan = q("sm-pan").checked;
+    cur.orbit = q("sm-orbit").checked;
+    cur.zoom = q("sm-zoom").checked;
+    cur.dominant = q("sm-dominant").checked;
+    cur.invert = AXES.map((a) => q("sm-inv-" + a).checked);
+    if (!push()) showSettings();
+  }
+
+  function endLearn() {
+    sm.learning = false;
+    q("sm-learn").setAttribute("aria-pressed", "false");
+    q("sm-learn").textContent = "Assign a button";
+    readSettings(true);
+  }
+
+  function toggleLearn() {
+    const go = goApi();
+    if (!go) return;
+    if (sm.learning) {
+      go.learn("");
+      endLearn();
+      return;
+    }
+    const err = go.learn(q("sm-action").value);
+    if (err) { setHint(err); return; }
+    sm.learning = true;
+    q("sm-learn").setAttribute("aria-pressed", "true");
+    q("sm-learn").textContent = "Press a button on the device (click to cancel)";
+  }
+
+  function initSettings() {
+    const go = goApi();
+    q("sm-action").replaceChildren(...Array.from(go.actions(), (a) => Object.assign(document.createElement("option"), { value: a, textContent: a })));
+    const text = stored();
+    if (text && go.setSettings(text)) save(go.settings()); // a stored text Go refuses is replaced
+    readSettings(false);
+  }
+
+  function initControls() {
+    for (const a of AXES) {
+      const label = document.createElement("label");
+      const box = Object.assign(document.createElement("input"), { type: "checkbox", id: "sm-inv-" + a, disabled: true });
+      label.append(box, " " + a);
+      q("sm-invert").append(label);
+      box.addEventListener("change", fromControls);
+    }
+    for (const id of ["sm-enabled", "sm-pan", "sm-orbit", "sm-zoom", "sm-dominant"]) {
+      q(id).addEventListener("change", fromControls);
+    }
+    for (const id of ["sm-sens", "sm-dead"]) q(id).addEventListener("input", fromControls);
+    q("sm-learn").addEventListener("click", toggleLearn);
+    q("sm-reset-settings").addEventListener("click", () => {
+      const go = goApi();
+      if (!go) return;
+      go.setSettings(JSON.stringify({ format: "decad-viewer-spacemouse", version: 1, enabled: true, sensitivity: 1,
+        deadZone: 0.1, pan: true, orbit: true, zoom: true, dominant: false, invert: [false, false, false, false, false, false],
+        buttons: { 0: "fit", 1: "view iso" } }));
+      readSettings(true);
+    });
+    for (const id of ["sm-enabled", "sm-sens", "sm-dead", "sm-pan", "sm-orbit", "sm-zoom", "sm-dominant", "sm-learn",
+      "sm-reset-settings", "sm-action"]) q(id).disabled = true;
+  }
+
+  function enableControls() {
+    for (const id of ["sm-enabled", "sm-sens", "sm-dead", "sm-pan", "sm-orbit", "sm-zoom", "sm-dominant", "sm-learn",
+      "sm-reset-settings", "sm-action"]) q(id).disabled = false;
+    for (const a of AXES) q("sm-inv-" + a).disabled = false;
+  }
+
   function init() {
+    initControls();
     q("sm-connect").addEventListener("click", connect);
     q("sm-disconnect").addEventListener("click", disconnect);
     q("sm-copy").addEventListener("click", copy);
@@ -1000,6 +1164,7 @@ start().catch((e) => say(String(e), true));
   const wait = setInterval(() => {
     if (globalThis.decadViewerReady || ++tries > 100) {
       clearInterval(wait);
+      if (goApi()) { initSettings(); enableControls(); }
       listPaired();
     }
   }, 100);

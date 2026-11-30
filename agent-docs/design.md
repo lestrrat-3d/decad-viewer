@@ -165,6 +165,8 @@ A failed load leaves the previous meshes and camera in place.
 - `New()`, `SetViewport`, `Load(ctx, []load.Body, names)` and `Add`, which appends and refits, `Frame() drawlist.DrawList`, `Camera`, `SetCamera`,
   `Bodies`, `State`. A failed `Load` leaves the previous scene and camera in place; a successful one keeps the
   projection.
+- `Navigate(Navigation) bool` moves the camera by one step of six-axis device motion (orbit radians, pan in view
+  heights, zoom octaves about the centre) through the scene events of a drag and a wheel step, so their limits apply.
 - `Pointer(PointerEvent)`: one pointer orbits, or pans with shift or a non-primary button; two touches pinch-zoom
   about their midpoint and pan with it. Positions are framebuffer pixels.
 - `Wheel(WheelEvent)`: ctrl plus wheel is a pinch and zooms about the cursor. A pixel-mode delta that has a horizontal
@@ -231,10 +233,22 @@ A failed load leaves the previous meshes and camera in place.
   (up to 8 bytes, little-endian). A short payload is `ErrShort`, another id `ErrUnknown`.
 - `Lookup(vendorID, productID)`, `Products()` and `VendorIDs()` are the model table. A device not in the table still
   decodes.
-- The page owns WebHID (`web/index.html`, the SpaceMouse block) and calls `decadViewer.spacemouse.describe`,
-  `product` and `vendorIds` from `cmd/decad-viewer`.
+- `Navigator` holds the last translation, rotation and buttons, a `Config` and a `ButtonMap`. `Apply(Report)` returns
+  the buttons that went down. `Motion(dt)` returns a `Motion` for a frame: an axis is clamped to `FullScale` (350),
+  inverted if asked, zeroed inside the dead zone with the rest stretched to the full range, and zeroed when its group
+  is locked, or when it is not the strongest while `Dominant` is set. Pan is Tx and Tz, zoom is Ty, orbit is Rx
+  (elevation) and Ry plus Rz (azimuth). Rates at full deflection and sensitivity 1 are `PanRate` (0.5 view heights per
+  second), `OrbitRate` (2 rad/s) and `ZoomRate` (1 octave/s); a frame time over `MaxStep` counts as `MaxStep`.
+- `ButtonMap` maps a button number (0 to 63) to one of `Actions()`, each a session command: the seven views, `fit`,
+  `fit-selection` and `projection toggle`. Buttons 0 and 1 start as fit and iso.
+- `Navigator.MarshalSettings` and `LoadSettings` read and write the settings as JSON (`format`
+  "decad-viewer-spacemouse", `version` 1). A load reads at most `MaxSettingsBytes`, refuses unknown members, ranges
+  and actions, and changes nothing unless everything is valid (`ErrSettings`).
+- The page owns WebHID and local storage (`web/index.html`, the SpaceMouse block). `cmd/decad-viewer` exposes
+  `decadViewer.spacemouse`: `report` decodes, updates the navigator, runs button actions through `Session.Command` and
+  moves the camera each animation frame through `Session.Navigate` while an axis is held. `describe` only decodes.
 
-### `internal/meshprep`
+### `internal/meshprep`### `internal/meshprep`
 
 - `Prepare(ctx, *decad.MeshBody, Options) (*Mesh, error)`; `DefaultOptions()` uses a 30 degree crease angle.
 - `Mesh{Origin, Min, Max r3.Vec; Positions, Normals []float32; Indices []uint32; EdgeSegments []float32; Degenerate int}`.
