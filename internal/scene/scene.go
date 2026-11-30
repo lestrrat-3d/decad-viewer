@@ -96,6 +96,13 @@ func Fit(b Bounds, aspect float64, p Projection) Scene {
 	return s
 }
 
+// SetCamera replaces the camera with c and recomputes its clip distances from
+// the bounds. c's own Near and Far are ignored.
+func (s *Scene) SetCamera(c Camera) {
+	s.Camera = c
+	s.clip()
+}
+
 // clip sets the camera's clip distances from the bounding sphere and the
 // current eye distance, so the sphere stays between them whatever the user
 // did. A perspective near plane stays a fixed fraction of the far plane, which

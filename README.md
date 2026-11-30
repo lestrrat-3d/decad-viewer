@@ -8,7 +8,16 @@ rendering or UI dependencies.
 
 ## Status
 
-Scaffolding only. There is no viewer yet.
+The viewer loads binary body frames written by decad's `bodywire.Write` and shows them in a browser with WebGL2:
+orbit, pan and zoom. It has no picking, STEP loading, sections or measuring.
+
+To try it, from the repository root:
+
+```
+go run ./cmd/decad-viewer-serve -body internal/fixture/testdata/corpus/current/plate-hole.dcs
+```
+
+Then open the printed address. The page also opens other `.dcs` files from its file input.
 
 ## License
 

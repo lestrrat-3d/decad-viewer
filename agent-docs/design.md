@@ -35,8 +35,10 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 | `internal/meshprep` | L3 | `decad.MeshBody` to recentred float32 positions, normals, indices, edge segments |
 | `internal/drawlist` | L4 | camera and prepared meshes to a plain-value draw list |
 | `internal/present/webgl` | L5 | executes a draw list on a WebGL2 context |
+| `internal/present/guard` | L5 | recovers panics from JS callbacks and counts them; all GOOS |
 | `cmd/decad-viewer` | L5 | wasm program: canvas, DOM events, file input, render loop |
 | `cmd/decad-viewer-serve` | tooling | native command: builds the wasm program and serves the page and one `.dcs` file |
+| `internal/serve` | tooling | the HTTP server behind `decad-viewer-serve`, stopped by its context |
 | `web` | L5 | embedded `index.html` for the page |
 | `internal/fixture`, `internal/vtest` | test support | producer fixtures, corpus, bounded comparison helpers |
 | `_e2e` | browser tests | nested module, headless Chrome |
@@ -47,16 +49,18 @@ L1 to L4 import no `syscall/js` and no cgo. Imports point down the table only: `
 ## Data flow
 
 ```
-bytes --load.Decode--> []load.Body --meshprep.Prepare--> []*meshprep.Mesh
-                                                              |
-DOM events --scene.Camera.Apply--> scene.Camera ---------drawlist.Build--> drawlist.DrawList --webgl--> pixels
+bytes --load.Decode--> []load.Body --meshprep.Prepare--> []*meshprep.Mesh --drawlist.NewBuilder--> Builder
+                                                                                                       |
+DOM events --scene.Scene.Apply--> scene.Scene ------------------------------Builder.Build--> drawlist.DrawList
+                                                                                                       |
+                                                                                           webgl.Renderer.Draw
 ```
 
 1. L5 hands the file bytes to `load.Decode`. Decode returns every body or none.
-2. L5 calls `meshprep.Prepare` once per body and keeps the meshes until the next load.
-3. L5 fits the camera to the union of the body bounds with `scene.Fit`.
-4. On each frame L5 calls `drawlist.Build` with the camera, the viewport and the meshes, then executes the result.
-5. A DOM event becomes a `scene.Event`; `Camera.Apply` changes the camera; L5 requests a new frame.
+2. L5 calls `meshprep.Prepare` once per body, then `scene.Fit` on the union of the body bounds and
+   `drawlist.NewBuilder` on the meshes. These replace the shown scene together.
+3. On each frame L5 calls `Builder.Build` with the camera and the framebuffer size, then `Renderer.Draw`.
+4. A DOM event becomes a `scene.Event`; `Scene.Apply` changes the camera; L5 requests a new frame.
 
 A failed load leaves the previous meshes and camera in place.
 
@@ -75,21 +79,25 @@ A failed load leaves the previous meshes and camera in place.
 ### `internal/scene`
 
 - `Camera{Projection, Eye, Target, Up, HalfHeight, FovY, Near, Far}`, all float64, millimetres and radians.
-- `Mat4` is `[16]float64`, column-major; the translation sits at elements 12 to 14.
-- `Camera.View()`, `Camera.Proj(aspect)`, `Camera.ViewProj(aspect)`, `Mat4.Mul`, `Translation`.
-- `Fit(Bounds, aspect, Projection) Camera` frames all eight bounds corners.
-- `Camera.Apply(Event, Viewport)` maps drag and wheel events: orbit about world +Z, pan, zoom about the target.
-- Non-finite event values are ignored. Elevation is clamped below the pole, so the basis stays orthonormal.
+- `Mat4` is `[16]float64`, column-major; the translation sits at elements 12 to 14. `Mat4.Mul`, `Mat4.Transform`,
+  `Translation`.
+- `Camera.View()`, `Camera.Proj(aspect)`, `Camera.ViewProj(aspect)`, `Camera.ToPixel(point, Viewport)`.
+- `Scene{Bounds, Camera}` keeps the clip distances around the bounds. `Fit(Bounds, aspect, Projection) Scene`
+  frames the bounding sphere; `Scene.SetCamera` replaces the camera and refreshes the clip distances.
+- `Scene.Apply(Event, Viewport)` maps drag and wheel events: orbit about world +Z, pan, zoom about the target.
+- Non-finite event values are ignored, event deltas are capped, and zoom stays between fixed fractions of the
+  bounds radius. Elevation is clamped below the pole, so the basis stays orthonormal.
 
 ### `internal/meshprep`
 
-- `Prepare(ctx, *decad.MeshBody, Options) (*Mesh, error)`.
-- `Mesh{Origin, Min, Max r3.Vec; Positions, Normals []float32; Indices []uint32; EdgeSegments []float32}`.
+- `Prepare(ctx, *decad.MeshBody, Options) (*Mesh, error)`; `DefaultOptions()` uses a 30 degree crease angle.
+- `Mesh{Origin, Min, Max r3.Vec; Positions, Normals []float32; Indices []uint32; EdgeSegments []float32; Degenerate int}`.
   `Origin` is the bounds centre in float64. `Positions` are `float32(vertex - Origin)`.
-- Normals are smooth within a vertex's group of triangles whose face normals differ by less than
-  `Options.CreaseAngle`, and split across larger angles. Edge segments are the boundary edges, the non-manifold
-  edges and the edges whose two faces differ by at least the crease angle.
-- Zero-area triangles are dropped and counted in `Mesh.Degenerate`.
+- At each source vertex the incident triangles join the first group whose normal is within the crease angle of
+  theirs. Each group is one output vertex with the area-weighted normal. Edge segments are the boundary edges, the
+  edges three or more triangles share, and the edges whose two faces differ by at least the crease angle.
+- Zero-area triangles are dropped and counted in `Mesh.Degenerate`. A mesh over `Options.MaxTriangles`, or whose
+  extent does not fit in float32, is `load.ErrLimit`.
 
 ### `internal/drawlist`
 
@@ -105,8 +113,22 @@ A failed load leaves the previous meshes and camera in place.
 
 ### `internal/present/webgl`
 
-- `New(canvas js.Value) (*Renderer, error)`, `Renderer.Draw(drawlist.DrawList) error`, `Renderer.Pixels()`.
+- `New(canvas js.Value, preserveDrawingBuffer bool) (*Renderer, error)`, `Renderer.Draw(drawlist.DrawList) error`,
+  `Renderer.Size()`, `Renderer.Pixels()` and `Renderer.Info()`.
+- `Draw` uploads a buffer once per address: a draw list that shares buffers with the previous one (see
+  `drawlist.Builder`) uploads nothing.
 - It holds no geometry, camera or picking math.
+
+### `internal/present/guard`
+
+- `Guard.Do(fn) string` runs `fn`, recovers a panic, counts it and returns the panic text; `Guard.Panics()` returns
+  the count.
+
+### `cmd/decad-viewer`
+
+- Registers `globalThis.decadViewer.load(Uint8Array)`, a promise for `{bodies}` that rejects with the error text.
+- A failed load leaves the previous meshes and camera in place.
+- Pointer drag orbits, shift-drag or a non-primary button pans, and the wheel zooms about the target.
 
 ## Coordinates and units
 
@@ -128,11 +150,11 @@ A failed load leaves the previous meshes and camera in place.
 
 ## Browser build
 
-- `GOOS=js GOARCH=wasm go build ./cmd/decad-viewer` produces the program. `wasm_exec.js` comes from
+- `GOOS=js GOARCH=wasm go build ./cmd/decad-viewer` produces the program, which needs a canvas with id `view`. `wasm_exec.js` comes from
   `$(go env GOROOT)/lib/wasm/`.
 - Under build tag `e2e` the program registers `globalThis.decadViewerTest` (see `agent-docs/testing.md`, "L5
-  contract"). The default build registers nothing.
-- Every JS callback the program registers runs inside `guard`, which recovers a panic, adds one to the panic
-  counter and rejects the callback's promise with the panic text.
+  contract"). The default build registers nothing and does not keep the drawing buffer after presenting.
+- Every JS callback the program registers runs inside `Guard.Do`. A panic adds one to the panic counter, and a
+  promise-returning callback rejects with the panic text.
 - `go run ./cmd/decad-viewer-serve -body <file.dcs>` builds the program into a temporary directory and serves the
   page, `wasm_exec.js`, the program and the body file at `/body.dcs` on the given address.

@@ -8,6 +8,7 @@ package drawlist
 import (
 	"encoding/binary"
 	"math"
+	"slices"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/meshprep"
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
@@ -178,40 +179,72 @@ const (
 	lineStride    = 3 * float32Size
 )
 
-// Build returns the draw list for items seen through cam on a viewport vp.
-// Items with a nil Mesh are skipped.
-func Build(cam scene.Camera, vp scene.Viewport, items []Item) DrawList {
-	list := DrawList{ClearColor: ClearColor, Buffers: nil, Passes: nil}
-	surfaces := Pass{Name: PassSurfaces, Calls: nil}
-	edges := Pass{Name: PassEdges, Calls: nil}
+// Builder holds the buffers and call layout of a fixed set of items, so each
+// frame only recomputes the uniforms. The buffers are built once; every
+// DrawList it returns shares them, which lets a backend recognise an unchanged
+// buffer by its address. A Builder is immutable and safe for concurrent use.
+type Builder struct {
+	buffers []Buffer
+	// surfaces and edges are the calls with their uniforms' colours set and
+	// their matrices zero.
+	surfaces, edges []Call
+	items           []Item
+}
 
-	viewProj := cam.ViewProj(vp.Aspect())
-	view := cam.View()
+// NewBuilder lays out the buffers and calls for items. Items with a nil Mesh
+// are skipped.
+func NewBuilder(items []Item) *Builder {
+	b := &Builder{buffers: nil, surfaces: nil, edges: nil, items: slices.Clone(items)}
 	for i, item := range items {
 		if item.Mesh == nil {
 			continue
 		}
-		model := scene.Translation(item.Mesh.Origin)
-		u := uniforms(viewProj.Mul(model), view.Mul(model))
-
 		if len(item.Mesh.Indices) > 0 {
-			vb := len(list.Buffers)
-			list.Buffers = append(list.Buffers,
+			vb := len(b.buffers)
+			b.buffers = append(b.buffers,
 				Buffer{Target: ArrayBuffer, Data: interleave(item.Mesh.Positions, item.Mesh.Normals)},
 				Buffer{Target: ElementArrayBuffer, Data: indexBytes(item.Mesh.Indices)})
-			surfaces.Calls = append(surfaces.Calls, surfaceCall(item, i, vb, u))
+			b.surfaces = append(b.surfaces, surfaceCall(item, i, vb))
 		}
 		if len(item.Mesh.EdgeSegments) > 0 {
-			eb := len(list.Buffers)
-			list.Buffers = append(list.Buffers, Buffer{Target: ArrayBuffer, Data: floatBytes(item.Mesh.EdgeSegments)})
-			edges.Calls = append(edges.Calls, edgeCall(item, i, eb, u))
+			eb := len(b.buffers)
+			b.buffers = append(b.buffers, Buffer{Target: ArrayBuffer, Data: floatBytes(item.Mesh.EdgeSegments)})
+			b.edges = append(b.edges, edgeCall(item, i, eb))
 		}
 	}
-	list.Passes = []Pass{surfaces, edges}
-	return list
+	return b
 }
 
-func surfaceCall(item Item, index, vertexBuffer int, u Uniforms) Call {
+// Build returns the draw list for the builder's items seen through cam on a
+// viewport vp.
+func (b *Builder) Build(cam scene.Camera, vp scene.Viewport) DrawList {
+	viewProj := cam.ViewProj(vp.Aspect())
+	view := cam.View()
+	fill := func(calls []Call) []Call {
+		out := slices.Clone(calls)
+		for i := range out {
+			model := scene.Translation(b.items[out[i].Item].Mesh.Origin)
+			out[i].Uniforms = uniforms(viewProj.Mul(model), view.Mul(model), out[i].Uniforms)
+		}
+		return out
+	}
+	return DrawList{
+		ClearColor: ClearColor,
+		Buffers:    b.buffers,
+		Passes: []Pass{
+			{Name: PassSurfaces, Calls: fill(b.surfaces)},
+			{Name: PassEdges, Calls: fill(b.edges)},
+		},
+	}
+}
+
+// Build returns the draw list for items seen through cam on a viewport vp. It
+// is NewBuilder(items).Build(cam, vp).
+func Build(cam scene.Camera, vp scene.Viewport, items []Item) DrawList {
+	return NewBuilder(items).Build(cam, vp)
+}
+
+func surfaceCall(item Item, index, vertexBuffer int) Call {
 	var c Call
 	c.State = State{
 		Program: ProgramSurface, CullBack: !item.Sheet, TwoSided: item.Sheet, DepthTest: true,
@@ -224,13 +257,12 @@ func surfaceCall(item Item, index, vertexBuffer int, u Uniforms) Call {
 	c.IndexBuffer = vertexBuffer + 1
 	c.IndexOffset = 0
 	c.Count = len(item.Mesh.Indices)
-	c.Uniforms = u
 	c.Uniforms.Color = SolidColor
 	c.Uniforms.BackColor = SheetBackColor
 	return c
 }
 
-func edgeCall(item Item, index, vertexBuffer int, u Uniforms) Call {
+func edgeCall(item Item, index, vertexBuffer int) Call {
 	var c Call
 	c.State = State{
 		Program: ProgramLine, CullBack: false, TwoSided: false, DepthTest: true,
@@ -243,7 +275,6 @@ func edgeCall(item Item, index, vertexBuffer int, u Uniforms) Call {
 	c.IndexBuffer = -1
 	c.IndexOffset = 0
 	c.Count = len(item.Mesh.EdgeSegments) / 3
-	c.Uniforms = u
 	c.Uniforms.Color = EdgeColor
 	c.Uniforms.BackColor = EdgeColor
 	return c
@@ -251,8 +282,7 @@ func edgeCall(item Item, index, vertexBuffer int, u Uniforms) Call {
 
 // uniforms converts the float64 matrices to the float32 values the shaders
 // read. Both products are formed in float64 first.
-func uniforms(mvp, modelView scene.Mat4) Uniforms {
-	var u Uniforms
+func uniforms(mvp, modelView scene.Mat4, u Uniforms) Uniforms {
 	for i, v := range mvp {
 		u.MVP[i] = float32(v)
 	}

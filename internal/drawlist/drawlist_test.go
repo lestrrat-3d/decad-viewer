@@ -277,3 +277,20 @@ func TestNormalMatrixRotated(t *testing.T) {
 	u := pass(t, l, drawlist.PassSurfaces).Calls[0].Uniforms
 	require.Equal(t, [9]float32{0, 0, 1, 1, 0, 0, 0, 1, 0}, u.Normal)
 }
+
+// TestBuilderSharesBuffers catches buffers rebuilt on every frame, which a
+// backend cannot tell from changed data: two lists from one builder hold the
+// same bytes at the same addresses, and differ only in uniforms.
+func TestBuilderSharesBuffers(t *testing.T) {
+	b := drawlist.NewBuilder([]drawlist.Item{item(t, "box")})
+	first := b.Build(topDown(), viewport)
+	moved := topDown()
+	moved.HalfHeight = 4
+	second := b.Build(moved, viewport)
+
+	require.Len(t, first.Buffers, 3)
+	for i := range first.Buffers {
+		require.Same(t, &first.Buffers[i].Data[0], &second.Buffers[i].Data[0])
+	}
+	require.NotEqual(t, first.Passes[0].Calls[0].Uniforms.MVP, second.Passes[0].Calls[0].Uniforms.MVP)
+}
