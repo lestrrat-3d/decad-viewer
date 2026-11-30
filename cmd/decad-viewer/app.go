@@ -251,6 +251,15 @@ func (a *app) install() {
 	listen(win, "resize", func(js.Value) { a.schedule() })
 }
 
+// notify tells the page that session state may have changed, by calling
+// decadViewer.onchange if the page set it. It must not be called with a.mu held:
+// the page reads the state back.
+func (a *app) notify() {
+	if f := js.Global().Get("decadViewer").Get("onchange"); f.Type() == js.TypeFunction {
+		f.Invoke()
+	}
+}
+
 // run is the JS-facing command bridge: run(name, arg) returns {result} or
 // {error}, where result is the command's JSON text.
 func (a *app) run(args []js.Value) js.Value {
@@ -268,6 +277,7 @@ func (a *app) run(args []js.Value) js.Value {
 	res, err := a.s.Command(args[0].String(), arg)
 	a.mu.Unlock()
 	a.schedule()
+	a.notify()
 	if err != nil {
 		out.Set("error", err.Error())
 		return out
@@ -369,6 +379,9 @@ func (a *app) onPointer(kind session.PointerKind, ev js.Value) {
 	if changed {
 		a.schedule()
 	}
+	if kind == session.PointerUp || kind == session.PointerCancel {
+		a.notify()
+	}
 }
 
 func (a *app) onWheel(ev js.Value) {
@@ -418,5 +431,6 @@ func (a *app) onKey(ev js.Value) {
 	if handled {
 		ev.Call("preventDefault")
 		a.schedule()
+		a.notify()
 	}
 }

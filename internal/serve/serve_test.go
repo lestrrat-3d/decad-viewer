@@ -23,13 +23,14 @@ func get(t testing.TB, url string) (int, string) {
 }
 
 // TestRoutes catches a page, program or body served from the wrong path: the
-// site files are served at their paths and the body at /body.dcs.
+// site files are served at their paths, the bodies at /bodies/<i> in order, and
+// the list at /bodies.json names them with relative URLs.
 func TestRoutes(t *testing.T) {
 	site := fstest.MapFS{
 		"index.html":        {Data: []byte("<html>page</html>"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil},
 		"decad-viewer.wasm": {Data: []byte("wasm-bytes"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil},
 	}
-	s, err := serve.New("127.0.0.1:0", site, []byte("DCS1-body"))
+	s, err := serve.New("127.0.0.1:0", site, []serve.Body{{Name: "a.dcs", Data: []byte("DCS1-body")}, {Name: "b.step", Data: []byte("STEP-body")}})
 	require.NoError(t, err)
 
 	ctx, cancel := contextWithCancel(t)
@@ -43,9 +44,17 @@ func TestRoutes(t *testing.T) {
 	code, body = get(t, base+"/decad-viewer.wasm")
 	require.Equal(t, http.StatusOK, code)
 	require.Equal(t, "wasm-bytes", body)
-	code, body = get(t, base+"/body.dcs")
+	code, body = get(t, base+"/bodies/0")
 	require.Equal(t, http.StatusOK, code)
 	require.Equal(t, "DCS1-body", body)
+	code, body = get(t, base+"/bodies/1")
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, "STEP-body", body)
+	code, body = get(t, base+"/bodies.json")
+	require.Equal(t, http.StatusOK, code)
+	require.JSONEq(t, `[{"name":"a.dcs","url":"bodies/0"},{"name":"b.step","url":"bodies/1"}]`, body)
+	code, _ = get(t, base+"/bodies/2")
+	require.Equal(t, http.StatusNotFound, code)
 	code, _ = get(t, base+"/missing")
 	require.Equal(t, http.StatusNotFound, code)
 
@@ -54,7 +63,8 @@ func TestRoutes(t *testing.T) {
 	require.ErrorIs(t, ctrl.Wait(), serve.ErrServerClosed)
 }
 
-// TestNoBody catches a /body.dcs route that answers when no body was given.
+// TestNoBody catches a body route that answers when no body was given, and a
+// list that is not an empty array.
 func TestNoBody(t *testing.T) {
 	site := fstest.MapFS{"index.html": {Data: []byte("x"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil}}
 	s, err := serve.New("127.0.0.1:0", site, nil)
@@ -62,8 +72,11 @@ func TestNoBody(t *testing.T) {
 	ctx, cancel := contextWithCancel(t)
 	ctrl, err := s.Run(ctx)
 	require.NoError(t, err)
-	code, _ := get(t, "http://"+ctrl.Addr().String()+"/body.dcs")
+	code, _ := get(t, "http://"+ctrl.Addr().String()+"/bodies/0")
 	require.Equal(t, http.StatusNotFound, code)
+	code, body := get(t, "http://"+ctrl.Addr().String()+"/bodies.json")
+	require.Equal(t, http.StatusOK, code)
+	require.JSONEq(t, `[]`, body)
 	cancel()
 	require.ErrorIs(t, ctrl.Wait(), serve.ErrServerClosed)
 }

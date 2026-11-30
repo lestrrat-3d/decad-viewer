@@ -54,7 +54,7 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 | `cmd/decad-viewer` | L5 | wasm program: canvas, DOM events, file input, render loop |
 | `cmd/decad-viewer-serve` | tooling | native command: builds the wasm program and serves the page and one `.dcs` file |
 | `internal/serve` | tooling | the HTTP server behind `decad-viewer-serve`, stopped by its context |
-| `web` | L5 | embedded `index.html` for the page |
+| `web` | L5 | embedded `index.html`: the toolbar, side panel, canvas and status line |
 | `internal/fixture`, `internal/vtest` | test support | producer fixtures, corpus, bounded comparison helpers |
 | `_e2e` | browser tests | nested module, headless Chrome |
 
@@ -283,5 +283,22 @@ A failed load leaves the previous meshes and camera in place.
   contract"). The default build registers nothing and does not keep the drawing buffer after presenting.
 - Every JS callback the program registers runs inside `Guard.Do`. A panic adds one to the panic counter, and a
   promise-returning callback rejects with the panic text.
-- `go run ./cmd/decad-viewer-serve -body <file.dcs>` builds the program into a temporary directory and serves the
-  page, `wasm_exec.js`, the program and the body file at `/body.dcs` on the given address.
+- `go run ./cmd/decad-viewer-serve [-body file]... [-addr host:port]` builds the program into a temporary directory and
+  serves the page, `wasm_exec.js`, the program, each `-body` file at `/bodies/<i>` and the list of them at
+  `/bodies.json` (`[{name, url}]`, empty when there are none).
+
+## The page
+
+`web/index.html` is plain HTML, CSS and JavaScript with no dependencies. It talks to the program only through
+`globalThis.decadViewer`: `load`, `run`, `state`, `screenshot` and the `onchange` callback the program calls after a
+click, a key or a command.
+
+- The toolbar holds Open, Add, the view buttons, Fit, Fit selection, the projection toggle, the display and pick
+  menus, the Section and Distance toggles, Screenshot, Save view and Load view. Buttons with `data-cmd` run that
+  command with `data-arg`.
+- The panel lists the bodies (visibility, colour, isolate, remove), the selection, the readings, the section controls,
+  the density and the background colour. It re-reads `state()` on `onchange` and updates rows in place, so a colour
+  picker or a slider in use is not rebuilt.
+- A drop of files opens them, replacing the scene, or adds them with Shift; a `.json` file is a saved view. The status
+  line shows the last result, and load errors in red. Text from files and bodies reaches the page only as `textContent`.
+- At startup the page fetches `bodies.json` and opens the listed files.

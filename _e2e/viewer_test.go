@@ -414,3 +414,22 @@ func TestViewerSTEPLoad(t *testing.T) {
 	require.Equal(t, clearRGB, f.at(88, 168))
 	v.requireNoPanics(t)
 }
+
+// buildApp compiles the shipped program, without the test hook, into dir as
+// decad-viewer.wasm and copies the shipped page as app.html.
+func buildApp(ctx context.Context, dir string) error {
+	root, err := filepath.Abs("..")
+	if err != nil {
+		return err
+	}
+	build := exec.CommandContext(ctx, "go", "build", "-C", root, "-o", filepath.Join(dir, "decad-viewer.wasm"), "./cmd/decad-viewer")
+	build.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+	if out, err := build.CombinedOutput(); err != nil {
+		return &buildError{err: err, output: string(out)}
+	}
+	page, err := os.ReadFile(filepath.Join(root, "web", "index.html"))
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "app.html"), page, 0o644)
+}

@@ -85,6 +85,9 @@ func buildSite(ctx context.Context, dir string) error {
 	if err := buildViewer(ctx, dir); err != nil {
 		return err
 	}
+	if err := buildApp(ctx, dir); err != nil {
+		return err
+	}
 	return os.WriteFile(filepath.Join(dir, "viewer.html"), []byte(viewerHTML), 0o644)
 }
 
@@ -105,8 +108,18 @@ func openPage(t *testing.T) context.Context {
 // openSitePage is openPage for any page of the site.
 func openSitePage(t *testing.T, page string) context.Context {
 	t.Helper()
+	return openSiteWith(t, page, nil, `globalThis.decadViewerTest !== undefined || globalThis.decadViewerSmokeError !== undefined`)
+}
+
+// openSiteWith serves the site, lets setup add routes to the mux, starts headless
+// Chrome and loads page, which is ready when the ready expression is true.
+func openSiteWith(t *testing.T, page string, setup func(*http.ServeMux), ready string) context.Context {
+	t.Helper()
 
 	mux := http.NewServeMux()
+	if setup != nil {
+		setup(mux)
+	}
 	mux.Handle("/", http.FileServer(http.Dir(siteDir)))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -133,9 +146,7 @@ func openSitePage(t *testing.T, page string) context.Context {
 
 	require.NoError(t, chromedp.Run(ctx,
 		chromedp.Navigate(srv.URL+page),
-		chromedp.Poll(
-			`globalThis.decadViewerTest !== undefined || globalThis.decadViewerSmokeError !== undefined`,
-			nil, chromedp.WithPollingTimeout(30*time.Second)),
+		chromedp.Poll(ready, nil, chromedp.WithPollingTimeout(30*time.Second)),
 	))
 
 	var smokeErr string
