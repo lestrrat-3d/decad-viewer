@@ -35,8 +35,10 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 | `internal/meshprep` | L3 | `decad.MeshBody` to recentred float32 positions, normals, indices, edge segments |
 | `internal/drawlist` | L4 | camera and prepared meshes to a plain-value draw list |
 | `internal/present/webgl` | L5 | executes a draw list on a WebGL2 context |
+| `internal/present/guard` | L5 | recovers panics from JS callbacks and counts them; all GOOS |
 | `cmd/decad-viewer` | L5 | wasm program: canvas, DOM events, file input, render loop |
 | `cmd/decad-viewer-serve` | tooling | native command: builds the wasm program and serves the page and one `.dcs` file |
+| `internal/serve` | tooling | the HTTP server behind `decad-viewer-serve`, stopped by its context |
 | `web` | L5 | embedded `index.html` for the page |
 | `internal/fixture`, `internal/vtest` | test support | producer fixtures, corpus, bounded comparison helpers |
 | `_e2e` | browser tests | nested module, headless Chrome |
@@ -105,8 +107,22 @@ A failed load leaves the previous meshes and camera in place.
 
 ### `internal/present/webgl`
 
-- `New(canvas js.Value) (*Renderer, error)`, `Renderer.Draw(drawlist.DrawList) error`, `Renderer.Pixels()`.
+- `New(canvas js.Value, preserveDrawingBuffer bool) (*Renderer, error)`, `Renderer.Draw(drawlist.DrawList) error`,
+  `Renderer.Size()`, `Renderer.Pixels()` and `Renderer.Info()`.
+- `Draw` uploads a buffer once per address: a draw list that shares buffers with the previous one (see
+  `drawlist.Builder`) uploads nothing.
 - It holds no geometry, camera or picking math.
+
+### `internal/present/guard`
+
+- `Guard.Do(fn) string` runs `fn`, recovers a panic, counts it and returns the panic text; `Guard.Panics()` returns
+  the count.
+
+### `cmd/decad-viewer`
+
+- Registers `globalThis.decadViewer.load(Uint8Array)`, a promise for `{bodies}` that rejects with the error text.
+- A failed load leaves the previous meshes and camera in place.
+- Pointer drag orbits, shift-drag or a non-primary button pans, and the wheel zooms about the target.
 
 ## Coordinates and units
 
@@ -128,11 +144,11 @@ A failed load leaves the previous meshes and camera in place.
 
 ## Browser build
 
-- `GOOS=js GOARCH=wasm go build ./cmd/decad-viewer` produces the program. `wasm_exec.js` comes from
+- `GOOS=js GOARCH=wasm go build ./cmd/decad-viewer` produces the program, which needs a canvas with id `view`. `wasm_exec.js` comes from
   `$(go env GOROOT)/lib/wasm/`.
 - Under build tag `e2e` the program registers `globalThis.decadViewerTest` (see `agent-docs/testing.md`, "L5
-  contract"). The default build registers nothing.
-- Every JS callback the program registers runs inside `guard`, which recovers a panic, adds one to the panic
-  counter and rejects the callback's promise with the panic text.
+  contract"). The default build registers nothing and does not keep the drawing buffer after presenting.
+- Every JS callback the program registers runs inside `Guard.Do`. A panic adds one to the panic counter, and a
+  promise-returning callback rejects with the panic text.
 - `go run ./cmd/decad-viewer-serve -body <file.dcs>` builds the program into a temporary directory and serves the
   page, `wasm_exec.js`, the program and the body file at `/body.dcs` on the given address.

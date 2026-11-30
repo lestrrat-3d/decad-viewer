@@ -193,9 +193,10 @@ Lands with `internal/present/webgl`. Tests live in `_e2e/` and run in the `brows
 | `setView(json)` | `{"projection":"ortho"\|"persp","eye":[x,y,z],"target":[x,y,z],"up":[x,y,z],"halfHeightMM":n,"fovYDeg":n}` |
 | `render()` | draws one frame synchronously |
 | `pixels()` | `{width, height, rgba: Uint8Array}`, rows top-down (the hook flips `readPixels` output) |
-| `lastPick()` | `{body: number, triangle: number}` or `null` |
+| `lastPick()` | `{body: number, triangle: number}` or `null`; the viewer has no picking, so it is always `null` |
 | `panics()` | number of panics recovered since load |
 | `rendererInfo()` | `UNMASKED_RENDERER_WEBGL` string |
+| `crash()` | `Promise` whose callback panics: rejects with the panic text and raises `panics()` by 1 |
 
 Probe rules: probe pixels sit ≥ 3 px from every projected edge. Colour tolerance is ±2 per 8-bit channel (1 for
 rounding between Go and the GPU, 1 for float32 shader arithmetic). Expected colours come from the shading formula
@@ -210,7 +211,9 @@ evaluated in the test.
 | Depth order | two overlapping boxes → overlap probe = nearer box's colour | depth test off or inverted |
 | Sheet back side | sheet seen from behind → back material colour | culling on sheets |
 | Edge overlay | some pixel in the 3×3 window on a projected box edge = edge colour | edge pass missing or hidden |
-| Pick through DOM | CDP mouse click at a CSS point with `deviceScaleFactor` 2 → `lastPick()` = expected body | CSS px vs framebuffer px errors; DPR bugs |
+| Guard recovers | `crash()` rejects with `panic: ` text; `panics()` = 1; the next `render()` is unchanged | a panic ending the page or going uncounted |
+| HiDPI framebuffer | `deviceScaleFactor` 2: frame is twice the CSS size; probes land on doubled positions | CSS px vs framebuffer px errors |
+| Pick through DOM (applies when picking exists) | CDP mouse click at a CSS point with `deviceScaleFactor` 2 → `lastPick()` = expected body | CSS px vs framebuffer px errors; DPR bugs |
 | Load failure | corrupt bytes → `load` rejects with L1's error text; a following `render()` still shows the previous scene; `panics()` = 0 | L1 errors lost in the JS bridge; a failed load clearing or corrupting the scene |
 
 ## Fixtures from the real producer

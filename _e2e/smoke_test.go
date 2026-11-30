@@ -79,7 +79,13 @@ func buildSite(ctx context.Context, dir string) error {
 	if err := os.WriteFile(filepath.Join(dir, "wasm_exec.js"), execJS, 0o644); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "index.html"), []byte(indexHTML), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(indexHTML), 0o644); err != nil {
+		return err
+	}
+	if err := buildViewer(ctx, dir); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "viewer.html"), []byte(viewerHTML), 0o644)
 }
 
 type buildError struct {
@@ -92,6 +98,12 @@ func (e *buildError) Error() string { return e.err.Error() + ": " + e.output }
 // openPage serves the smoke site, starts headless Chrome on SwiftShader and
 // loads the page. It returns a context to run chromedp actions in.
 func openPage(t *testing.T) context.Context {
+	t.Helper()
+	return openSitePage(t, "/index.html")
+}
+
+// openSitePage is openPage for any page of the site.
+func openSitePage(t *testing.T, page string) context.Context {
 	t.Helper()
 
 	mux := http.NewServeMux()
@@ -120,7 +132,7 @@ func openPage(t *testing.T) context.Context {
 	t.Cleanup(cancelTimeout)
 
 	require.NoError(t, chromedp.Run(ctx,
-		chromedp.Navigate(srv.URL+"/index.html"),
+		chromedp.Navigate(srv.URL+page),
 		chromedp.Poll(
 			`globalThis.decadViewerTest !== undefined || globalThis.decadViewerSmokeError !== undefined`,
 			nil, chromedp.WithPollingTimeout(30*time.Second)),

@@ -220,3 +220,19 @@ func TestMat4(t *testing.T) {
 	require.Equal(t, [4]float64{2 * 5, 2 * 7, 2 * 9, 1}, m.Transform(r3.Vec{X: 4, Y: 5, Z: 6}))
 	require.Equal(t, scene.Identity(), scene.Identity().Mul(scene.Identity()))
 }
+
+// TestSetCamera catches clip distances left at the caller's values: after
+// replacing the camera, the whole bounding sphere lies between the planes, and
+// the orthographic planes are exactly distance -/+ the padded radius.
+func TestSetCamera(t *testing.T) {
+	b := scene.Bounds{Min: r3.Vec{X: -8, Y: -8, Z: -8}, Max: r3.Vec{X: 8, Y: 8, Z: 8}}
+	s := scene.Scene{Bounds: b, Camera: topDown()}
+	c := topDown()
+	c.Near, c.Far = 1e9, -1e9
+	s.SetCamera(c)
+
+	// Distance 16, radius sqrt(3)*8 padded by 1.1.
+	r := b.Radius() * 1.1
+	require.InDelta(t, 16-r, s.Camera.Near, vtest.Bound(16, 8))
+	require.InDelta(t, 16+r, s.Camera.Far, vtest.Bound(16, 8))
+}

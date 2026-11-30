@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>decad viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101828; color: #e6e9ef; font: 14px system-ui, sans-serif; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+  #bar { position: fixed; top: 8px; left: 8px; z-index: 1; display: flex; gap: 12px; align-items: center;
+         background: rgba(16, 24, 40, 0.8); padding: 6px 10px; border-radius: 6px; }
+  #status { white-space: pre-wrap; max-width: 60vw; }
+  #status.error { color: #ff8a80; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="bar">
+  <label>Open .dcs <input id="file" type="file"></label>
+  <span id="status">loading viewer</span>
+</div>
+<script src="wasm_exec.js"></script>
+<script>
+const status = document.getElementById("status");
+function say(text, isError) {
+  status.textContent = text;
+  status.className = isError ? "error" : "";
+}
+async function open(bytes, name) {
+  try {
+    const info = await globalThis.decadViewer.load(bytes);
+    say(name + ": " + info.bodies + (info.bodies === 1 ? " body" : " bodies"), false);
+  } catch (e) {
+    say(name + ": " + e, true);
+  }
+}
+async function start() {
+  const go = new Go();
+  const result = await WebAssembly.instantiateStreaming(fetch("decad-viewer.wasm"), go.importObject);
+  go.run(result.instance);
+  say("drag to orbit, shift-drag or right-drag to pan, wheel to zoom", false);
+
+  document.getElementById("file").addEventListener("change", async (ev) => {
+    const file = ev.target.files[0];
+    if (file) open(new Uint8Array(await file.arrayBuffer()), file.name);
+  });
+
+  const url = new URLSearchParams(location.search).get("body") || "body.dcs";
+  const resp = await fetch(url);
+  if (resp.ok) open(new Uint8Array(await resp.arrayBuffer()), url);
+}
+start().catch((e) => say(String(e), true));
+</script>
+</body>
+</html>

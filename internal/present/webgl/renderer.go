@@ -1,0 +1,329 @@
+//go:build js && wasm
+
+// Package webgl is the L5 backend: it executes a drawlist.DrawList on a WebGL2
+// context. It holds no geometry, camera or picking math; it uploads buffers,
+// sets pipeline state and uniforms, and issues draw calls.
+package webgl
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math"
+	"syscall/js"
+
+	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
+)
+
+const surfaceVertexSource = `#version 300 es
+in vec3 aPos;
+in vec3 aNormal;
+uniform mat4 uMVP;
+uniform mat3 uNormal;
+out vec3 vNormal;
+void main() {
+	vNormal = uNormal * aNormal;
+	gl_Position = uMVP * vec4(aPos, 1.0);
+}
+`
+
+const surfaceFragmentSource = `#version 300 es
+precision highp float;
+in vec3 vNormal;
+uniform vec3 uLight;
+uniform vec4 uColor;
+uniform vec4 uBackColor;
+uniform float uAmbient;
+uniform float uDiffuse;
+uniform bool uTwoSided;
+out vec4 outColor;
+void main() {
+	vec3 n = normalize(vNormal);
+	vec4 base = uColor;
+	if (uTwoSided && !gl_FrontFacing) {
+		n = -n;
+		base = uBackColor;
+	}
+	float lambert = max(dot(n, uLight), 0.0);
+	outColor = vec4(base.rgb * (uAmbient + uDiffuse * lambert), base.a);
+}
+`
+
+const lineVertexSource = `#version 300 es
+in vec3 aPos;
+uniform mat4 uMVP;
+void main() {
+	gl_Position = uMVP * vec4(aPos, 1.0);
+}
+`
+
+const lineFragmentSource = `#version 300 es
+precision highp float;
+uniform vec4 uColor;
+out vec4 outColor;
+void main() {
+	outColor = uColor;
+}
+`
+
+const (
+	attribPosition = 0
+	attribNormal   = 1
+)
+
+// program is a linked shader pair and its uniform locations.
+type program struct {
+	handle js.Value
+	loc    map[string]js.Value
+}
+
+// Renderer draws draw lists on one canvas. It is not safe for concurrent use.
+type Renderer struct {
+	canvas  js.Value
+	gl      js.Value
+	surface program
+	line    program
+	// buffers maps the address of an uploaded buffer's first byte to its GL
+	// buffer, so a list that shares buffers with the previous one uploads
+	// nothing.
+	buffers map[*byte]js.Value
+}
+
+// New creates a renderer on canvas. preserveDrawingBuffer keeps the frame
+// readable after it is presented, which tests need.
+func New(canvas js.Value, preserveDrawingBuffer bool) (*Renderer, error) {
+	attrs := js.Global().Get("Object").New()
+	attrs.Set("preserveDrawingBuffer", preserveDrawingBuffer)
+	attrs.Set("antialias", false)
+	gl := canvas.Call("getContext", "webgl2", attrs)
+	if gl.IsNull() || gl.IsUndefined() {
+		return nil, fmt.Errorf("webgl: WebGL2 is not available")
+	}
+	r := new(Renderer)
+	r.canvas = canvas
+	r.gl = gl
+	r.buffers = map[*byte]js.Value{}
+	var err error
+	if r.surface, err = r.link(surfaceVertexSource, surfaceFragmentSource,
+		[]string{"uMVP", "uNormal", "uLight", "uColor", "uBackColor", "uAmbient", "uDiffuse", "uTwoSided"}); err != nil {
+		return nil, err
+	}
+	if r.line, err = r.link(lineVertexSource, lineFragmentSource, []string{"uMVP", "uColor"}); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *Renderer) link(vertexSrc, fragmentSrc string, uniforms []string) (program, error) {
+	gl := r.gl
+	vs, err := r.compile(gl.Get("VERTEX_SHADER"), vertexSrc)
+	if err != nil {
+		return program{}, err
+	}
+	fs, err := r.compile(gl.Get("FRAGMENT_SHADER"), fragmentSrc)
+	if err != nil {
+		return program{}, err
+	}
+	p := gl.Call("createProgram")
+	gl.Call("attachShader", p, vs)
+	gl.Call("attachShader", p, fs)
+	gl.Call("bindAttribLocation", p, attribPosition, "aPos")
+	gl.Call("bindAttribLocation", p, attribNormal, "aNormal")
+	gl.Call("linkProgram", p)
+	if !gl.Call("getProgramParameter", p, gl.Get("LINK_STATUS")).Bool() {
+		return program{}, fmt.Errorf("webgl: link program: %s", gl.Call("getProgramInfoLog", p).String())
+	}
+	out := program{handle: p, loc: map[string]js.Value{}}
+	for _, name := range uniforms {
+		out.loc[name] = gl.Call("getUniformLocation", p, name)
+	}
+	return out, nil
+}
+
+func (r *Renderer) compile(kind js.Value, source string) (js.Value, error) {
+	sh := r.gl.Call("createShader", kind)
+	r.gl.Call("shaderSource", sh, source)
+	r.gl.Call("compileShader", sh)
+	if !r.gl.Call("getShaderParameter", sh, r.gl.Get("COMPILE_STATUS")).Bool() {
+		return js.Undefined(), fmt.Errorf("webgl: compile shader: %s", r.gl.Call("getShaderInfoLog", sh).String())
+	}
+	return sh, nil
+}
+
+// Size returns the framebuffer size in pixels.
+func (r *Renderer) Size() (width, height int) {
+	return r.gl.Get("drawingBufferWidth").Int(), r.gl.Get("drawingBufferHeight").Int()
+}
+
+// Info returns the unmasked renderer string, or the plain renderer string when
+// the browser hides it.
+func (r *Renderer) Info() string {
+	gl := r.gl
+	ext := gl.Call("getExtension", "WEBGL_debug_renderer_info")
+	if ext.IsNull() || ext.IsUndefined() {
+		return gl.Call("getParameter", gl.Get("RENDERER")).String()
+	}
+	return gl.Call("getParameter", ext.Get("UNMASKED_RENDERER_WEBGL")).String()
+}
+
+// Draw executes list on the whole framebuffer. It returns an error when WebGL
+// reports one while drawing.
+func (r *Renderer) Draw(list drawlist.DrawList) error {
+	gl := r.gl
+	w, h := r.Size()
+	gl.Call("viewport", 0, 0, w, h)
+	gl.Call("clearColor", list.ClearColor[0], list.ClearColor[1], list.ClearColor[2], list.ClearColor[3])
+	gl.Call("clearDepth", 1)
+	gl.Call("depthMask", true)
+	gl.Call("clear", gl.Get("COLOR_BUFFER_BIT").Int()|gl.Get("DEPTH_BUFFER_BIT").Int())
+
+	handles := r.sync(list.Buffers)
+	for _, pass := range list.Passes {
+		for _, c := range pass.Calls {
+			r.drawCall(handles, c)
+		}
+	}
+	if code := gl.Call("getError").Int(); code != 0 {
+		return fmt.Errorf("webgl: error 0x%x while drawing", code)
+	}
+	return nil
+}
+
+// sync uploads the buffers the renderer has not seen, frees the ones the list
+// no longer holds, and returns the GL buffer of each list entry.
+func (r *Renderer) sync(buffers []drawlist.Buffer) []js.Value {
+	gl := r.gl
+	handles := make([]js.Value, len(buffers))
+	live := map[*byte]struct{}{}
+	for i, b := range buffers {
+		if len(b.Data) == 0 {
+			handles[i] = js.Null()
+			continue
+		}
+		key := &b.Data[0]
+		live[key] = struct{}{}
+		if h, ok := r.buffers[key]; ok {
+			handles[i] = h
+			continue
+		}
+		h := gl.Call("createBuffer")
+		target := gl.Get("ARRAY_BUFFER")
+		if b.Target == drawlist.ElementArrayBuffer {
+			target = gl.Get("ELEMENT_ARRAY_BUFFER")
+		}
+		gl.Call("bindBuffer", target, h)
+		gl.Call("bufferData", target, uint8Array(b.Data), gl.Get("STATIC_DRAW"))
+		r.buffers[key] = h
+		handles[i] = h
+	}
+	for key, h := range r.buffers {
+		if _, ok := live[key]; !ok {
+			gl.Call("deleteBuffer", h)
+			delete(r.buffers, key)
+		}
+	}
+	return handles
+}
+
+func (r *Renderer) drawCall(handles []js.Value, c drawlist.Call) {
+	gl := r.gl
+	r.setState(c.State)
+
+	p := r.surface
+	if c.State.Program == drawlist.ProgramLine {
+		p = r.line
+	}
+	gl.Call("useProgram", p.handle)
+	u := c.Uniforms
+	gl.Call("uniformMatrix4fv", p.loc["uMVP"], false, float32Array(u.MVP[:]))
+	gl.Call("uniform4fv", p.loc["uColor"], float32Array(u.Color[:]))
+	if c.State.Program == drawlist.ProgramSurface {
+		gl.Call("uniformMatrix3fv", p.loc["uNormal"], false, float32Array(u.Normal[:]))
+		gl.Call("uniform3fv", p.loc["uLight"], float32Array(u.Light[:]))
+		gl.Call("uniform4fv", p.loc["uBackColor"], float32Array(u.BackColor[:]))
+		gl.Call("uniform1f", p.loc["uAmbient"], u.Ambient)
+		gl.Call("uniform1f", p.loc["uDiffuse"], u.Diffuse)
+		gl.Call("uniform1i", p.loc["uTwoSided"], boolInt(c.State.TwoSided))
+	}
+
+	gl.Call("bindBuffer", gl.Get("ARRAY_BUFFER"), handles[c.VertexBuffer])
+	gl.Call("enableVertexAttribArray", attribPosition)
+	gl.Call("vertexAttribPointer", attribPosition, 3, gl.Get("FLOAT"), false, c.Stride, c.PositionOffset)
+	if c.NormalOffset >= 0 {
+		gl.Call("enableVertexAttribArray", attribNormal)
+		gl.Call("vertexAttribPointer", attribNormal, 3, gl.Get("FLOAT"), false, c.Stride, c.NormalOffset)
+	} else {
+		gl.Call("disableVertexAttribArray", attribNormal)
+	}
+
+	if c.Mode == drawlist.Lines {
+		gl.Call("drawArrays", gl.Get("LINES"), 0, c.Count)
+		return
+	}
+	gl.Call("bindBuffer", gl.Get("ELEMENT_ARRAY_BUFFER"), handles[c.IndexBuffer])
+	gl.Call("drawElements", gl.Get("TRIANGLES"), c.Count, gl.Get("UNSIGNED_INT"), c.IndexOffset)
+}
+
+func (r *Renderer) setState(s drawlist.State) {
+	gl := r.gl
+	toggle := func(capability string, on bool) {
+		if on {
+			gl.Call("enable", gl.Get(capability))
+			return
+		}
+		gl.Call("disable", gl.Get(capability))
+	}
+	toggle("DEPTH_TEST", s.DepthTest)
+	toggle("CULL_FACE", s.CullBack)
+	toggle("POLYGON_OFFSET_FILL", s.PolygonOffset)
+	if s.CullBack {
+		gl.Call("cullFace", gl.Get("BACK"))
+	}
+	if s.PolygonOffset {
+		gl.Call("polygonOffset", s.OffsetFactor, s.OffsetUnits)
+	}
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// uint8Array copies b into a new Uint8Array.
+func uint8Array(b []byte) js.Value {
+	arr := js.Global().Get("Uint8Array").New(len(b))
+	js.CopyBytesToJS(arr, b)
+	return arr
+}
+
+// float32Array copies f into a new Float32Array.
+func float32Array(f []float32) js.Value {
+	raw := make([]byte, 0, 4*len(f))
+	for _, v := range f {
+		raw = binary.LittleEndian.AppendUint32(raw, math.Float32bits(v))
+	}
+	bytes := uint8Array(raw)
+	return js.Global().Get("Float32Array").New(bytes.Get("buffer"))
+}
+
+// Pixels reads the framebuffer back as RGBA bytes with rows top-down, which is
+// the flip of readPixels' bottom-up order. The result is a plain object with
+// width, height and a Uint8Array rgba.
+func (r *Renderer) Pixels() js.Value {
+	gl := r.gl
+	w, h := r.Size()
+	raw := js.Global().Get("Uint8Array").New(w * h * 4)
+	gl.Call("readPixels", 0, 0, w, h, gl.Get("RGBA"), gl.Get("UNSIGNED_BYTE"), raw)
+
+	flipped := js.Global().Get("Uint8Array").New(w * h * 4)
+	stride := w * 4
+	for y := range h {
+		flipped.Call("set", raw.Call("subarray", y*stride, (y+1)*stride), (h-1-y)*stride)
+	}
+	out := js.Global().Get("Object").New()
+	out.Set("width", w)
+	out.Set("height", h)
+	out.Set("rgba", flipped)
+	return out
+}
