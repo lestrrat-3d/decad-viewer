@@ -291,6 +291,25 @@ evaluated in the test.
 | Hover and edge highlight | cursor over a face → hover tint at that pixel, cursor off the canvas → the plain frame again; a selected edge draws the opaque selection colour on the background one pixel beside it | hover never drawn or never cleared; thick line not drawn |
 | Load failure | corrupt bytes → `load` rejects with L1's error text; a following `render()` still shows the previous scene; `panics()` = 0 | L1 errors lost in the JS bridge; a failed load clearing or corrupting the scene |
 
+## Page contract
+
+Lands with `web/index.html`. The tests run the shipped page and the shipped, hook-free program in headless Chrome at
+1280 x 800, with the server's `bodies.json` and files served by the test, and read pixels through the page's own
+`screenshot()`.
+
+| Test class | Oracle | Catches |
+|---|---|---|
+| Startup | both listed files load, appear in the panel by name, the status line says loaded without the error class, the canvas centre is not the clear colour and its corner is | startup list ignored; startup errors |
+| Empty start | no bodies, and the status line says how to open one | failure with nothing to open |
+| Toolbar | projection button toggles and relabels; display and pick menus set the modes; Top puts the eye above the target; Section and Distance show pressed | controls not reaching the viewer |
+| Body list | hiding every body leaves the clear colour at the canvas centre; show all restores it; a colour change, isolate and remove change the state and the rows | panel not controlling bodies |
+| Selection | a click lists the body and fills readings with volume 1000; Escape clears both; keys typed in the density field change nothing | panel not following clicks; shortcuts firing in text fields |
+| Section | On, axis Z and the slider show the flat cap colour at the canvas centre from the top; the value label and flip follow | section controls dead |
+| Open and drop | the Open input replaces, the Add input appends a STEP file, a drop replaces, a Shift drop appends; a junk file is an error in the status line and the scene stays | file paths not loading |
+| Downloads | Screenshot gives a PNG blob, Save view a JSON blob named for the format; Load view restores the saved eye | exports that never become files |
+
+Page text from files reaches the DOM only as `textContent`; there is no `innerHTML` in the page.
+
 ## Fixtures from the real producer
 
 - ALWAYS build fixtures by calling decad: construct the body, then `export.STEP` or `bodywire.Write`. The real
@@ -488,5 +507,5 @@ differ in the last bits across archs.
 - Browsers other than Chrome, and browser runs on macOS or Windows.
 - STEP files from producers other than decad, and STEP assemblies beyond the refusal test.
 - Frame-rate or memory benchmarks as CI gates.
-- UI layout, text, accessibility.
+- UI layout, styling, text and accessibility beyond the behaviours in "Page contract".
 - Fuzzing on PRs beyond replaying committed inputs.

@@ -5,49 +5,413 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>decad viewer</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #101828; color: #e6e9ef; font: 14px system-ui, sans-serif; }
-  #view { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
-  #bar { position: fixed; top: 8px; left: 8px; z-index: 1; display: flex; gap: 12px; align-items: center;
-         background: rgba(16, 24, 40, 0.8); padding: 6px 10px; border-radius: 6px; }
-  #status { white-space: pre-wrap; max-width: 60vw; }
-  #status.error { color: #ff8a80; }
+  :root {
+    --bg: #101828; --panel: #172033; --line: #2b3956; --text: #e6e9ef; --dim: #9aa6bd;
+    --accent: #ffbf40; --err: #ff8a80; --btn: #223050; --btn-on: #3b5a9a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+               font: 13px/1.4 system-ui, sans-serif; }
+  #app { display: grid; height: 100%; grid-template-columns: minmax(0, 1fr) 320px;
+         grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "bar bar" "view panel" "foot foot"; }
+  #toolbar { grid-area: bar; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center;
+             padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .group { display: flex; gap: 4px; align-items: center; }
+  button, .button, select, input[type=number], input[type=text] {
+    font: inherit; color: var(--text); background: var(--btn); border: 1px solid var(--line);
+    border-radius: 4px; padding: 3px 8px; }
+  button, .button { cursor: pointer; }
+  button:hover, .button:hover { background: #2c3f6a; }
+  button[aria-pressed=true] { background: var(--btn-on); border-color: var(--accent); }
+  .button input { display: none; }
+  #viewbox { grid-area: view; position: relative; min-width: 0; min-height: 0; }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #drop { position: absolute; inset: 8px; border: 2px dashed var(--accent); border-radius: 8px; display: none;
+          align-items: center; justify-content: center; font-size: 18px; background: rgba(16, 24, 40, .7);
+          pointer-events: none; }
+  body.dragging #drop { display: flex; }
+  #panel { grid-area: panel; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line);
+           padding: 0 10px 10px; }
+  #panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim);
+              margin: 14px 0 6px; }
+  .row { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+  .row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row input[type=range] { flex: 1; }
+  input[type=color] { width: 28px; height: 22px; padding: 0; border: 1px solid var(--line); background: none; }
+  .small { padding: 0 6px; }
+  .empty { color: var(--dim); font-style: italic; }
+  table { width: 100%; border-collapse: collapse; margin: 2px 0 8px; }
+  td { padding: 1px 4px; border-bottom: 1px solid var(--line); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.src { color: var(--dim); font-size: 11px; }
+  .title { font-weight: 600; margin-top: 8px; overflow-wrap: anywhere; }
+  #statusbar { grid-area: foot; display: flex; gap: 14px; padding: 4px 10px; background: var(--panel);
+               border-top: 1px solid var(--line); }
+  #status { flex: 1; white-space: pre-wrap; min-width: 0; }
+  #status.error { color: var(--err); }
+  #hint { color: var(--dim); }
+  @media (max-width: 760px) {
+    #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) 38vh auto;
+           grid-template-areas: "bar" "view" "panel" "foot"; }
+    #panel { border-left: 0; border-top: 1px solid var(--line); }
+    #hint { display: none; }
+  }
 </style>
 </head>
 <body>
-<canvas id="view"></canvas>
-<div id="bar">
-  <label>Open .dcs or .step <input id="file" type="file"></label>
-  <span id="status">loading viewer</span>
+<div id="app">
+  <header id="toolbar">
+    <div class="group">
+      <label class="button" title="Open .dcs or .step files, replacing the scene">Open
+        <input id="file-open" type="file" multiple accept=".dcs,.step,.stp,.json"></label>
+      <label class="button" title="Add .dcs or .step files to the scene">Add
+        <input id="file-add" type="file" multiple accept=".dcs,.step,.stp"></label>
+    </div>
+    <div class="group" role="group" aria-label="Views">
+      <button data-cmd="view" data-arg="front" title="Front (1)">Front</button>
+      <button data-cmd="view" data-arg="back" title="Back (2)">Back</button>
+      <button data-cmd="view" data-arg="left" title="Left (3)">Left</button>
+      <button data-cmd="view" data-arg="right" title="Right (4)">Right</button>
+      <button data-cmd="view" data-arg="top" title="Top (5)">Top</button>
+      <button data-cmd="view" data-arg="bottom" title="Bottom (6)">Bottom</button>
+      <button data-cmd="view" data-arg="iso" title="Iso (7)">Iso</button>
+      <button data-cmd="fit" title="Fit all (F)">Fit</button>
+      <button id="btn-fit-sel" data-cmd="fit-selection" title="Fit the selection (Z)">Fit sel.</button>
+      <button id="btn-projection" data-cmd="projection" data-arg="toggle" title="Toggle projection (P)">Perspective</button>
+    </div>
+    <div class="group">
+      <label>Display
+        <select id="display" data-cmd="display">
+          <option value="shaded-edges">Shaded + edges</option>
+          <option value="shaded">Shaded</option>
+          <option value="wireframe">Wireframe</option>
+          <option value="hidden-line">Hidden line</option>
+        </select></label>
+      <label>Pick
+        <select id="pickmode" data-cmd="pickmode">
+          <option value="auto">Auto</option>
+          <option value="face">Face</option>
+          <option value="edge">Edge</option>
+          <option value="body">Body</option>
+        </select></label>
+    </div>
+    <div class="group">
+      <button id="btn-section" aria-pressed="false" title="Section (C)">Section</button>
+      <button id="btn-distance" aria-pressed="false" title="Distance between two points (D)">Distance</button>
+    </div>
+    <div class="group">
+      <button id="btn-screenshot" title="Save a PNG of the view">Screenshot</button>
+      <button id="btn-save-view" title="Save the view as JSON">Save view</button>
+      <label class="button" title="Restore a saved view">Load view
+        <input id="file-view" type="file" accept=".json,application/json"></label>
+    </div>
+  </header>
+
+  <div id="viewbox">
+    <canvas id="view" tabindex="0" aria-label="3D view"></canvas>
+    <div id="drop">Drop .dcs, .step or view .json files</div>
+  </div>
+
+  <aside id="panel">
+    <h2>Bodies</h2>
+    <div id="bodies"></div>
+    <div class="row"><button id="btn-show-all" data-cmd="show-all">Show all</button></div>
+
+    <h2>Selection</h2>
+    <div id="selection"></div>
+    <div class="row"><button id="btn-clear-sel" data-cmd="clear-selection">Clear selection</button></div>
+
+    <h2>Readings</h2>
+    <div id="readouts"></div>
+
+    <h2>Section</h2>
+    <div class="row">
+      <label><input id="section-on" type="checkbox"> On</label>
+      <select id="section-axis" data-cmd="section-axis">
+        <option value="x">X</option><option value="y">Y</option><option value="z">Z</option>
+      </select>
+      <label><input id="section-flip" type="checkbox"> Flip</label>
+    </div>
+    <div class="row">
+      <input id="section-offset" type="range" min="0" max="1" step="0.01" value="0" aria-label="Section offset">
+      <span id="section-value" class="num"></span>
+    </div>
+
+    <h2>Measure and appearance</h2>
+    <div class="row">
+      <label>Density g/cm³ <input id="density" type="number" min="0.001" step="any" value="1" style="width: 80px"></label>
+    </div>
+    <div class="row">
+      <label>Background <input id="background" type="color" value="#102040"></label>
+      <button id="btn-clear-points" data-cmd="measure" data-arg="clear">Clear points</button>
+    </div>
+  </aside>
+
+  <footer id="statusbar">
+    <span id="status">loading viewer</span>
+    <span id="hint">1-7 views · F fit · Z fit selection · P projection · M display · C section · D distance · Esc clear</span>
+  </footer>
 </div>
+
 <script src="wasm_exec.js"></script>
 <script>
-const status = document.getElementById("status");
+"use strict";
+const $ = (id) => document.getElementById(id);
+const api = () => globalThis.decadViewer;
+let lastState = null;
+
 function say(text, isError) {
-  status.textContent = text;
-  status.className = isError ? "error" : "";
+  const el = $("status");
+  el.textContent = text;
+  el.className = isError ? "error" : "";
 }
-async function open(bytes, name) {
-  try {
-    const info = await globalThis.decadViewer.load(bytes);
-    say(name + ": " + info.bodies + (info.bodies === 1 ? " body" : " bodies"), false);
-  } catch (e) {
-    say(name + ": " + e, true);
+
+// run sends a command to the viewer and refreshes the panel. It reports an
+// error in the status line and returns the result text, or null on error.
+function run(name, arg) {
+  const r = api().run(name, arg === undefined ? "" : String(arg));
+  if (r.error) {
+    say(name + ": " + r.error, true);
+    refresh();
+    return null;
   }
+  refresh();
+  return r.result;
 }
+
+function refresh() {
+  if (!api()) return;
+  const text = api().state();
+  if (text === lastState) return;
+  lastState = text;
+  render(JSON.parse(text));
+}
+
+function fmt(v) {
+  if (v === 0) return "0";
+  return String(Number(v.toPrecision(7)));
+}
+
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  Object.assign(e, props || {});
+  for (const k of kids) e.append(k);
+  return e;
+}
+
+function render(st) {
+  $("btn-projection").textContent = st.projection === "ortho" ? "Orthographic" : "Perspective";
+  $("display").value = st.display;
+  $("pickmode").value = st.pickMode;
+  $("btn-section").setAttribute("aria-pressed", String(st.section.on));
+  $("btn-distance").setAttribute("aria-pressed", String(st.measure.tool === "distance"));
+  $("background").value = st.background;
+  if (document.activeElement !== $("density")) $("density").value = st.measure.density;
+  renderSection(st.section);
+  renderBodies(st.bodies);
+  renderSelection(st.selection);
+  renderReadouts(st.readouts);
+}
+
+function renderSection(sec) {
+  $("section-on").checked = sec.on;
+  $("section-flip").checked = sec.flip;
+  if (document.activeElement !== $("section-axis")) $("section-axis").value = sec.axis;
+  const range = $("section-offset");
+  range.min = sec.min;
+  range.max = sec.max;
+  range.step = (sec.max - sec.min) / 200 || 1;
+  if (document.activeElement !== range) range.value = sec.offset;
+  $("section-value").textContent = fmt(sec.offset) + " mm";
+}
+
+function renderBodies(bodies) {
+  const host = $("bodies");
+  if (bodies.length === 0) {
+    host.replaceChildren(el("div", { className: "empty", textContent: "no bodies" }));
+    return;
+  }
+  // Update rows in place when the count is unchanged, so a colour picker or a
+  // checkbox the user is using is not rebuilt under them.
+  if (host.children.length !== bodies.length || host.firstChild.className === "empty") {
+    host.replaceChildren(...bodies.map((_, i) => bodyRow(i)));
+  }
+  bodies.forEach((b, i) => {
+    const row = host.children[i];
+    row.querySelector(".name").textContent = b.name;
+    row.querySelector(".name").title = b.format + ", " + b.triangles + " triangles, chord " + fmt(b.chordMM) +
+      " mm" + (b.sheet ? ", sheet" : "");
+    row.querySelector("input[type=checkbox]").checked = b.visible;
+    const color = row.querySelector("input[type=color]");
+    if (document.activeElement !== color) color.value = b.color;
+  });
+}
+
+function bodyRow(i) {
+  const vis = el("input", { type: "checkbox", title: "Show or hide" });
+  vis.setAttribute("aria-label", "Visible");
+  vis.addEventListener("change", () => run("body-visible", i + " " + (vis.checked ? 1 : 0)));
+  const color = el("input", { type: "color", title: "Colour" });
+  color.addEventListener("input", () => run("body-color", i + " " + color.value));
+  const name = el("span", { className: "name grow" });
+  const only = el("button", { className: "small", textContent: "only", title: "Show only this body" });
+  only.addEventListener("click", () => run("isolate", i));
+  const del = el("button", { className: "small", textContent: "×", title: "Remove this body" });
+  del.setAttribute("aria-label", "Remove");
+  del.addEventListener("click", () => run("remove-body", i));
+  return el("div", { className: "row" }, vis, color, name, only, del);
+}
+
+function renderSelection(items) {
+  const host = $("selection");
+  if (items.length === 0) {
+    host.replaceChildren(el("div", { className: "empty", textContent: "click a face, an edge or a body" }));
+    return;
+  }
+  host.replaceChildren(...items.map((it, i) => {
+    const del = el("button", { className: "small", textContent: "×", title: "Deselect" });
+    del.setAttribute("aria-label", "Deselect");
+    del.addEventListener("click", () => run("deselect", i));
+    return el("div", { className: "row" }, el("span", { className: "grow", textContent: it.label, title: it.kind }), del);
+  }));
+}
+
+function renderReadouts(readouts) {
+  const host = $("readouts");
+  if (readouts.length === 0) {
+    host.replaceChildren(el("div", { className: "empty", textContent: "select something, or measure a distance" }));
+    return;
+  }
+  host.replaceChildren(...readouts.flatMap((r) => {
+    const rows = r.rows.map((row) => el("tr", {},
+      el("td", { textContent: row.name, title: row.note }),
+      el("td", { className: "num", textContent: fmt(row.value) + " " + row.unit, title: row.note }),
+      el("td", { className: "num", textContent: row.bound > 0 ? "± " + fmt(row.bound) : "" }),
+      el("td", { className: "src", textContent: row.source, title: row.note })));
+    return [el("div", { className: "title", textContent: r.title }), el("table", {}, ...rows)];
+  }));
+}
+
+function download(name, blob) {
+  const a = el("a", { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function screenshot() {
+  const r = api().screenshot();
+  if (r.error) return say("screenshot: " + r.error, true);
+  download("decad-viewer.png", new Blob([r.png], { type: "image/png" }));
+  say("saved decad-viewer.png (" + r.width + " x " + r.height + ")", false);
+}
+
+function saveView() {
+  const text = run("save-view");
+  if (text === null) return;
+  download("decad-view.json", new Blob([text], { type: "application/json" }));
+  say("saved decad-view.json", false);
+}
+
+async function restoreView(file) {
+  const r = api().run("restore-view", await file.text());
+  if (r.error) throw new Error(r.error);
+  const warnings = JSON.parse(r.result).warnings;
+  say(file.name + ": view restored" + (warnings.length ? " (" + warnings.join("; ") + ")" : ""), warnings.length > 0);
+}
+
+// openFiles loads the files in order. The first replaces the scene unless add is
+// set; the rest are added. A .json file is a saved view.
+async function openFiles(files, add) {
+  let loaded = 0;
+  for (const file of files) {
+    try {
+      if (file.name.toLowerCase().endsWith(".json")) {
+        await restoreView(file);
+        continue;
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const info = await api().load(bytes, file.name, add || loaded > 0);
+      loaded++;
+      say(file.name + ": " + info.bodies + (info.bodies === 1 ? " body" : " bodies") + " loaded", false);
+    } catch (e) {
+      say(file.name + ": " + e, true);
+    }
+  }
+  lastState = null;
+  refresh();
+}
+
+function wire() {
+  document.querySelectorAll("button[data-cmd]").forEach((b) => {
+    b.addEventListener("click", () => run(b.dataset.cmd, b.dataset.arg));
+  });
+  document.querySelectorAll("select[data-cmd]").forEach((s) => {
+    s.addEventListener("change", () => run(s.dataset.cmd, s.value));
+  });
+  $("file-open").addEventListener("change", async (ev) => {
+    await openFiles(Array.from(ev.target.files), false);
+    ev.target.value = "";
+  });
+  $("file-add").addEventListener("change", async (ev) => {
+    await openFiles(Array.from(ev.target.files), true);
+    ev.target.value = "";
+  });
+  $("file-view").addEventListener("change", async (ev) => {
+    await openFiles(Array.from(ev.target.files), true);
+    ev.target.value = "";
+  });
+  $("btn-section").addEventListener("click", () => run("section", "toggle"));
+  $("section-on").addEventListener("change", (ev) => run("section", ev.target.checked ? "on" : "off"));
+  $("section-flip").addEventListener("change", () => run("section-flip"));
+  $("section-offset").addEventListener("input", (ev) => run("section-offset", ev.target.value));
+  $("btn-distance").addEventListener("click", () => {
+    run("measure", $("btn-distance").getAttribute("aria-pressed") === "true" ? "off" : "distance");
+  });
+  $("density").addEventListener("change", (ev) => run("density", ev.target.value));
+  $("background").addEventListener("input", (ev) => run("background", ev.target.value));
+  $("btn-screenshot").addEventListener("click", screenshot);
+  $("btn-save-view").addEventListener("click", saveView);
+
+  let depth = 0;
+  window.addEventListener("dragenter", (ev) => { ev.preventDefault(); depth++; document.body.classList.add("dragging"); });
+  window.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; document.body.classList.remove("dragging"); } });
+  window.addEventListener("dragover", (ev) => ev.preventDefault());
+  window.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    depth = 0;
+    document.body.classList.remove("dragging");
+    if (ev.dataTransfer && ev.dataTransfer.files.length) openFiles(Array.from(ev.dataTransfer.files), ev.shiftKey);
+  });
+  new ResizeObserver(() => window.dispatchEvent(new Event("resize"))).observe($("viewbox"));
+}
+
+async function loadStartupBodies() {
+  let list = [];
+  try {
+    const resp = await fetch("bodies.json");
+    if (resp.ok) list = (await resp.json()) || [];
+  } catch (e) { /* no list: start empty */ }
+  const files = [];
+  for (const item of list) {
+    const resp = await fetch(item.url);
+    if (resp.ok) files.push(new File([await resp.arrayBuffer()], item.name));
+  }
+  if (files.length) await openFiles(files, false);
+}
+
 async function start() {
+  wire();
   const go = new Go();
   const result = await WebAssembly.instantiateStreaming(fetch("decad-viewer.wasm"), go.importObject);
   go.run(result.instance);
-  say("drag to orbit, shift-drag or right-drag to pan, wheel to zoom", false);
-
-  document.getElementById("file").addEventListener("change", async (ev) => {
-    const file = ev.target.files[0];
-    if (file) open(new Uint8Array(await file.arrayBuffer()), file.name);
-  });
-
-  const url = new URLSearchParams(location.search).get("body") || "body.dcs";
-  const resp = await fetch(url);
-  if (resp.ok) open(new Uint8Array(await resp.arrayBuffer()), url);
+  api().onchange = refresh;
+  globalThis.decadViewerReady = true;
+  refresh();
+  say("open a .dcs or .step file, or drop one here", false);
+  await loadStartupBodies();
+  globalThis.decadViewerStarted = true;
 }
 start().catch((e) => say(String(e), true));
 </script>

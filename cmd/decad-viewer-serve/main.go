@@ -3,6 +3,10 @@
 //
 //	go run ./cmd/decad-viewer-serve -body internal/fixture/testdata/corpus/current/plate-hole.dcs
 //
+// -body may be given several times; the page opens every file at start. With no
+// -body the page starts empty and opens files from its Open button or by drag
+// and drop.
+//
 // It must run from inside the module, because it compiles ./cmd/decad-viewer
 // with the installed Go toolchain.
 package main
@@ -31,18 +35,23 @@ func main() {
 
 func run() error {
 	addr := flag.String("addr", "127.0.0.1:8080", "listen address")
-	bodyPath := flag.String("body", "", "a .dcs file served as the initial body")
+	var paths []string
+	flag.Func("body", "a .dcs or .step file the page opens at start; may be repeated", func(v string) error {
+		paths = append(paths, v)
+		return nil
+	})
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	var body []byte
-	if *bodyPath != "" {
-		var err error
-		if body, err = os.ReadFile(*bodyPath); err != nil {
+	var bodies []serve.Body
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
 			return err
 		}
+		bodies = append(bodies, serve.Body{Name: filepath.Base(path), Data: data})
 	}
 
 	dir, err := os.MkdirTemp("", "decad-viewer-site-*")
@@ -54,7 +63,7 @@ func run() error {
 		return err
 	}
 
-	srv, err := serve.New(*addr, os.DirFS(dir), body)
+	srv, err := serve.New(*addr, os.DirFS(dir), bodies)
 	if err != nil {
 		return err
 	}

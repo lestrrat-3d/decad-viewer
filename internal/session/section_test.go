@@ -119,3 +119,13 @@ func TestSectionSheet(t *testing.T) {
 	}
 	require.Zero(t, stencilCalls(s.Frame()))
 }
+
+// TestStateBeforeLoad catches a page state that cannot be written before anything
+// is loaded: the section offset is not set yet and must not reach the JSON as NaN.
+func TestStateBeforeLoad(t *testing.T) {
+	text, err := session.New().StateJSON()
+	require.NoError(t, err)
+	require.JSONEq(t, `{"bodies":[],"projection":"persp","pickMode":"auto","display":"shaded-edges",`+
+		`"background":"#102040","selection":[],"section":{"on":false,"axis":"x","offset":0,"min":0,"max":0,"flip":false},`+
+		`"measure":{"tool":"off","points":[],"density":1},"readouts":[]}`, text)
+}

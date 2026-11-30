@@ -106,8 +106,12 @@ type SectionInfo struct {
 }
 
 func (s *Session) sectionInfo() SectionInfo {
+	offset := s.section.offset
+	if !finiteAll(offset) {
+		offset = 0 // nothing is loaded yet, so there is no middle to start at
+	}
 	return SectionInfo{
-		On: s.section.on, Axis: axisNames[s.section.axis], Offset: s.section.offset,
+		On: s.section.on, Axis: axisNames[s.section.axis], Offset: offset,
 		Min: s.section.lo, Max: s.section.hi, Flip: s.section.flip,
 	}
 }
