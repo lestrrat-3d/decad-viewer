@@ -1,497 +1,1255 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0c1016">
 <title>decad viewer</title>
+<script>
+// Theme, before the first paint. The choice is "auto" (follow the system),
+// "light" or "dark", kept in local storage; storage may be blocked, so every
+// access is wrapped. data-theme on <html> holds the resolved theme.
+"use strict";
+(() => {
+  const KEY = "decad-viewer.theme";
+  const order = ["auto", "light", "dark"];
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  let pref = "auto";
+  try { pref = localStorage.getItem(KEY) || "auto"; } catch (e) { /* storage blocked */ }
+  if (!order.includes(pref)) pref = "auto";
+  const apply = () => {
+    const theme = pref === "auto" ? (dark.matches ? "dark" : "light") : pref;
+    document.documentElement.dataset.theme = theme;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = theme === "dark" ? "#0c1016" : "#ffffff";
+  };
+  dark.addEventListener("change", apply);
+  apply();
+  globalThis.decadTheme = {
+    pref: () => pref,
+    set(p) {
+      pref = order.includes(p) ? p : "auto";
+      try { localStorage.setItem(KEY, pref); } catch (e) { /* storage blocked: the choice lasts for the visit */ }
+      apply();
+    },
+    cycle() { this.set(order[(order.indexOf(pref) + 1) % order.length]); },
+  };
+})();
+</script>
 <style>
   /* ---- Design tokens -------------------------------------------------
-     Every colour, size, radius, shadow and duration in this file comes from
-     here. One accent colour; everything else is a neutral. Text pairs below
-     meet WCAG AA (4.5:1) on the surface they sit on. */
+     Every colour, size, radius, shadow and duration comes from here. The
+     dark theme is the default block; [data-theme=light] overrides colours.
+     Text pairs meet WCAG AA (4.5:1) on the surface they sit on; --text is
+     AAA (7:1) everywhere and carries the key readouts. */
   :root {
     color-scheme: dark;
-
-    /* neutrals, darkest to lightest */
-    --c-bg: #0d1015;          /* page and toolbar well */
-    --c-surface: #141920;     /* panel, toolbar, status bar */
-    --c-raised: #1b212a;      /* controls at rest */
-    --c-raised-hover: #232b36;
-    --c-line: #2a3340;        /* hairlines */
-    --c-line-strong: #3a4556; /* control borders */
-    --c-text: #e7ebf1;        /* 14:1 on surface */
-    --c-text-dim: #9ba7b8;    /* 6.6:1 on surface */
-    --c-text-faint: #8090a4;  /* 5.1:1 on surface; hints only */
-
-    /* the accent and its states */
-    --c-accent: #3fa4ff;
-    --c-accent-strong: #7cc0ff;
-    --c-accent-bg: rgba(63, 164, 255, .16);
-    --c-on-accent: #04111f;   /* 7.6:1 on accent */
-
-    /* status */
-    --c-danger: #ff8f86;
-    --c-danger-bg: rgba(255, 143, 134, .12);
+    --bg: #090c11;
+    --bg-glow: radial-gradient(1100px 520px at 12% -12%, rgba(92, 179, 255, .13), transparent 62%),
+               radial-gradient(900px 480px at 108% 4%, rgba(132, 112, 255, .09), transparent 60%);
+    --surface-1: #10141b;      /* bars */
+    --surface-2: #141922;      /* panel, sheets, menus */
+    --surface-3: #1b212c;      /* controls at rest */
+    --surface-4: #242c39;      /* controls under the pointer */
+    --glass: rgba(20, 25, 34, .94);
+    --line: rgba(166, 186, 214, .12);
+    --line-strong: rgba(166, 186, 214, .22);
+    --text: #eef2f8;           /* 16:1 on surface-2 */
+    --text-2: #b7c2d2;         /* 9.6:1 */
+    --text-3: #8f9bae;         /* 6:1; hints and units */
+    --accent: #5cb3ff;         /* 7.6:1 on surface-2 */
+    --accent-strong: #a6d4ff;
+    --accent-bg: rgba(92, 179, 255, .15);
+    --accent-line: rgba(92, 179, 255, .55);
+    --accent-grad: linear-gradient(180deg, #7cc4ff, #4ea9fb);
+    --on-accent: #03111f;      /* 9:1 on the accent */
+    --danger: #ff9289;
+    --danger-bg: rgba(255, 146, 137, .12);
+    --ok: #66d9a8;
+    --warn: #ffc66e;
+    --warn-bg: rgba(255, 198, 110, .12);
+    --scrim: rgba(3, 6, 10, .62);
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
+    --shadow-2: 0 10px 28px rgba(0, 0, 0, .42), 0 2px 6px rgba(0, 0, 0, .3);
+    --shadow-3: 0 28px 70px rgba(0, 0, 0, .55), 0 6px 18px rgba(0, 0, 0, .35);
+    --highlight: inset 0 1px 0 rgba(255, 255, 255, .055);
+    --shadow-over: 0 10px 30px rgba(0, 0, 0, .45), 0 2px 6px rgba(0, 0, 0, .3);
+    --logo-1: #b9ddff; --logo-2: #5cb3ff; --logo-3: #2b6fc2; --logo-cut: #ff9a6b;
+    --knob: #c9d3e1;
 
     /* spacing, 4 px grid */
-    --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px;
-
+    --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-7: 32px; --sp-8: 40px;
     /* radius */
-    --r-1: 4px; --r-2: 6px; --r-3: 10px;
-
-    /* type scale */
-    --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    --font-num: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
-    --t-xs: 11px; --t-sm: 12px; --t-md: 13px; --t-lg: 15px; --t-xl: 18px;
-
-    /* elevation */
-    --e-1: 0 1px 2px rgba(0, 0, 0, .4);
-    --e-2: 0 6px 18px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .04);
-
+    --r-1: 6px; --r-2: 9px; --r-3: 12px; --r-4: 16px; --r-5: 22px; --r-pill: 999px;
+    /* type */
+    --font-ui: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-num: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Consolas, "Liberation Mono", monospace;
+    --fs-1: 12.5px; --fs-2: 13.5px; --fs-3: 14px; --fs-4: 16px; --fs-5: 20px; --fs-6: 26px;
     /* motion */
-    --dur-1: 90ms; --dur-2: 180ms; --ease: cubic-bezier(.2, .7, .2, 1);
-
+    --t-1: 120ms; --t-2: 220ms; --t-3: 380ms;
+    --ease: cubic-bezier(.2, .8, .2, 1);
+    --ease-sheet: cubic-bezier(.32, .72, 0, 1);
     /* layout */
-    --panel-w: 320px;
-    --control-h: 28px;
+    --ctl: 32px;               /* control height */
+    --appbar-h: 56px;
+    --status-h: 32px;
+    --panel-w: 348px;
+    --dock-h: 0px;
+    --sheet-h: 0px;
+    --safe-t: env(safe-area-inset-top, 0px);
+    --safe-r: env(safe-area-inset-right, 0px);
+    --safe-b: env(safe-area-inset-bottom, 0px);
+    --safe-l: env(safe-area-inset-left, 0px);
+  }
+  :root[data-theme=light] {
+    color-scheme: light;
+    --bg: #edf0f5;
+    --bg-glow: radial-gradient(1100px 520px at 12% -12%, rgba(10, 102, 194, .09), transparent 62%),
+               radial-gradient(900px 480px at 108% 4%, rgba(110, 90, 230, .07), transparent 60%);
+    --surface-1: #ffffff;
+    --surface-2: #ffffff;
+    --surface-3: #f2f4f8;
+    --surface-4: #e6eaf1;
+    --glass: rgba(255, 255, 255, .95);
+    --line: rgba(18, 34, 60, .10);
+    --line-strong: rgba(18, 34, 60, .19);
+    --text: #0d1520;           /* 17:1 on white */
+    --text-2: #374354;         /* 10:1 */
+    --text-3: #586477;         /* 6:1 */
+    --accent: #0a63bd;         /* 6:1 on white */
+    --accent-strong: #08519b;
+    --accent-bg: rgba(10, 99, 189, .10);
+    --accent-line: rgba(10, 99, 189, .45);
+    --accent-grad: linear-gradient(180deg, #1a74d0, #0a63bd);
+    --on-accent: #ffffff;
+    --danger: #b3261e;
+    --danger-bg: rgba(179, 38, 30, .08);
+    --ok: #08734c;
+    --warn: #8a5300;
+    --warn-bg: rgba(200, 130, 0, .10);
+    --scrim: rgba(14, 22, 36, .38);
+    --shadow-1: 0 1px 2px rgba(16, 30, 54, .10);
+    --shadow-2: 0 10px 28px rgba(16, 30, 54, .12), 0 2px 6px rgba(16, 30, 54, .08);
+    --shadow-3: 0 28px 70px rgba(16, 30, 54, .20), 0 6px 18px rgba(16, 30, 54, .10);
+    --highlight: inset 0 1px 0 rgba(255, 255, 255, .8);
+    --logo-1: #8fc6ff; --logo-2: #1479dc; --logo-3: #0a4f99; --logo-cut: #e8663a;
+    --knob: #ffffff;
   }
   @media (prefers-reduced-motion: reduce) {
-    :root { --dur-1: 0ms; --dur-2: 0ms; }
+    :root { --t-1: 0ms; --t-2: 0ms; --t-3: 0ms; }
+    *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important;
+      transition-duration: 0ms !important; scroll-behavior: auto !important; }
+  }
+  /* Touch screens get thumb-sized controls at every width. */
+  @media (pointer: coarse) {
+    :root { --ctl: 44px; }
   }
 
   /* ---- Base ---------------------------------------------------------- */
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--c-bg); color: var(--c-text);
-               font: var(--t-md)/1.45 var(--font-ui); -webkit-text-size-adjust: 100%; }
-  :focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; }
-  .sr-only, .button input[type=file] { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
-             overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-  .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
-  svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6;
+  html { height: 100%; background: var(--bg); overscroll-behavior: none; -webkit-text-size-adjust: 100%;
+         text-size-adjust: 100%; }
+  body { margin: 0; height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none;
+         background: var(--bg-glow), var(--bg); color: var(--text);
+         font: var(--fs-3)/1.45 var(--font-ui); -webkit-font-smoothing: antialiased;
+         -webkit-tap-highlight-color: transparent; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sr-only { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+             clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+  svg.i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7;
           stroke-linecap: round; stroke-linejoin: round; }
+  [hidden] { display: none !important; }
+  h2, h3 { margin: 0; }
 
   /* ---- Controls ------------------------------------------------------ */
-  button, .button, select, input[type=number], input[type=text] {
-    font: inherit; color: var(--c-text); background: var(--c-raised); border: 1px solid var(--c-line-strong);
-    border-radius: var(--r-2); height: var(--control-h); padding: 0 var(--s-2); }
-  button, .button { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap;
-    position: relative; user-select: none;
-    transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease); }
-  button:hover, .button:hover, select:hover { background: var(--c-raised-hover); border-color: #4b586c; }
-  button:active, .button:active { background: var(--c-bg); }
-  button[aria-pressed=true], button[aria-expanded=true].toggle {
-    background: var(--c-accent-bg); border-color: var(--c-accent); color: var(--c-accent-strong); }
-  button:disabled { opacity: .45; cursor: not-allowed; background: var(--c-raised); border-color: var(--c-line); }
-  .button:has(input:focus-visible) { outline: 2px solid var(--c-accent); outline-offset: 1px; }
-  .small { padding: 0 var(--s-2); min-width: var(--control-h); justify-content: center; font-size: var(--t-sm); }
-  .ghost { background: transparent; border-color: transparent; color: var(--c-text-dim); }
-  .ghost:hover { background: var(--c-raised-hover); color: var(--c-text); border-color: transparent; }
-  select { padding-right: var(--s-1); }
-  input[type=number] { width: 84px; text-align: right; }
-  input[type=checkbox] { width: 15px; height: 15px; margin: 0; accent-color: var(--c-accent); cursor: pointer; }
-  input[type=color] { width: 26px; height: 20px; padding: 0; border: 1px solid var(--c-line-strong);
+  button, select, input[type=number], input[type=text] {
+    font: inherit; color: var(--text); background: var(--surface-3); border: 1px solid var(--line-strong);
+    border-radius: var(--r-2); min-height: var(--ctl); padding: 0 var(--sp-3); }
+  button { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); cursor: pointer;
+    white-space: nowrap; position: relative; user-select: none; -webkit-user-select: none;
+    -webkit-touch-callout: none; touch-action: manipulation; box-shadow: var(--highlight);
+    transition: background var(--t-1) var(--ease), border-color var(--t-1) var(--ease),
+      color var(--t-1) var(--ease), transform var(--t-1) var(--ease), box-shadow var(--t-1) var(--ease); }
+  @media (hover: hover) {
+    button:hover:not(:disabled), select:hover:not(:disabled) { background: var(--surface-4); border-color: var(--line-strong); }
+  }
+  button:active:not(:disabled) { transform: scale(.97); }
+  button[aria-pressed=true], button[aria-expanded=true].toggle, button[aria-checked=true] {
+    background: var(--accent-bg); border-color: var(--accent-line); color: var(--accent-strong); }
+  :root[data-theme=light] button[aria-pressed=true],
+  :root[data-theme=light] button[aria-expanded=true].toggle { color: var(--accent-strong); }
+  button:disabled { opacity: .42; cursor: not-allowed; box-shadow: none; }
+  button.primary { background: var(--accent-grad); border-color: transparent; color: var(--on-accent); font-weight: 600;
+    box-shadow: 0 6px 18px -8px color-mix(in srgb, var(--accent) 80%, transparent), var(--highlight); }
+  @media (hover: hover) { button.primary:hover:not(:disabled) { background: var(--accent-grad); filter: brightness(1.08); } }
+  button.ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--text-2); }
+  @media (hover: hover) { button.ghost:hover:not(:disabled) { background: var(--surface-4); color: var(--text); } }
+  button.icon-btn { padding: 0; width: var(--ctl); min-width: var(--ctl); }
+  button.danger { color: var(--danger); }
+  select { padding-right: var(--sp-2); }
+  input[type=number] { width: 104px; text-align: right; }
+  input[type=color] { width: 44px; height: 32px; padding: 0; border: 1px solid var(--line-strong);
     border-radius: var(--r-1); background: none; cursor: pointer; }
-  input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
-  input[type=color]::-webkit-color-swatch { border: 0; border-radius: 3px; }
-  input[type=range] { flex: 1; min-width: 0; accent-color: var(--c-accent); height: 20px; cursor: pointer; }
+  input[type=color]::-webkit-color-swatch-wrapper { padding: 2px; }
+  input[type=color]::-webkit-color-swatch { border: 0; border-radius: 4px; }
+  input[type=color]::-moz-color-swatch { border: 0; border-radius: 4px; }
 
-  /* Tooltips: data-tip on any control, data-key for the shortcut. */
-  [data-tip]::after { content: attr(data-tip); position: absolute; top: calc(100% + 8px); left: 50%;
-    transform: translateX(-50%); z-index: 20; padding: 4px 8px; border-radius: var(--r-1);
-    background: #05070a; color: var(--c-text); border: 1px solid var(--c-line-strong); box-shadow: var(--e-2);
-    font-size: var(--t-sm); font-weight: 400; white-space: nowrap; pointer-events: none; opacity: 0;
-    transition: opacity var(--dur-2) var(--ease); }
-  [data-tip][data-key]::after { content: attr(data-tip) "  \00a0" attr(data-key); }
-  [data-tip]:hover::after, [data-tip]:focus-visible::after, .button:has(input:focus-visible)::after { opacity: 1; }
-  [data-tip]:hover::after { transition-delay: .4s; }
+  /* Switches: a checkbox drawn as a track and a knob. */
+  input[type=checkbox] { appearance: none; -webkit-appearance: none; flex: none; margin: 0; cursor: pointer;
+    position: relative; width: 40px; height: 24px; border-radius: var(--r-pill); background: var(--surface-4);
+    border: 1px solid var(--line-strong); transition: background var(--t-2) var(--ease), border-color var(--t-2) var(--ease); }
+  input[type=checkbox]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
+    border-radius: 50%; background: var(--knob); box-shadow: var(--shadow-1);
+    transition: transform var(--t-2) var(--ease), background var(--t-2) var(--ease); }
+  input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
+  input[type=checkbox]:checked::after { transform: translateX(16px); background: #fff; }
+  input[type=checkbox]:disabled { opacity: .42; cursor: not-allowed; }
+  /* The touch target of a switch is its whole label row (label.switch). */
+  label.switch { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--ctl); cursor: pointer; }
+
+  /* Eye toggle: the body visibility checkbox. */
+  input[type=checkbox].eye { width: var(--ctl); height: var(--ctl); border-radius: var(--r-2); background: transparent;
+    border-color: transparent; }
+  input[type=checkbox].eye::after { inset: 0; top: 0; left: 0; width: auto; height: auto; border-radius: 0; box-shadow: none;
+    background: var(--text-3); transform: none;
+    -webkit-mask: var(--eye-off) center / 20px no-repeat; mask: var(--eye-off) center / 20px no-repeat; }
+  input[type=checkbox].eye:checked { background: transparent; border-color: transparent; }
+  input[type=checkbox].eye:checked::after { transform: none; background: var(--text);
+    -webkit-mask-image: var(--eye-on); mask-image: var(--eye-on); }
+  :root {
+    --eye-on: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E");
+    --eye-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 4l16 16M10.6 6.1A10 10 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-2.9 3.6M6.3 7.4C3.9 9.1 2.5 12 2.5 12S6 18 12 18c1.6 0 3-.4 4.2-1'/%3E%3C/svg%3E");
+  }
+
+  /* Range: a slim track with a large thumb. */
+  input[type=range] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: var(--ctl);
+    background: transparent; cursor: pointer; margin: 0; touch-action: pan-y; --pct: 0%; }
+  input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: var(--r-pill);
+    background: linear-gradient(90deg, var(--accent) var(--pct), var(--surface-4) var(--pct)); }
+  input[type=range]::-moz-range-track { height: 6px; border-radius: var(--r-pill); background: var(--surface-4); }
+  input[type=range]::-moz-range-progress { height: 6px; border-radius: var(--r-pill); background: var(--accent); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8px;
+    border-radius: 50%; background: #fff; border: 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, .15), 0 2px 8px rgba(0, 0, 0, .35);
+    transition: transform var(--t-1) var(--ease); }
+  input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 0;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .15), 0 2px 8px rgba(0, 0, 0, .35); }
+  input[type=range]:active::-webkit-slider-thumb { transform: scale(1.12); }
+  input[type=range]:disabled { opacity: .4; cursor: not-allowed; }
+
+  /* Segmented choices. A .choice group drives a hidden <select> (data-for). */
+  .choice, .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--r-3); background: var(--surface-3);
+    border: 1px solid var(--line); }
+  .choice > button, .seg > button { border: 0; background: transparent; box-shadow: none; min-height: calc(var(--ctl) - 8px);
+    padding: 0 var(--sp-3); border-radius: var(--r-2); color: var(--text-2); font-size: var(--fs-2); font-weight: 500; }
+  #app .choice > button[aria-pressed=true], #toolbar .choice > button[aria-pressed=true] { background: var(--accent-bg);
+    color: var(--accent-strong); border: 0; box-shadow: inset 0 0 0 1px var(--accent-line); font-weight: 600; }
+  @media (hover: hover) { .choice > button:hover:not(:disabled), .seg > button:hover:not(:disabled) { background: var(--surface-4); color: var(--text); } }
+  .choice.block { display: flex; width: 100%; }
+  .choice.block > button { flex: 1 1 0; }
+
+  /* Tooltips: data-tip, plus data-key for the shortcut. Shown on hover with
+     a fine pointer and on keyboard focus; touch gets them by a long press. */
+  #tip { position: fixed; z-index: 60; max-width: min(320px, calc(100vw - 24px)); padding: 6px 10px;
+    border-radius: var(--r-2); background: var(--text); color: var(--bg); font-size: var(--fs-2); font-weight: 500;
+    box-shadow: var(--shadow-2); pointer-events: none; opacity: 0; transform: translateY(4px);
+    transition: opacity var(--t-1) var(--ease), transform var(--t-1) var(--ease); }
+  #tip.show { opacity: 1; transform: none; }
+  #tip kbd { font: 600 11px var(--font-num); margin-left: 8px; padding: 1px 5px; border-radius: 4px;
+    background: color-mix(in srgb, var(--bg) 18%, transparent); }
 
   /* ---- Layout -------------------------------------------------------- */
-  #app { display: grid; height: 100%; grid-template-columns: minmax(0, 1fr) var(--panel-w);
-         grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "bar bar" "view panel" "foot foot"; }
-  body.panel-closed #app { grid-template-columns: minmax(0, 1fr) 0; }
-  body.panel-closed #panel { visibility: hidden; border-left: 0; }
+  #app { display: grid; height: 100%; grid-template-rows: auto minmax(0, 1fr); }
+  #main { display: grid; min-height: 0; grid-template-columns: minmax(0, 1fr) var(--panel-w); gap: var(--sp-2);
+    padding: 0 var(--sp-2) var(--sp-2); }
+  body.panel-closed #main { grid-template-columns: minmax(0, 1fr) 0; gap: 0; }
+  body.panel-closed #panel { visibility: hidden; }
 
-  /* ---- Toolbar ------------------------------------------------------- */
-  #toolbar { grid-area: bar; display: flex; align-items: center; gap: var(--s-2) var(--s-3);
-    padding: var(--s-2) var(--s-3); background: var(--c-surface); border-bottom: 1px solid var(--c-line);
-    position: relative; z-index: 5; flex-wrap: wrap; }
-  .tgroup { display: flex; align-items: center; gap: var(--s-1); }
-  .tgroup + .tgroup { padding-left: var(--s-3); border-left: 1px solid var(--c-line); }
-  .tgroup.end { margin-left: auto; }
-  .tgroup > label.field { position: relative; display: flex; align-items: center; gap: 6px; color: var(--c-text-dim); font-size: var(--t-sm); }
-  .export .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .seg { display: inline-flex; }
-  .seg > button { border-radius: 0; margin-left: -1px; padding: 0 var(--s-2); }
-  .seg > button:first-child { border-radius: var(--r-2) 0 0 var(--r-2); margin-left: 0; }
-  .seg > button:last-child { border-radius: 0 var(--r-2) var(--r-2) 0; }
-  .seg > button:hover, .seg > button:focus-visible { z-index: 1; }
+  /* ---- App bar ------------------------------------------------------- */
+  #appbar { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--appbar-h);
+    padding: var(--safe-t) calc(var(--sp-3) + var(--safe-r)) 0 calc(var(--sp-3) + var(--safe-l));
+    position: relative; z-index: 20; }
+  .brand { display: flex; align-items: center; gap: 10px; order: 0; padding-right: var(--sp-2); min-width: 0; }
+  .brand svg.logo { width: 30px; height: 30px; flex: none; filter: drop-shadow(0 4px 10px rgba(60, 140, 255, .35)); }
+  .brand .word { font-size: var(--fs-4); letter-spacing: -.01em; white-space: nowrap; }
+  .brand .word b { font-weight: 700; }
+  .brand .word span { color: var(--text-3); font-weight: 450; }
+  #scene-chip { order: 1; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: var(--fs-2); color: var(--text-2); padding: 3px 10px; border-radius: var(--r-pill);
+    border: 1px solid var(--line); background: var(--surface-3); }
+  #scene-chip:empty { display: none; }
+  #appbar .grow { flex: 1; order: 2; }
+  .tgroup { display: flex; align-items: center; gap: var(--sp-1); }
+  #menu { display: contents; }
+  #menu .file { order: 1; }
+  #history-group { order: 3; }
+  #menu .export { order: 4; }
+  #menu .end { order: 5; }
+  #btn-panel { order: 6; }
+  #btn-more { order: 7; }
+  #appbar .tgroup + .tgroup, #appbar .sep { padding-left: var(--sp-2); margin-left: var(--sp-1); border-left: 1px solid var(--line); }
+  #menu .file { padding-left: var(--sp-3); margin-left: var(--sp-1); border-left: 1px solid var(--line); }
+  #appbar button:not(.primary) { background: transparent; border-color: transparent; box-shadow: none; color: var(--text-2); }
+  @media (hover: hover) { #appbar button:not(.primary):hover:not(:disabled) { background: var(--surface-3); color: var(--text); } }
+  #appbar button[aria-expanded=true].toggle { background: var(--accent-bg); color: var(--accent-strong); }
+  #appbar .lbl.fold { display: none; }
+  #btn-theme .val { display: none; }
+  @media (min-width: 1200px) and (min-height: 521px) {
+    #menu .export button { width: auto; padding: 0 var(--sp-2); }
+    #menu .export .lbl.fold { display: inline; font-size: var(--fs-2); }
+  }
+  .compact-only { display: none !important; }
 
-  /* ---- Viewport ------------------------------------------------------ */
+  /* ---- Stage: the canvas, the status line and the toolbar ------------ */
+  #stage { position: relative; min-height: 0; min-width: 0; display: grid;
+    grid-template-rows: minmax(0, 1fr) var(--status-h); grid-template-areas: "view" "status";
+    border-radius: var(--r-4); overflow: hidden; background: var(--surface-1);
+    box-shadow: var(--shadow-2), 0 0 0 1px var(--line); container-type: inline-size; container-name: stage; }
   #viewbox { grid-area: view; position: relative; min-width: 0; min-height: 0; background: #000; }
-  #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: 0; }
-  #view:focus-visible { outline: 2px solid var(--c-accent); outline-offset: -2px; }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: 0;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #view:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  /* A hairline and a soft inner shadow give the canvas depth; they take no input. */
+  #viewbox::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .04), inset 0 -40px 60px -50px rgba(0, 0, 0, .55); }
+  #viewbox.busy::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; z-index: 6;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 40% 100%;
+    background-repeat: no-repeat; animation: sweep 1.1s linear infinite; }
+  @keyframes sweep { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+
   .overlay { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
-    pointer-events: none; text-align: center; }
-  #empty-state .card { display: grid; justify-items: center; gap: var(--s-3); max-width: 360px; padding: var(--s-5);
-    pointer-events: auto; color: var(--c-text-dim); background: rgba(13, 16, 21, .78); border: 1px solid var(--c-line);
-    border-radius: var(--r-3); box-shadow: var(--e-2); }
-  #empty-state svg.big { width: 44px; height: 44px; stroke-width: 1.2; color: var(--c-accent); }
-  #empty-state h3 { margin: 0; font-size: var(--t-lg); color: var(--c-text); font-weight: 600; }
-  #empty-state p { margin: 0; }
+    pointer-events: none; text-align: center; padding: var(--sp-4); z-index: 4; }
+  /* Surfaces over the canvas are near-opaque instead of blurred: a backdrop
+     filter over a WebGL canvas that redraws can drop whole layers on some
+     compositors. */
+  .card { background: var(--glass);
+    border: 1px solid var(--line-strong); border-radius: var(--r-5); box-shadow: var(--shadow-over), var(--highlight); }
+
+  #empty-state .card { display: grid; justify-items: center; gap: var(--sp-3); max-width: 380px; padding: var(--sp-7) var(--sp-6);
+    pointer-events: auto; color: var(--text-2); }
+  #empty-state svg.logo { width: 64px; height: 64px; margin-bottom: var(--sp-1);
+    filter: drop-shadow(0 10px 24px rgba(60, 140, 255, .4)); animation: float 6s var(--ease) infinite; }
+  @keyframes float { 50% { transform: translateY(-5px); } }
+  #empty-state h3 { font-size: var(--fs-5); color: var(--text); font-weight: 650; letter-spacing: -.01em; }
+  #empty-state p { margin: 0; max-width: 30ch; }
+  #empty-state .actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; justify-content: center; margin-top: var(--sp-2); }
+  #empty-state small { color: var(--text-3); font-size: var(--fs-1); }
   body.ready.is-empty #empty-state { display: flex; }
-  #drop { inset: var(--s-3); border: 2px dashed var(--c-accent); border-radius: var(--r-3);
-    background: rgba(13, 16, 21, .82); flex-direction: column; gap: var(--s-2); color: var(--c-text);
-    font-size: var(--t-xl); }
-  #drop small { font-size: var(--t-md); color: var(--c-text-dim); }
-  #drop svg { width: 36px; height: 36px; color: var(--c-accent); }
-  #explode-banner { position: absolute; top: var(--s-3); left: 50%; transform: translateX(-50%); display: flex;
-    gap: var(--s-3); align-items: center; padding: var(--s-1) var(--s-2) var(--s-1) var(--s-3);
-    border: 1px solid var(--c-accent); border-radius: var(--r-3); background: var(--c-surface);
-    box-shadow: var(--e-2); z-index: 3; }
-  #explode-banner[hidden] { display: none; }
+
+  #loading { display: flex; z-index: 8; pointer-events: auto; background: var(--bg-glow), var(--bg);
+    transition: opacity var(--t-3) var(--ease), visibility var(--t-3); }
+  body.ready #loading { opacity: 0; visibility: hidden; pointer-events: none; }
+  #loading .load { display: grid; justify-items: center; gap: var(--sp-3); width: min(320px, 100%); }
+  #loading svg.logo { width: 72px; height: 72px; animation: breathe 1.8s var(--ease) infinite; }
+  @keyframes breathe { 50% { transform: scale(.92); opacity: .78; } }
+  #loading .title { font-size: var(--fs-4); font-weight: 600; }
+  #loading .sub { font-size: var(--fs-2); color: var(--text-3); min-height: 1.4em; }
+  .progress { width: 100%; height: 6px; border-radius: var(--r-pill); background: var(--surface-4); overflow: hidden; }
+  .progress > span { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent-grad);
+    transition: width var(--t-2) var(--ease); }
+  .progress.indeterminate > span { width: 35%; animation: indet 1.2s var(--ease) infinite; }
+  @keyframes indet { from { transform: translateX(-110%); } to { transform: translateX(320%); } }
+  #loading.failed svg.logo { animation: none; opacity: .5; }
+  #loading.failed .title { color: var(--danger); }
+  #loading.failed .progress { display: none; }
+
+  #drop { inset: var(--sp-3); border: 2px dashed var(--accent); border-radius: var(--r-4);
+    background: color-mix(in srgb, var(--bg) 82%, transparent); flex-direction: column; gap: var(--sp-2);
+    color: var(--text); font-size: var(--fs-5); font-weight: 600; z-index: 7; }
+  #drop small { font-size: var(--fs-3); color: var(--text-2); font-weight: 400; }
+  #drop svg { width: 40px; height: 40px; color: var(--accent); }
   body.dragging #drop { display: flex; }
   body.dragging #empty-state { display: none; }
 
+  /* The exploded-view cue: a small pill at the top edge of the canvas. Only
+     the pill takes input, so gestures anywhere else reach the canvas. */
+  #explode-banner { position: absolute; top: var(--sp-3); left: 50%; transform: translateX(-50%); z-index: 5;
+    display: flex; gap: var(--sp-3); align-items: center; max-width: calc(100% - 24px);
+    padding: 4px 4px 4px var(--sp-3); border-radius: var(--r-pill); color: var(--text);
+    background: var(--glass);
+    border: 1px solid var(--accent-line); box-shadow: var(--shadow-over); font-size: var(--fs-2);
+    animation: drop-in var(--t-2) var(--ease); }
+  #explode-banner svg { color: var(--accent); }
+  #explode-banner .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #explode-banner .t span { color: var(--text-2); }
+  #explode-banner button { min-height: 32px; border-radius: var(--r-pill); padding: 0 var(--sp-4); font-weight: 600; }
+  @keyframes drop-in { from { opacity: 0; transform: translate(-50%, -8px); } }
+
+  /* First-run note, just above the toolbar. */
+  #tour { position: absolute; z-index: 6; left: 50%; transform: translateX(-50%); bottom: 84px;
+    display: flex; align-items: center; gap: var(--sp-3); width: max-content; max-width: min(460px, calc(100% - 24px));
+    padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); font-size: var(--fs-2); color: var(--text-2);
+    border-radius: var(--r-4); animation: rise var(--t-3) var(--ease) both; }
+  #tour b { color: var(--text); font-weight: 600; }
+  #tour svg.i { color: var(--accent); }
+  #tour .acts { display: flex; gap: var(--sp-1); flex: none; }
+  @keyframes rise { from { opacity: 0; transform: translate(-50%, 10px); } }
+
+  /* ---- Status line --------------------------------------------------- */
+  #statusbar { grid-area: status; display: flex; align-items: center; gap: var(--sp-4); min-width: 0;
+    padding: 0 var(--sp-4); font-size: var(--fs-2); color: var(--text-2); background: var(--surface-1);
+    border-top: 1px solid var(--line); }
+  #status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #status.error { color: var(--danger); font-weight: 500; }
+  #statusbar[data-busy] #status::before { content: ""; display: inline-block; width: 11px; height: 11px;
+    margin-right: 8px; vertical-align: -1px; border-radius: 50%; border: 2px solid var(--line-strong);
+    border-top-color: var(--accent); animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #sel-info { flex: none; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--text); font-weight: 500; }
+  #sel-info:empty { display: none; }
+  /* With little room the selection outranks a status message that is not an error. */
+  @container stage (max-width: 700px) {
+    #statusbar:has(#sel-info:not(:empty)) #status:not(.error) { display: none; }
+    #sel-info { max-width: 100%; flex: 1; }
+  }
+  #sel-info::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%;
+    background: var(--accent); vertical-align: 1px; }
+  #hover { flex: none; color: var(--text-2); font-family: var(--font-num); font-size: var(--fs-1);
+    font-variant-numeric: tabular-nums; white-space: pre; }
+  #hint { flex: none; color: var(--text-3); font-size: var(--fs-1); }
+  @container stage (max-width: 1100px) { #hint { display: none; } }
+
+  /* ---- Toolbar: floats over the bottom of the canvas on wide screens -- */
+  #toolbar { position: absolute; z-index: 10; left: 50%; bottom: calc(var(--status-h) + 14px); transform: translateX(-50%);
+    display: flex; align-items: center; gap: 2px; padding: 5px; border-radius: var(--r-4);
+    background: var(--glass);
+    border: 1px solid var(--line-strong); box-shadow: var(--shadow-over), var(--highlight); max-width: calc(100% - 24px); }
+  #toolbar .tgroup { gap: 2px; }
+  #toolbar > .tgroup + .tgroup, #toolbar > .tgroup + button { margin-left: 4px; padding-left: 5px; border-left: 1px solid var(--line); }
+  #toolbar button { background: transparent; border-color: transparent; box-shadow: none; color: var(--text-2);
+    min-width: var(--ctl); padding: 0 var(--sp-2); border-radius: var(--r-2); }
+  @media (hover: hover) { #toolbar button:hover:not(:disabled) { background: var(--surface-4); color: var(--text); } }
+  #toolbar button[aria-pressed=true], #toolbar button[aria-expanded=true] { background: var(--accent-bg); color: var(--accent-strong); }
+  #toolbar .lbl.fold { display: none; }
+  @container stage (min-width: 1040px) { #toolbar .tools .lbl.fold { display: inline; } }
+  #toolbar .presets button { font-size: var(--fs-2); font-weight: 500; padding: 0 9px; }
+  #toolbar .presets svg { display: none; }
+  #toolbar .cam .lbl { display: none; }
+  .fly-toggle .chev { width: 14px; height: 14px; margin-left: -4px; color: var(--text-3); transition: transform var(--t-2) var(--ease); }
+  .tgroup.open > .fly-toggle .chev { transform: rotate(180deg); }
+  .fly-toggle.mode-on::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--accent); box-shadow: 0 0 0 2px var(--surface-2); }
+
+  /* Flyouts: a group's controls in a card that opens above its toggle. */
+  .tgroup.fly { position: relative; }
+  .fly-body { display: none; }
+  .fly-title { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2);
+    font-size: var(--fs-1); font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+  .fly-title .num { text-transform: none; letter-spacing: 0; font-size: var(--fs-3); color: var(--text); font-weight: 600; }
+  .tgroup.fly.open > .fly-body { display: grid; position: absolute; bottom: calc(100% + 14px); left: 50%;
+    transform: translateX(-50%); width: max-content; min-width: 280px; max-width: min(420px, calc(100vw - 24px));
+    gap: var(--sp-3); padding: var(--sp-4); border-radius: var(--r-4); z-index: 12;
+    background: var(--surface-2); border: 1px solid var(--line-strong); box-shadow: var(--shadow-over), var(--highlight);
+    animation: pop var(--t-2) var(--ease); }
+  @keyframes pop { from { opacity: 0; transform: translate(-50%, 6px) scale(.98); } }
+  @media (min-width: 900px) and (min-height: 521px) {
+    #explode-block.open > .fly-body { left: auto; right: -6px; transform: none; animation-name: pop-r; }
+  }
+  @keyframes pop-r { from { opacity: 0; transform: translateY(6px) scale(.98); } }
+  .fly-body .choice { width: 100%; }
+  .fly-body .choice > button { flex: 1 1 auto; }
+  .fly-body .note { margin: 0; font-size: var(--fs-2); color: var(--warn); display: flex; gap: var(--sp-2); align-items: center; }
+  .fly-body .row { display: flex; align-items: center; gap: var(--sp-3); }
+
+  /* The views group sits in the toolbar when the stage is wide enough, and
+     folds into a flyout otherwise. */
+  #views-group > .fly-toggle { display: none; }
+  #views-body { display: flex; align-items: center; gap: 2px; }
+  #views-body .fly-title { display: none; }
+  #views-body .seg { background: transparent; border: 0; padding: 0; }
+  #views-body .cam { margin-left: 4px; padding-left: 5px; border-left: 1px solid var(--line); border-radius: 0; }
+  @container stage (max-width: 760px) {
+    #views-group > .fly-toggle { display: inline-flex; }
+    #views-body { display: none; }
+    #views-group.open > #views-body { display: grid; }
+  }
+  #views-group.open > #views-body { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-2); }
+  #views-group.open > #views-body .fly-title { display: flex; grid-column: 1 / -1; order: -1; }
+  #views-group.open .presets, #views-group.open .cam { display: contents; }
+  #views-group.open #btn-projection { order: 1; }
+  #views-group.open .cam button[data-cmd=fit], #views-group.open #btn-fit-sel { order: 2; grid-column: span 2; }
+  #views-group.open .presets button, #views-group.open .cam button { flex-direction: column; gap: 4px; min-height: 64px;
+    padding: var(--sp-2) var(--sp-1); background: var(--surface-3); border: 1px solid var(--line); color: var(--text);
+    font-size: var(--fs-1); }
+  #views-group.open .presets svg, #views-group.open .cam .lbl { display: block; }
+  #views-group.open .presets svg, #views-group.open .cam svg { width: 26px; height: 26px; color: var(--accent); }
+  #views-group.open .cam button[data-cmd=fit], #views-group.open #btn-fit-sel { flex-direction: row; min-height: 52px; gap: var(--sp-2); }
+  #views-group.open .cam .lbl.fold { display: block; }
+  #views-group.open #btn-projection svg { display: none; }
+  #views-group.open #btn-projection .lbl::before { content: "Projection"; display: block; margin-bottom: 2px;
+    font-size: 11.5px; font-weight: 500; color: var(--text-3); }
+
   /* ---- Panel --------------------------------------------------------- */
-  #panel { grid-area: panel; overflow-y: auto; background: var(--c-surface); border-left: 1px solid var(--c-line);
-    scrollbar-width: thin; scrollbar-color: var(--c-line-strong) transparent; }
-  .pgroup { border-bottom: 1px solid var(--c-line); }
-  .pgroup > summary { list-style: none; display: flex; align-items: center; gap: 6px; padding: var(--s-2) var(--s-3);
-    cursor: pointer; font-size: var(--t-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .08em;
-    color: var(--c-text-dim); user-select: none; }
+  #panel { display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); border-radius: var(--r-4);
+    box-shadow: var(--shadow-2), 0 0 0 1px var(--line); overflow: hidden; }
+  .sheet-head { display: none; }
+  #panel-body { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-2) 0 var(--sp-4);
+    scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+  .pgroup { margin: 0 var(--sp-2) var(--sp-2); border-radius: var(--r-3); }
+  .pgroup + .pgroup { border-top: 1px solid var(--line); border-radius: 0; padding-top: var(--sp-1); }
+  .pgroup > summary { list-style: none; display: flex; align-items: center; gap: var(--sp-2); min-height: 40px;
+    padding: 0 var(--sp-2); cursor: pointer; user-select: none; border-radius: var(--r-2);
+    font-size: var(--fs-1); font-weight: 650; text-transform: uppercase; letter-spacing: .07em; color: var(--text-3); }
   .pgroup > summary::-webkit-details-marker { display: none; }
-  .pgroup > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor;
-    border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform var(--dur-2) var(--ease); }
-  .pgroup[open] > summary::before { transform: rotate(45deg); }
-  .pgroup > summary:hover { color: var(--c-text); }
-  .pgroup-body { padding: 0 var(--s-3) var(--s-3); display: grid; gap: var(--s-1); }
-  .row { display: flex; align-items: center; gap: var(--s-2); min-height: var(--control-h); }
+  .pgroup > summary svg.i { width: 16px; height: 16px; color: var(--text-3); }
+  .pgroup > summary::after { content: ""; margin-left: auto; width: 7px; height: 7px; border-right: 1.6px solid currentColor;
+    border-bottom: 1.6px solid currentColor; transform: rotate(45deg) translate(-2px, -2px);
+    transition: transform var(--t-2) var(--ease); }
+  .pgroup:not([open]) > summary::after { transform: rotate(-45deg); }
+  @media (hover: hover) { .pgroup > summary:hover { color: var(--text); } }
+  .pgroup-body { padding: 0 var(--sp-2) var(--sp-3); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
+  .row { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--ctl); }
   .row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row.item { padding: 0 var(--s-1); border-radius: var(--r-2); }
-  .row.item:hover { background: var(--c-raised); }
-  .row > label { display: flex; align-items: center; gap: 6px; }
-  .row .label { color: var(--c-text-dim); font-size: var(--t-sm); }
+  .row.item { padding: 2px var(--sp-1) 2px 2px; border-radius: var(--r-3); background: var(--surface-3);
+    border: 1px solid var(--line); }
+  .row > label { display: flex; align-items: center; gap: var(--sp-2); }
+  .row .label, .label { color: var(--text-2); font-size: var(--fs-2); }
   .row .push { margin-left: auto; }
-  .empty { color: var(--c-text-dim); padding: var(--s-1) 0; }
-  #readouts .title, #section-readings .title { font-weight: 600; margin: var(--s-2) 0 var(--s-1); overflow-wrap: anywhere; }
+  .row.wrap { flex-wrap: wrap; }
+  .empty { color: var(--text-3); padding: var(--sp-1) var(--sp-1); font-size: var(--fs-2); }
+  .note { color: var(--text-3); font-size: var(--fs-2); margin: 0; }
+  #bodies { display: grid; gap: var(--sp-1); }
+  #bodies .row.item { gap: var(--sp-1); }
+  #bodies .name { font-weight: 500; }
+  #bodies .meta { display: block; color: var(--text-3); font-size: var(--fs-1); font-weight: 400; }
+  #bodies input[type=color] { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line-strong); flex: none; }
+  #bodies input[type=color]::-webkit-color-swatch { border-radius: 50%; }
+  #bodies input[type=color]::-moz-color-swatch { border-radius: 50%; }
+  #bodies button.small, #selection button.small { width: 32px; min-width: 32px; min-height: 32px; padding: 0;
+    background: transparent; border-color: transparent; box-shadow: none; color: var(--text-3); }
+  @media (hover: hover) { #bodies button.small:hover, #selection button.small:hover { color: var(--text); background: var(--surface-4); } }
+  #bodies button.small svg.i, #selection button.small svg.i { width: 18px; height: 18px; }
+  #selection { display: grid; gap: var(--sp-1); }
+  #selection .row.item { padding-left: var(--sp-3); }
+  #selection .kind { font-size: var(--fs-1); color: var(--accent); text-transform: uppercase; letter-spacing: .06em;
+    font-weight: 650; flex: none; }
+  .actions-row { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+  .actions-row > button { flex: 1; }
+
+  #readouts .title, #section-readings .title { font-weight: 600; margin: var(--sp-2) 0 var(--sp-1); overflow-wrap: anywhere;
+    font-size: var(--fs-2); color: var(--text); }
   #readouts .title:first-child, #section-readings .title:first-child { margin-top: 0; }
-  table { width: 100%; border-collapse: collapse; font-size: var(--t-sm); }
-  td { padding: 3px var(--s-1); border-bottom: 1px solid var(--c-line); }
-  td.num { text-align: right; white-space: nowrap; }
-  td.src { color: var(--c-text-dim); font-size: var(--t-xs); }
+  table { width: 100%; border-collapse: collapse; font-size: var(--fs-2); }
+  td { padding: 5px var(--sp-1); border-bottom: 1px solid var(--line); vertical-align: baseline; }
+  tr:last-child td { border-bottom: 0; }
+  td:first-child { color: var(--text-2); }
+  td.num { text-align: right; white-space: nowrap; color: var(--text); font-weight: 550; }
+  td.num + td.num { color: var(--text-3); font-weight: 400; font-size: var(--fs-1); }
+  td.src { color: var(--text-3); font-size: var(--fs-1); text-align: right; }
+  td:first-child { padding-left: 0; }
+  td:last-child { padding-right: 0; }
+  td:empty { padding: 0; }
+  #section-readings td.num:nth-child(2) { font-size: var(--fs-4); font-weight: 650; }
+  .readcard { background: var(--surface-3); border: 1px solid var(--line); border-radius: var(--r-3); padding: var(--sp-2) var(--sp-3); }
+  #section-readings:empty { display: none; }
+  #section-readings { display: grid; gap: var(--sp-2); }
+  #section-readings .empty { padding: 0; }
 
-  /* ---- Status bar ---------------------------------------------------- */
-  #statusbar { grid-area: foot; display: flex; gap: var(--s-4); padding: 5px var(--s-3); font-size: var(--t-sm);
-    background: var(--c-surface); border-top: 1px solid var(--c-line); }
-  #status { flex: 1; white-space: pre-wrap; min-width: 0; color: var(--c-text-dim); }
-  #status.error { color: var(--c-danger); }
-  #hint { color: var(--c-text-faint); }
+  .sec-head { display: flex; align-items: center; gap: var(--sp-3); }
+  .sec-head label.switch { font-weight: 600; }
+  .offset { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--sp-3); }
+  #section-value, #explode-value { min-width: 7ch; text-align: right; font-size: var(--fs-4); font-weight: 650;
+    font-family: var(--font-ui); font-variant-numeric: tabular-nums; }
+  #section-value .unit { color: var(--text-2); font-weight: 400; font-size: var(--fs-2); }
+  #plane-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+  #plane-chips button { min-height: 32px; padding: 0 var(--sp-3); border-radius: var(--r-pill); font-size: var(--fs-2);
+    font-family: var(--font-num); }
+  #plane-chips button[aria-pressed=true] { box-shadow: 0 0 0 1px var(--accent-line); }
+  .swatches { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; }
+  .swatches button { width: 32px; min-width: 32px; min-height: 32px; padding: 0; border-radius: 50%;
+    background: var(--sw); border: 2px solid var(--line-strong); }
+  .swatches button[aria-pressed=true] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+  label.row-switch { justify-content: space-between; gap: var(--sp-3); }
+  label.row-switch > span { flex: 1; }
+  .bg-name { color: var(--text); }
+  .custom-well { position: relative; display: inline-flex; border-radius: 50%; }
+  .custom-well #background { width: 32px; height: 32px; border-radius: 50%; padding: 0; border: 0;
+    background: conic-gradient(#ff6b6b, #ffd36b, #6bff95, #6bd8ff, #8f6bff, #ff6bd2, #ff6b6b); }
+  .custom-well input[type=color]::-webkit-color-swatch-wrapper { padding: 5px !important; }
+  .custom-well input[type=color]::-webkit-color-swatch { border-radius: 50%; border: 2px solid var(--surface-2) !important; }
+  .custom-well input[type=color]::-moz-color-swatch { border-radius: 50%; border: 3px solid var(--surface-2); }
+  .readplane { display: grid; gap: var(--sp-2); }
+  .readplane-head { font-size: var(--fs-2); font-weight: 600; color: var(--text-2); }
+  .readplane-head b { font-size: var(--fs-1); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+  .readplane.current .readplane-head, .readplane.current .readplane-head b { color: var(--accent); }
+  .readcard td.num, #readouts td.num { font-family: var(--font-ui); font-variant-numeric: tabular-nums; }
+  td .unit { color: var(--text-2); font-weight: 400; }
+  .readcaption { font-size: var(--fs-1); color: var(--text-3); }
+  body.is-empty .needs-model { display: none !important; }
+  .no-model { display: none; margin: var(--sp-2) var(--sp-4); }
+  #measure-hint { position: absolute; top: var(--sp-3); left: 50%; transform: translateX(-50%); z-index: 5; display: flex;
+    align-items: center; gap: var(--sp-2); max-width: calc(100% - 24px); padding: 4px 4px 4px var(--sp-3);
+    border-radius: var(--r-pill); background: var(--glass); border: 1px solid var(--accent-line); box-shadow: var(--shadow-over);
+    font-size: var(--fs-2); font-weight: 500; white-space: nowrap; animation: drop-in var(--t-2) var(--ease); }
+  #measure-hint svg { color: var(--accent); }
+  #measure-hint > span { overflow: hidden; text-overflow: ellipsis; }
+  #measure-readings { display: none; border: 1px solid var(--line-strong); border-radius: var(--r-pill); min-height: 36px; }
+  @media (max-width: 899px), (max-height: 520px) { #measure-readings { display: inline-flex; } }
+  #explode-banner .why-short { display: none; }
+  .callout { display: flex; gap: var(--sp-3); align-items: flex-start; padding: var(--sp-3); border-radius: var(--r-3);
+    background: var(--warn-bg); color: var(--text); font-size: var(--fs-2); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
+  .callout svg.i { color: var(--warn); margin-top: 1px; }
 
-  /* ---- Narrow and touch: the panel becomes a sheet, labels fold into icons ---- */
-  @media (max-width: 1400px) {
-    button .lbl.fold { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-    button.has-icon { padding: 0 var(--s-2); }
+  /* ---- Help ---------------------------------------------------------- */
+  #help { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+    padding: var(--sp-4); background: var(--scrim);
+    animation: fade var(--t-2) var(--ease); }
+  @keyframes fade { from { opacity: 0; } }
+  #help .sheet { display: flex; flex-direction: column; width: min(680px, 100%); max-height: min(88dvh, 820px);
+    background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: var(--r-5); box-shadow: var(--shadow-3);
+    overflow: hidden; animation: pop-c var(--t-2) var(--ease); }
+  @keyframes pop-c { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+  #help header { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-4) var(--sp-3) var(--sp-5);
+    border-bottom: 1px solid var(--line); }
+  #help-close { background: transparent; border-color: transparent; box-shadow: none; color: var(--text-2); }
+  #help h2 { font-size: var(--fs-5); font-weight: 650; flex: 1; letter-spacing: -.01em; }
+  #help .help-body { overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-4) var(--sp-5) var(--sp-5);
+    display: grid; gap: var(--sp-5); }
+  #help h3 { font-size: var(--fs-1); text-transform: uppercase; letter-spacing: .07em; color: var(--text-3); margin-bottom: var(--sp-2); }
+  #help kbd { font: 600 12px var(--font-num); background: var(--surface-3); border: 1px solid var(--line-strong);
+    border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; white-space: nowrap; color: var(--text); }
+  #help td { padding: 7px var(--sp-1); }
+  #help td:first-child { white-space: nowrap; width: 1%; padding-right: var(--sp-4); }
+  .tool-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }
+  .tool-list li { display: grid; grid-template-columns: 36px 1fr; gap: 2px var(--sp-3); align-items: center;
+    padding: var(--sp-2); border-radius: var(--r-3); }
+  .tool-list li + li { border-top: 1px solid var(--line); border-radius: 0; }
+  .tool-list svg.i { grid-row: span 2; width: 36px; height: 36px; padding: 8px; border-radius: var(--r-2);
+    background: var(--accent-bg); color: var(--accent); }
+  .tool-list b { font-weight: 600; font-size: var(--fs-3); }
+  .tool-list span { color: var(--text-2); font-size: var(--fs-2); }
+  .where-compact { display: none; }
+
+  /* =====================================================================
+     Compact layout: phones in either orientation, small tablets and short
+     windows. The toolbar becomes a dock at the bottom (a rail on the right
+     in landscape), the panel a sheet over the canvas, and the export and
+     page actions move into the More menu of the top bar.
+     ===================================================================== */
+  @media (max-width: 899px), (max-height: 520px) {
+    :root { --ctl: 44px; --appbar-h: 52px; --status-h: 30px; --dock-h: 66px; }
+    body { font-size: 15px; }
+    .compact-only { display: revert !important; }
+    .wide-only { display: none !important; }
+    .where-compact { display: inline; }
+    .where-wide { display: none; }
+    button.compact-only { display: inline-flex !important; }
+
+    #main { grid-template-columns: minmax(0, 1fr); padding: 0; gap: 0; }
+    body.panel-closed #main { grid-template-columns: minmax(0, 1fr); }
+    #appbar { z-index: 35; padding-left: calc(var(--sp-3) + var(--safe-l)); padding-right: calc(var(--sp-2) + var(--safe-r));
+      background: var(--surface-1); border-bottom: 1px solid var(--line); gap: 2px; }
+    .brand .word span { display: none; }
+    #scene-chip { display: none; }
+    #appbar .tgroup + .tgroup, #appbar .sep { border-left: 0; padding-left: 0; margin-left: 0; }
+    #appbar button { width: 44px; min-width: 44px; padding: 0; }
+
+    /* More menu: the export, file and page actions as a list. */
+    #menu { display: none; position: fixed; z-index: 40; top: calc(var(--appbar-h) + var(--safe-t) + 6px);
+      right: calc(var(--sp-2) + var(--safe-r)); width: min(300px, calc(100vw - 16px)); padding: var(--sp-2);
+      background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: var(--r-4);
+      box-shadow: var(--shadow-3), var(--highlight); max-height: calc(100dvh - var(--appbar-h) - var(--safe-t) - 16px);
+      overflow-y: auto; animation: pop-m var(--t-2) var(--ease); }
+    @keyframes pop-m { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
+    #menu.open { display: grid; gap: 2px; }
+    #menu .tgroup { display: grid; gap: 2px; padding: 0; margin: 0; border: 0; }
+    #menu .tgroup + .tgroup { border-top: 1px solid var(--line); padding-top: var(--sp-1); margin-top: var(--sp-1); }
+    #appbar #menu button { width: 100%; justify-content: flex-start; gap: var(--sp-3); padding: 0 var(--sp-3);
+      min-height: 48px; color: var(--text); font-size: var(--fs-4); background: transparent; border: 0; }
+    #appbar #menu button.primary { color: var(--text); font-weight: 400; background: transparent; box-shadow: none; filter: none; }
+    #appbar #menu button svg.i { color: var(--text-2); }
+    #appbar #menu .lbl, #appbar #menu .lbl.fold { display: inline; }
+    #btn-theme .val { display: inline; margin-left: auto; color: var(--text-3); font-size: var(--fs-2); }
+    #btn-more[aria-expanded=true] { background: var(--surface-3) !important; color: var(--text) !important; }
+
+    #stage { border-radius: 0; box-shadow: none; grid-template-rows: minmax(0, 1fr) var(--status-h) auto;
+      grid-template-areas: "view" "status" "dock"; background: var(--surface-1); }
+    #statusbar { padding: 0 calc(var(--sp-4) + var(--safe-r)) 0 calc(var(--sp-4) + var(--safe-l)); gap: var(--sp-3); }
+    #hover, #hint { display: none; }
+
+    /* Dock. */
+    #toolbar { grid-area: dock; position: static; transform: none; max-width: none; display: grid;
+      grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: stretch; gap: 0; border-radius: 0;
+      padding: 4px calc(var(--sp-1) + var(--safe-r)) calc(4px + var(--safe-b)) calc(var(--sp-1) + var(--safe-l));
+      background: var(--surface-1); border: 0; border-top: 1px solid var(--line); box-shadow: none; }
+    #toolbar .tgroup { display: contents; }
+    #toolbar > .tgroup + .tgroup, #toolbar > .tgroup + button { margin: 0; padding: 0; border: 0; }
+    .dock-btn { flex-direction: column; gap: 3px; min-height: 56px; min-width: 0 !important; width: 100%;
+      padding: 4px 2px !important; font-size: 11.5px; font-weight: 550; letter-spacing: .01em; border-radius: var(--r-3) !important; }
+    #toolbar .dock-btn .lbl, #toolbar .dock-btn .lbl.fold { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+    #toolbar .dock-btn svg.i { width: 24px; height: 24px; }
+    #toolbar .dock-btn .chev { display: none; }
+    /* A filled pill means the button's flyout or sheet page is open; an accent
+       icon with a dot means its mode is on. */
+    #toolbar .dock-btn[aria-pressed=true], #toolbar .dock-btn.mode-on { background: transparent; color: var(--accent); }
+    #toolbar .dock-btn[aria-expanded=true]:not(#dock-panel), #toolbar .dock-btn.owner { background: var(--accent-bg); color: var(--accent-strong); }
+    #toolbar #dock-panel[aria-expanded=true]:not(.owner) { background: transparent; color: var(--text-2); }
+    #toolbar .dock-btn[aria-pressed=true]::after, #toolbar .dock-btn.mode-on::after { content: ""; position: absolute; top: 6px;
+      right: calc(50% - 19px); width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
+      box-shadow: 0 0 0 2px var(--surface-1); }
+    #toolbar .dock-btn:disabled { background: transparent !important; color: var(--text-3) !important; opacity: .7; }
+    #toolbar .dock-btn:disabled::after { display: none; }
+    #views-group > .fly-toggle { display: inline-flex; }
+    #views-body { display: none; }
+
+    /* Flyouts open above the dock, across its width. */
+    .tgroup.fly.open > .fly-body, #views-group.open > #views-body { display: grid; position: fixed; left: calc(var(--sp-2) + var(--safe-l));
+      right: calc(var(--sp-2) + var(--safe-r)); bottom: calc(var(--dock-h) + var(--status-h) + var(--safe-b) + 8px); transform: none; width: auto;
+      min-width: 0; max-width: 520px; margin: 0 auto; max-height: calc(100dvh - var(--appbar-h) - var(--dock-h) - 40px);
+      overflow-y: auto; animation: pop-d var(--t-2) var(--ease); }
+    @keyframes pop-d { from { opacity: 0; transform: translateY(8px); } }
+
+    /* Sheet. */
+    #panel { position: fixed; z-index: 30; left: var(--safe-l); right: var(--safe-r); bottom: calc(var(--dock-h) + var(--safe-b));
+      height: var(--sheet-h); max-height: calc(100dvh - var(--appbar-h) - var(--safe-t) - var(--dock-h) - var(--safe-b));
+      border-radius: var(--r-5) var(--r-5) 0 0; box-shadow: var(--shadow-3), 0 0 0 1px var(--line-strong);
+      transition: transform var(--t-3) var(--ease-sheet), visibility var(--t-3), height var(--t-3) var(--ease-sheet); }
+    #panel.dragging { transition: none; }
+    body.panel-closed #panel { transform: translateY(calc(100% + 12px)); }
+    body:not(.panel-closed) #viewbox { margin-bottom: max(0px, calc(var(--sheet-h) - var(--status-h))); }
+    .sheet-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-1);
+      padding: 0 var(--sp-2) var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+    .handle { grid-column: 1 / -1; height: 26px; display: flex; align-items: center; justify-content: center;
+      cursor: grab; touch-action: none; margin: 0 calc(-1 * var(--sp-2)) -2px calc(-1 * var(--sp-3)); }
+    .handle span { width: 40px; height: 5px; border-radius: var(--r-pill); background: var(--line-strong); }
+    .tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 3px; border-radius: var(--r-3);
+      background: var(--surface-3); border: 1px solid var(--line); }
+    .tabs button { flex: 1; min-height: 44px; padding: 0 var(--sp-2); border: 0; background: transparent; box-shadow: none;
+      color: var(--text-2); font-size: var(--fs-2); font-weight: 600; border-radius: var(--r-2); gap: 6px; }
+    .tabs button svg.i { display: none; }
+    .tabs button[aria-selected=true] { background: var(--accent-bg); color: var(--accent-strong); box-shadow: inset 0 0 0 1px var(--accent-line); }
+    #sheet-close { background: transparent; border-color: transparent; box-shadow: none; color: var(--text-2); }
+    #panel-body { padding: var(--sp-3) 0 calc(var(--sp-5)); }
+    #panel .pgroup { display: none; }
+    #panel[data-page=scene] .pgroup[data-page=scene], #panel[data-page=inspect] .pgroup[data-page=inspect],
+    #panel[data-page=section] .pgroup[data-page=section], #panel[data-page=settings] .pgroup[data-page=settings] { display: block; }
+    .pgroup { margin: 0 var(--sp-3) var(--sp-3); }
+    .pgroup + .pgroup { border-top: 0; padding-top: 0; border-radius: var(--r-3); }
+    .pgroup > summary { min-height: 44px; font-size: var(--fs-1); }
+    #bodies button.small, #selection button.small { width: 44px; min-width: 44px; min-height: 44px; }
+    #bodies input[type=color] { width: 44px; height: 44px; border: 0; background: transparent; padding: 0; }
+    #bodies input[type=color]::-webkit-color-swatch-wrapper { padding: 5px; }
+    #bodies input[type=color]::-webkit-color-swatch { border: 2px solid var(--line-strong); }
+    #panel-body { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
+      mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent); }
+    .choice > button, .fly-body .choice > button { min-height: 44px; }
+    #plane-chips button, .swatches button { min-height: 44px; }
+    .swatches button { width: 44px; min-width: 44px; }
+    input[type=checkbox]:not(.eye) { width: 48px; height: 28px; }
+    input[type=checkbox]:not(.eye)::after { width: 22px; height: 22px; }
+    input[type=checkbox]:not(.eye):checked::after { transform: translateX(20px); }
+    input[type=range]::-webkit-slider-thumb { width: 28px; height: 28px; margin-top: -11px; }
+    input[type=range]::-moz-range-thumb { width: 28px; height: 28px; }
+    td { padding: 7px var(--sp-1); }
+    table { font-size: var(--fs-3); }
+    #explode-banner { top: var(--sp-2); }
+    #explode-banner .t { display: grid; line-height: 1.25; }
+    #explode-banner .why { display: none; }
+    #explode-banner .why-short { display: block; color: var(--text-2); font-size: var(--fs-1); }
+    body:not(.panel-closed) #measure-hint, body:not(.panel-closed) #statusbar > * { visibility: hidden; }
+    .pgroup.page-first > summary { display: none; }
+    body.is-empty #panel[data-page=inspect] .no-model, body.is-empty #panel[data-page=section] .no-model { display: block; }
+    .custom-well #background { width: 44px; height: 44px; }
+    #explode-banner button { min-height: 44px; }
+    #tour { bottom: var(--sp-3); }
+    #help { padding: 0; align-items: flex-end; }
+    #help .sheet { width: 100%; max-height: calc(100dvh - var(--safe-t) - 24px); border-radius: var(--r-5) var(--r-5) 0 0;
+      padding-bottom: var(--safe-b); animation: up var(--t-3) var(--ease-sheet); }
+    @keyframes up { from { transform: translateY(40px); opacity: 0; } }
+    #help header { padding-left: calc(var(--sp-5) + var(--safe-l)); }
   }
-  @media (max-width: 1100px) {
-    .button .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-    .button { padding: 0 var(--s-2); }
-    #hint { display: none; }
+
+  /* Tablets in portrait: the sheet and flyouts stay a readable width. */
+  @media (min-width: 640px) and (max-width: 899px) and (min-height: 521px) {
+    #toolbar { padding-left: max(var(--sp-1), calc((100vw - 600px) / 2)); padding-right: max(var(--sp-1), calc((100vw - 600px) / 2)); }
+    #panel { left: calc((100vw - 640px) / 2); right: calc((100vw - 640px) / 2); }
   }
-  @media (max-width: 760px) {
-    :root { --control-h: 36px; --panel-w: 100%; }
-    #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;
-           grid-template-areas: "bar" "view" "foot"; }
-    body.panel-closed #app { grid-template-columns: minmax(0, 1fr); }
-    #toolbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-    .tgroup { flex: none; }
-    [data-tip]::after { display: none; }
-    #panel { position: fixed; left: 0; right: 0; bottom: 0; max-height: 58vh; z-index: 10; border-left: 0;
-      border-top: 1px solid var(--c-line-strong); border-radius: var(--r-3) var(--r-3) 0 0; box-shadow: var(--e-2);
-      transition: transform var(--dur-2) var(--ease), visibility var(--dur-2); }
-    body.panel-closed #panel { transform: translateY(100%); visibility: hidden; border-top: 0; }
-    .tgroup.end { margin-left: 0; order: -1; padding-left: 0; border-left: 0; }
-    #statusbar { padding-bottom: calc(5px + env(safe-area-inset-bottom)); }
+
+  /* Landscape phones: a rail on the right and a drawer beside it. */
+  @media (max-height: 520px) and (orientation: landscape) {
+    :root { --appbar-h: 44px; --status-h: 28px; --dock-h: 0px; --rail-w: calc(76px + var(--safe-r)); --drawer-w: min(380px, 46vw); }
+    #appbar { min-height: var(--appbar-h); }
+    .brand svg.logo { width: 26px; height: 26px; }
+    #appbar button { min-height: 44px; height: 44px; }
+    #stage { grid-template-columns: minmax(0, 1fr) var(--rail-w); grid-template-rows: minmax(0, 1fr);
+      grid-template-areas: "view dock"; }
+    /* The status line lies over the bottom of the canvas and takes no input. */
+    #statusbar { grid-area: view; align-self: end; z-index: 4; pointer-events: none; background: linear-gradient(transparent, rgba(5, 8, 13, .7));
+      border-top: 0; color: #e6ebf2; height: var(--status-h); }
+    #statusbar #status.error { color: #ffb3ac; }
+    #sel-info { color: #fff; }
+    #tour { bottom: calc(var(--status-h) + 6px) !important; }
+    #toolbar { grid-auto-flow: row; grid-auto-rows: minmax(0, 1fr); grid-auto-columns: auto; border-top: 0;
+      border-left: 1px solid var(--line); padding: 2px calc(4px + var(--safe-r)) calc(2px + var(--safe-b)) 4px; }
+    .dock-btn { min-height: 44px; font-size: 11px; gap: 1px; }
+    #toolbar .dock-btn svg.i { width: 21px; height: 21px; }
+    .tgroup.fly.open > .fly-body, #views-group.open > #views-body { left: auto; right: calc(var(--rail-w) + 8px); bottom: 8px; top: auto;
+      width: min(400px, calc(100vw - var(--rail-w) - 24px - var(--safe-l))); max-height: calc(100dvh - var(--appbar-h) - 24px); }
+    #views-group.open .presets button, #views-group.open .cam button { min-height: 52px; }
+    #panel { top: calc(var(--appbar-h) + var(--safe-t)); bottom: 0; left: auto; right: var(--rail-w); width: var(--drawer-w);
+      height: auto; max-height: none; border-radius: var(--r-4) 0 0 0; }
+    body.panel-closed #panel { transform: translateX(calc(100% + var(--rail-w))); }
+    body:not(.panel-closed) #viewbox, body:not(.panel-closed) #statusbar { margin-bottom: 0; margin-right: var(--drawer-w); }
+    body:not(.panel-closed) #statusbar > * { visibility: visible; }
+    #menu.open { grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(560px, calc(100vw - var(--rail-w) - 24px)); column-gap: var(--sp-2); }
+    #menu .tgroup + .tgroup { border-top: 0; margin-top: 0; padding-top: 0; }
+    #appbar #menu button { min-height: 44px; }
+    .handle { display: none; }
+    .sheet-head { padding-top: var(--sp-2); }
+    #menu { right: calc(var(--rail-w) + 8px); }
+    #tour { bottom: var(--sp-2); max-width: min(420px, calc(100% - 24px)); font-size: var(--fs-1); }
+    #tour .acts button:first-child { min-height: 36px; }
+    #explode-banner { top: var(--sp-1); }
   }
-</style>
-<style id="help-style">
-  /* help-overlay and hover-readout: self-contained */
-  #help { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
-          background: rgba(16, 24, 40, .75); }
-  #help[hidden] { display: none; }
-  #help .sheet { background: var(--c-surface); border: 1px solid var(--c-line-strong); border-radius: 8px;
-                 padding: 12px 16px; max-width: min(560px, 94vw); max-height: 90vh; overflow-y: auto; }
-  #help h2 { margin: 0 0 8px; font-size: 14px; }
-  #help kbd { font: 12px ui-monospace, monospace; background: var(--c-raised); border: 1px solid var(--c-line-strong);
-              border-radius: 3px; padding: 0 5px; white-space: nowrap; }
-  #hover { color: var(--c-text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>
 </head>
 <body>
-<!-- Icon sprite. Add a <symbol> and reference it with <svg class="i"><use href="#i-name"/></svg>. -->
+<!-- Icon sprite, 24 px grid, 1.7 px strokes. Add a <symbol> and reference it
+     with <svg class="i"><use href="#i-name"/></svg>. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
-  <symbol id="i-open" viewBox="0 0 16 16"><path d="M1.5 12.5V3.5h4l1.5 1.5h7.5v7.5z"/></symbol>
-  <symbol id="i-add" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
-  <symbol id="i-fit" viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></symbol>
-  <symbol id="i-fit-sel" viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/><circle cx="8" cy="8" r="2"/></symbol>
-  <symbol id="i-projection" viewBox="0 0 16 16"><path d="M2 5l6-2.5L14 5v6l-6 2.5L2 11zM2 5l6 2.5L14 5M8 7.5v6"/></symbol>
-  <symbol id="i-section" viewBox="0 0 16 16"><path d="M3 5l5-2.5L13 5v6l-5 2.5L3 11z"/><path d="M1 8h14" stroke-dasharray="2 1.5"/></symbol>
-  <symbol id="i-distance" viewBox="0 0 16 16"><path d="M2 13L14 3M2 10v3h3M14 6V3h-3"/></symbol>
-  <symbol id="i-camera" viewBox="0 0 16 16"><path d="M1.5 5h3l1-1.5h5L11.5 5h3v8h-13z"/><circle cx="8" cy="8.8" r="2.3"/></symbol>
-  <symbol id="i-save" viewBox="0 0 16 16"><path d="M8 2v8M4.5 6.5L8 10l3.5-3.5M2.5 13h11"/></symbol>
-  <symbol id="i-load" viewBox="0 0 16 16"><path d="M8 10V2M4.5 5.5L8 2l3.5 3.5M2.5 13h11"/></symbol>
-  <symbol id="i-panel" viewBox="0 0 16 16"><path d="M2 3h12v10H2zM10 3v10"/></symbol>
-  <symbol id="i-cube" viewBox="0 0 48 48"><path d="M24 5l16 8v18l-16 8-16-8V13zM8 13l16 8 16-8M24 21v18"/></symbol>
-  <symbol id="i-drop" viewBox="0 0 16 16"><path d="M8 11V2M4.5 5.5L8 2l3.5 3.5M2 10v4h12v-4"/></symbol>
+  <symbol id="logo" viewBox="0 0 32 32">
+    <path d="M16 2.6 27.6 9.3 16 16 4.4 9.3z" style="fill:var(--logo-1)"/>
+    <path d="M4.4 9.3 16 16v13.4L4.4 22.7z" style="fill:var(--logo-2)"/>
+    <path d="M16 16l11.6-6.7v13.4L16 29.4z" style="fill:var(--logo-3)"/>
+    <path d="M4.4 17.6 16 24.3l11.6-6.7" style="fill:none;stroke:var(--logo-cut);stroke-width:1.6;stroke-linecap:round"/>
+  </symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9.5A1.5 1.5 0 0 0 19.5 8h-7.3l-2-2.5H4.5A1.5 1.5 0 0 0 3 7z"/></symbol>
+  <symbol id="i-add" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6M9 14h6"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 2.8 20 7.4v9.2L12 21.2 4 16.6V7.4z"/><path d="M4 7.4l8 4.6 8-4.6M12 12v9.2"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-fit-sel" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r=".6" fill="currentColor"/></symbol>
+  <symbol id="i-projection" viewBox="0 0 24 24"><path d="M3 7.5 9.5 9v6L3 16.5zM9.5 9 21 4v16l-11.5-5"/></symbol>
+  <symbol id="i-style" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" fill-opacity=".35"/></symbol>
+  <symbol id="i-section" viewBox="0 0 24 24"><path d="M7 3.5h10a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z"/><path d="M2.5 14.5 6 10.5h15.5l-3.5 4z" fill="currentColor" fill-opacity=".3"/></symbol>
+  <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M3.5 16.5 16.5 3.5l4 4-13 13z"/><path d="M7.2 12.8 9 14.6M10.2 9.8 12 11.6M13.2 6.8 15 8.6"/></symbol>
+  <symbol id="i-explode" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><path d="M12 9.5v5M9.5 12h5" stroke-width="1.3"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3.5 21 8.5l-9 5-9-5z"/><path d="M3 12.5l9 5 9-5M3 16.5l9 5 9-5"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 7.5h3L8.5 5h7L17 7.5h3a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3.5v11M7.5 10l4.5 4.5 4.5-4.5M4 19.5h16"/></symbol>
+  <symbol id="i-load" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4 19.5h16"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 0 1 5 .9c0 1.8-2.5 2.2-2.5 3.9"/><circle cx="12" cy="17.2" r=".7" fill="currentColor"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="18.5" cy="12" r="1.5" fill="currentColor"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M14.5 4v16"/></symbol>
+  <symbol id="i-solo" viewBox="0 0 24 24"><rect x="8" y="8" width="8" height="8" rx="1.5" fill="currentColor" fill-opacity=".3"/><rect x="3" y="3" width="4" height="4" rx="1" stroke-dasharray="1.5 1.5"/><rect x="17" y="3" width="4" height="4" rx="1" stroke-dasharray="1.5 1.5"/><rect x="3" y="17" width="4" height="4" rx="1" stroke-dasharray="1.5 1.5"/><rect x="17" y="17" width="4" height="4" rx="1" stroke-dasharray="1.5 1.5"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m7 14 5-5 5 5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-flip" viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="2 2.2"/><path d="M8.5 7 3.5 12l5 5zM15.5 7l5 5-5 5z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
+  <symbol id="i-puck" viewBox="0 0 24 24"><ellipse cx="12" cy="16" rx="8.5" ry="3.5"/><path d="M3.5 16v-2.2C3.5 11.7 7.3 10 12 10s8.5 1.7 8.5 3.8V16"/><ellipse cx="12" cy="8.5" rx="4" ry="1.8"/><path d="M8 8.5v2M16 8.5v2"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.7v.1"/></symbol>
+  <symbol id="i-inspect" viewBox="0 0 24 24"><path d="M4 6h10M4 11h7M4 16h5"/><circle cx="16.5" cy="14.5" r="3.5"/><path d="m19 17 2.5 2.5"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></symbol>
+  <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M3.5 14v4.5a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5V14"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11M11 10.5V4.5a1.5 1.5 0 0 1 3 0v6M14 10.5V6a1.5 1.5 0 0 1 3 0v7.5c0 4-2.5 6.5-6 6.5-2.6 0-4.1-1.2-5.4-3.2L3.8 14a1.5 1.5 0 0 1 2.4-1.8L8 14.5"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7 14h10"/></symbol>
+  <symbol id="v-front" viewBox="0 0 24 24"><path d="M4 7.5 12 12v9l-8-4.5z" fill="currentColor" fill-opacity=".75" stroke="none"/><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></symbol>
+  <symbol id="v-back" viewBox="0 0 24 24"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/><path d="M4 7.5 12 3v9l-8 4.5z" fill="currentColor" fill-opacity=".3" stroke-dasharray="1.6 1.8"/></symbol>
+  <symbol id="v-left" viewBox="0 0 24 24"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/><path d="M12 3 4 7.5v9" fill="none"/><path d="M4 7.5 4 16.5 12 12V3z" fill="currentColor" fill-opacity=".22" stroke-dasharray="1.6 1.8"/></symbol>
+  <symbol id="v-right" viewBox="0 0 24 24"><path d="M12 12l8-4.5v9L12 21z" fill="currentColor" fill-opacity=".75" stroke="none"/><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></symbol>
+  <symbol id="v-top" viewBox="0 0 24 24"><path d="M12 3 20 7.5 12 12 4 7.5z" fill="currentColor" fill-opacity=".75" stroke="none"/><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></symbol>
+  <symbol id="v-bottom" viewBox="0 0 24 24"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/><path d="M4 16.5 12 12l8 4.5L12 21z" fill="currentColor" fill-opacity=".3" stroke-dasharray="1.6 1.8"/></symbol>
+  <symbol id="v-iso" viewBox="0 0 24 24"><path d="M12 3 20 7.5 12 12 4 7.5z" fill="currentColor" fill-opacity=".55" stroke="none"/><path d="M4 7.5 12 12v9l-8-4.5z" fill="currentColor" fill-opacity=".32" stroke="none"/><path d="M12 12l8-4.5v9L12 21z" fill="currentColor" fill-opacity=".18" stroke="none"/><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></symbol>
 </svg>
 
+<!-- File inputs. Buttons with data-file open them, so any number of
+     buttons can reach one input. -->
+<div class="sr-only">
+  <input id="file-open" type="file" multiple accept=".dcs,.step,.stp,.json" tabindex="-1" aria-hidden="true">
+  <input id="file-add" type="file" multiple accept=".dcs,.step,.stp" tabindex="-1" aria-hidden="true">
+  <input id="file-view" type="file" accept=".json,application/json" tabindex="-1" aria-hidden="true">
+</div>
+
 <div id="app">
-  <!-- Toolbar. Add a control group with one <div class="tgroup"> block. -->
-  <header id="toolbar" role="toolbar" aria-label="Viewer toolbar">
-    <div class="tgroup">
-      <label class="button" data-tip="Open files, replacing the scene"><svg class="i" aria-hidden="true"><use href="#i-open"/></svg><span class="lbl">Open</span>
-        <input id="file-open" type="file" multiple accept=".dcs,.step,.stp,.json"></label>
-      <label class="button" data-tip="Add files to the scene"><svg class="i" aria-hidden="true"><use href="#i-add"/></svg><span class="lbl">Add</span>
-        <input id="file-add" type="file" multiple accept=".dcs,.step,.stp"></label>
-    </div>
-    <div class="tgroup" role="group" aria-label="Views">
-      <div class="seg">
-        <button data-cmd="view" data-arg="front" data-tip="Front view" data-key="1">Front</button>
-        <button data-cmd="view" data-arg="back" data-tip="Back view" data-key="2">Back</button>
-        <button data-cmd="view" data-arg="left" data-tip="Left view" data-key="3">Left</button>
-        <button data-cmd="view" data-arg="right" data-tip="Right view" data-key="4">Right</button>
-        <button data-cmd="view" data-arg="top" data-tip="Top view" data-key="5">Top</button>
-        <button data-cmd="view" data-arg="bottom" data-tip="Bottom view" data-key="6">Bottom</button>
-        <button data-cmd="view" data-arg="iso" data-tip="Isometric view" data-key="7">Iso</button>
-      </div>
-      <button data-cmd="fit" class="has-icon" aria-label="Fit all" data-tip="Fit all" data-key="F"><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg></button>
-      <button id="btn-fit-sel" data-cmd="fit-selection" class="has-icon" aria-label="Fit selection" data-tip="Fit selection" data-key="Z"><svg class="i" aria-hidden="true"><use href="#i-fit-sel"/></svg></button>
-      <button id="btn-projection" data-cmd="projection" data-arg="toggle" class="has-icon" data-tip="Toggle projection" data-key="P"><svg class="i" aria-hidden="true"><use href="#i-projection"/></svg><span class="lbl fold">Perspective</span></button>
-    </div>
-    <div class="tgroup">
-      <label class="field" data-tip="Display mode" data-key="M">Display
-        <select id="display" data-cmd="display">
-          <option value="shaded-edges">Shaded + edges</option>
-          <option value="shaded">Shaded</option>
-          <option value="wireframe">Wireframe</option>
-          <option value="hidden-line">Hidden line</option>
-        </select></label>
-      <label class="field" data-tip="What a click selects">Pick
-        <select id="pickmode" data-cmd="pickmode">
-          <option value="auto">Auto</option>
-          <option value="face">Face</option>
-          <option value="edge">Edge</option>
-          <option value="body">Body</option>
-        </select></label>
-    </div>
-    <div class="tgroup">
-      <button id="btn-section" class="has-icon" aria-pressed="false" data-tip="Section plane" data-key="C"><svg class="i" aria-hidden="true"><use href="#i-section"/></svg><span class="lbl fold">Section</span></button>
-      <button id="btn-distance" class="has-icon" aria-pressed="false" data-tip="Measure distance between two points" data-key="D"><svg class="i" aria-hidden="true"><use href="#i-distance"/></svg><span class="lbl fold">Distance</span></button>
-    </div>
-    <div class="tgroup export">
-      <button id="btn-screenshot" class="has-icon" data-tip="Save a PNG of the view"><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg><span class="lbl fold">Screenshot</span></button>
-      <button id="btn-save-view" class="has-icon" data-tip="Save the view as JSON"><svg class="i" aria-hidden="true"><use href="#i-save"/></svg><span class="lbl fold">Save view</span></button>
-      <label class="button" data-tip="Restore a saved view"><svg class="i" aria-hidden="true"><use href="#i-load"/></svg><span class="lbl">Load view</span>
-        <input id="file-view" type="file" accept=".json,application/json"></label>
-    </div>
+  <!-- App bar. On wide screens #menu's groups sit in the bar in the order
+       their CSS order gives; on compact screens they are the More menu. -->
+  <header id="appbar">
+    <div class="brand"><svg class="logo" aria-hidden="true"><use href="#logo"/></svg><span class="word"><b>decad</b> <span>viewer</span></span></div>
+    <span id="scene-chip" aria-label="Scene"></span>
+    <div class="grow"></div>
     <div class="tgroup" id="history-group" role="group" aria-label="History">
-      <button id="btn-undo" class="has-icon" data-cmd="undo" data-tip="Undo (Ctrl+Z)" disabled><span class="lbl">Undo</span></button>
-      <button id="btn-redo" class="has-icon" data-cmd="redo" data-tip="Redo (Ctrl+Shift+Z)" disabled><span class="lbl">Redo</span></button>
+      <button id="btn-undo" class="icon-btn" data-cmd="undo" data-tip="Undo" data-key="Ctrl Z" disabled><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg><span class="lbl sr-only">Undo</span></button>
+      <button id="btn-redo" class="icon-btn" data-cmd="redo" data-tip="Redo" data-key="Ctrl ⇧ Z" disabled><svg class="i" aria-hidden="true"><use href="#i-redo"/></svg><span class="lbl sr-only">Redo</span></button>
     </div>
-    <div class="tgroup end">
-      <button id="btn-help" class="has-icon" aria-haspopup="dialog" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts (?)"><span class="lbl">?</span></button>
-      <button id="btn-panel" class="toggle has-icon" aria-controls="panel" aria-expanded="true" aria-label="Panel" data-tip="Show or hide the panel"><svg class="i" aria-hidden="true"><use href="#i-panel"/></svg></button>
+    <div id="menu">
+      <div class="tgroup file" role="group" aria-label="Files">
+        <button class="primary" data-file="file-open" data-tip="Open files, replacing the scene"><svg class="i" aria-hidden="true"><use href="#i-open"/></svg><span class="lbl">Open</span></button>
+        <button data-file="file-add" data-tip="Add files to the scene"><svg class="i" aria-hidden="true"><use href="#i-add"/></svg><span class="lbl">Add files</span></button>
+      </div>
+      <div class="tgroup export" role="group" aria-label="Export">
+        <button id="btn-screenshot" class="icon-btn" data-tip="Save a PNG of the view"><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg><span class="lbl fold">Screenshot</span></button>
+        <button id="btn-save-view" class="icon-btn" data-tip="Save the view as JSON"><svg class="i" aria-hidden="true"><use href="#i-save"/></svg><span class="lbl fold">Save view</span></button>
+        <button class="icon-btn" data-file="file-view" data-tip="Restore a saved view"><svg class="i" aria-hidden="true"><use href="#i-load"/></svg><span class="lbl fold">Load view</span></button>
+      </div>
+      <div class="tgroup end" role="group" aria-label="Page">
+        <button id="btn-theme" class="icon-btn" data-tip="Theme"><svg class="i" aria-hidden="true"><use href="#i-auto"/></svg><span class="lbl fold">Theme</span><span class="val">Auto</span></button>
+        <button id="btn-help" class="icon-btn" aria-haspopup="dialog" data-tip="Help: tools and shortcuts" data-key="?"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg><span class="lbl fold">Help and shortcuts</span></button>
+      </div>
     </div>
+    <button id="btn-panel" class="icon-btn toggle wide-only" aria-controls="panel" aria-expanded="true" aria-label="Panel" data-tip="Show or hide the panel"><svg class="i" aria-hidden="true"><use href="#i-panel"/></svg></button>
+    <button id="btn-more" class="icon-btn compact-only" aria-haspopup="true" aria-expanded="false" aria-controls="menu" aria-label="More: files, export, theme, help"><svg class="i" aria-hidden="true"><use href="#i-more"/></svg></button>
   </header>
 
-  <div id="viewbox">
-    <canvas id="view" tabindex="0" aria-label="3D view"></canvas>
-    <div id="explode-banner" role="status" hidden>
-      <span>Exploded view: measuring, sections and position readings are off</span>
-      <button id="explode-exit" data-tip="Leave the exploded view" data-key="E">Exit</button>
-    </div>
-    <div id="empty-state" class="overlay">
-      <div class="card">
-        <svg class="i big" aria-hidden="true"><use href="#i-cube"/></svg>
-        <h3>No bodies yet</h3>
-        <p>Drop .dcs or .step files here, or open them from disk.</p>
-        <button id="btn-empty-open" type="button"><svg class="i" aria-hidden="true"><use href="#i-open"/></svg>Open files</button>
-      </div>
-    </div>
-    <div id="drop" class="overlay">
-      <svg class="i" aria-hidden="true"><use href="#i-drop"/></svg>
-      <span>Drop .dcs, .step or view .json files</span>
-      <small>Hold Shift to add to the scene instead of replacing it</small>
-    </div>
-  </div>
-
-  <!-- Panel. Add a control group with one <details class="pgroup" open> block holding a <summary> and a
-       <div class="pgroup-body">. Rows inside use <div class="row">. No style changes are needed. -->
-  <aside id="panel" aria-label="Scene panel">
-    <details class="pgroup" open>
-      <summary>Bodies</summary>
-      <div class="pgroup-body">
-        <div id="bodies"></div>
-        <div class="row"><button id="btn-show-all" data-cmd="show-all">Show all</button></div>
-      </div>
-    </details>
-
-    <details class="pgroup" open>
-      <summary>Selection</summary>
-      <div class="pgroup-body">
-        <div id="selection" aria-live="polite"></div>
-        <div class="row"><button id="btn-clear-sel" data-cmd="clear-selection" data-tip="Clear the selection" data-key="Esc">Clear selection</button></div>
-      </div>
-    </details>
-
-    <details class="pgroup" open>
-      <summary>Readings</summary>
-      <div class="pgroup-body"><div id="readouts"></div></div>
-    </details>
-
-    <details class="pgroup" open>
-      <summary>Section</summary>
-      <div class="pgroup-body">
-        <div class="row">
-          <label><input id="section-on" type="checkbox"> On</label>
-          <label class="push"><span class="label">Axis</span>
-            <select id="section-axis" data-cmd="section-axis">
-              <option value="x">X</option><option value="y">Y</option><option value="z">Z</option>
-            </select></label>
-          <label><input id="section-flip" type="checkbox"> Flip</label>
+  <main id="main">
+    <section id="stage" aria-label="Viewer">
+      <div id="viewbox">
+        <canvas id="view" tabindex="0" aria-label="3D view"></canvas>
+        <div id="explode-banner" role="status" hidden>
+          <svg class="i" aria-hidden="true"><use href="#i-explode"/></svg>
+          <span class="t"><b>Exploded view</b><span class="why"> · measuring, sections and position readings are off</span><small class="why-short">Section and measuring are off</small></span>
+          <button id="explode-fit" class="icon-btn ghost" data-cmd="fit" aria-label="Fit all" data-tip="Fit all" data-key="F"><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg></button>
+          <button id="explode-exit" class="primary" data-tip="Leave the exploded view" data-key="E">Exit</button>
         </div>
-        <div class="row">
-          <input id="section-offset" type="range" min="0" max="1" step="0.01" value="0" aria-label="Section offset">
-          <span id="section-value" class="num"></span>
+        <div id="measure-hint" role="status" hidden>
+          <svg class="i" aria-hidden="true"><use href="#i-ruler"/></svg>
+          <span id="measure-hint-text">Tap the first point</span>
+          <button id="measure-readings" class="ghost">Readings</button>
+          <button id="measure-off" class="icon-btn ghost" aria-label="Stop measuring"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
         </div>
-        <div id="section-readings" aria-live="polite"></div>
-      </div>
-    </details>
-
-    <details id="planes-block" class="pgroup" open>
-      <summary>Section planes</summary>
-      <div class="pgroup-body">
-        <div class="row">
-          <select id="plane-select" class="grow" aria-label="Section plane"></select>
-          <button id="plane-add" title="Add a plane on the axis chosen above">Add plane</button>
-          <button id="plane-remove">Remove</button>
+        <div id="tour" class="card" role="note" hidden>
+          <svg class="i" aria-hidden="true"><use href="#i-sparkle"/></svg>
+          <span><b>Tools are in the toolbar.</b> <span class="where-compact">Files and help are under ⋯ at the top right.</span><span class="where-wide">Press <kbd>?</kbd> for every tool and shortcut.</span></span>
+          <span class="acts"><button id="tour-help">Help</button><button id="tour-close" class="icon-btn ghost" aria-label="Dismiss"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></span>
         </div>
-        <div class="row">
-          <label><input id="section-animate" type="checkbox"> Animate offset</label>
-        </div>
-      </div>
-    </details>
-
-    <details id="explode-block" class="pgroup" open>
-      <summary>Exploded view</summary>
-      <div class="pgroup-body">
-        <div class="row">
-          <input id="explode-factor" type="range" min="0" max="1" step="0.05" value="0" aria-label="Explode factor">
-          <span id="explode-value" class="num"></span>
-        </div>
-        <div class="row">
-          <select id="explode-axis" aria-label="Explode direction">
-            <option value="radial">From centre</option><option value="x">Along X</option>
-            <option value="y">Along Y</option><option value="z">Along Z</option>
-          </select>
-        </div>
-      </div>
-    </details>
-
-    <details class="pgroup" open>
-      <summary>Measure and appearance</summary>
-      <div class="pgroup-body">
-        <div class="row">
-          <label for="density" class="label">Density g/cm³</label>
-          <input id="density" class="push num" type="number" min="0.001" step="any" value="1">
-        </div>
-        <div class="row">
-          <label for="background" class="label">Background</label>
-          <input id="background" class="push" type="color" value="#102040">
-        </div>
-        <div class="row"><button id="btn-clear-points" data-cmd="measure" data-arg="clear">Clear points</button></div>
-      </div>
-    </details>
-
-    <details id="open-options" class="pgroup" open>
-      <summary>Open options</summary>
-      <div class="pgroup-body">
-        <div class="row">
-          <label for="chord" class="label">Chord mm</label>
-          <input id="chord" class="push num" type="number" min="0.0005" max="10" step="any" placeholder="0.1">
-        </div>
-        <div class="row label" id="chord-note">Applies to .dcs files opened next. STEP files use decad's fixed 0.01 mm chord.</div>
-      </div>
-    </details>
-
-    <!-- spacemouse: self-contained block (markup here; its styles and script sit in the spacemouse block at the end of the page) -->
-    <details id="spacemouse-block" class="pgroup" open>
-      <summary>SpaceMouse</summary>
-      <div class="pgroup-body">
-        <div class="row">
-          <button id="sm-connect" title="Choose a 3Dconnexion device (WebHID)">Connect</button>
-          <button id="sm-disconnect" disabled>Disconnect</button>
-          <button id="sm-copy" title="Copy the diagnostics as text">Copy diagnostics</button>
-        </div>
-        <div id="sm-state" data-state="idle" role="status">Not connected.</div>
-        <details id="sm-settings" open>
-          <summary>Navigation</summary>
-          <div class="row"><label><input id="sm-enabled" type="checkbox" checked> Move the camera and run buttons</label></div>
-          <div class="row"><label for="sm-sens" class="label">Sensitivity</label>
-            <input id="sm-sens" type="range" min="0.05" max="5" step="0.05" value="1"><span id="sm-sens-value" class="num"></span></div>
-          <div class="row"><label for="sm-dead" class="label">Dead zone</label>
-            <input id="sm-dead" type="range" min="0" max="0.9" step="0.01" value="0.1"><span id="sm-dead-value" class="num"></span></div>
-          <div class="row"><span class="label">Axes</span>
-            <label><input id="sm-pan" type="checkbox" checked> Pan</label>
-            <label><input id="sm-orbit" type="checkbox" checked> Orbit</label>
-            <label><input id="sm-zoom" type="checkbox" checked> Zoom</label></div>
-          <div class="row"><label><input id="sm-dominant" type="checkbox"> One axis at a time</label></div>
-          <div class="row" id="sm-invert"><span class="label">Invert</span></div>
-          <div id="sm-buttons"></div>
-          <div class="row">
-            <select id="sm-action" aria-label="Button action"></select>
-            <button id="sm-learn" aria-pressed="false" title="Then press the device button to assign">Assign a button</button>
+        <div id="empty-state" class="overlay">
+          <div class="card">
+            <svg class="logo" aria-hidden="true"><use href="#logo"/></svg>
+            <h3>Open a model</h3>
+            <p>Drop .dcs or .step files here, or open them from this device.</p>
+            <div class="actions">
+              <button id="btn-empty-open" class="primary" type="button" data-file="file-open"><svg class="i" aria-hidden="true"><use href="#i-open"/></svg>Open files</button>
+              <button type="button" class="empty-help"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg>Help</button>
+            </div>
+            <small>Files stay on this device. Saved views (.json) open here too.</small>
           </div>
-          <div class="row"><button id="sm-reset-settings">Reset settings</button></div>
-        </details>
-        <div id="sm-hint" hidden></div>
-        <div id="sm-devices"></div>
-        <div id="sm-summary" class="empty"></div>
-        <details id="sm-descriptor"><summary>Report descriptor</summary><pre id="sm-descriptor-text"></pre></details>
-        <details id="sm-log-box" open><summary>Live reports</summary><pre id="sm-log"></pre></details>
+        </div>
+        <div id="drop" class="overlay">
+          <svg class="i" aria-hidden="true"><use href="#i-drop"/></svg>
+          <span>Drop .dcs, .step or view .json files</span>
+          <small>Hold Shift to add to the scene instead of replacing it</small>
+        </div>
+        <div id="loading" class="overlay" role="status" aria-live="polite">
+          <div class="load">
+            <svg class="logo" aria-hidden="true"><use href="#logo"/></svg>
+            <div class="title" id="loading-title">Starting the viewer</div>
+            <div class="progress indeterminate" id="loading-progress"><span id="loading-bar"></span></div>
+            <div class="sub" id="loading-sub">Downloading the program</div>
+          </div>
+        </div>
       </div>
-    </details>
-  </aside>
 
-  <footer id="statusbar">
-    <span id="status" role="status">loading viewer</span>
-    <span id="hover" aria-label="Under the cursor"></span>
-    <span id="hint">1-7 views · F fit · Z fit selection · P projection · M display · C section · D distance · E leave exploded view · Esc clear</span>
-  </footer>
+      <footer id="statusbar">
+        <span id="status" role="status">loading viewer</span>
+        <span id="sel-info" aria-live="polite"></span>
+        <span id="hover" aria-label="Under the cursor"></span>
+        <span id="hint">1-7 views · F fit · P projection · M display · C section · D distance · ? help</span>
+      </footer>
+
+      <!-- Toolbar. A control group is one div.tgroup; a group with a
+           .fly-toggle and a .fly-body opens as a flyout. -->
+      <div id="toolbar" role="toolbar" aria-label="Tools">
+        <div class="tgroup fly views" id="views-group">
+          <button class="fly-toggle dock-btn" aria-expanded="false" aria-controls="views-body" data-tip="Standard views, fit and projection"><svg class="i" aria-hidden="true"><use href="#i-cube"/></svg><span class="lbl">View</span><svg class="i chev" aria-hidden="true"><use href="#i-chev"/></svg></button>
+          <div class="fly-body" id="views-body" role="group" aria-label="Views">
+            <div class="fly-title">Standard views</div>
+            <div class="seg presets">
+              <button data-cmd="view" data-arg="front" data-tip="Front view" data-key="1"><svg class="i" aria-hidden="true"><use href="#v-front"/></svg><span class="lbl">Front</span></button>
+              <button data-cmd="view" data-arg="back" data-tip="Back view" data-key="2"><svg class="i" aria-hidden="true"><use href="#v-back"/></svg><span class="lbl">Back</span></button>
+              <button data-cmd="view" data-arg="left" data-tip="Left view" data-key="3"><svg class="i" aria-hidden="true"><use href="#v-left"/></svg><span class="lbl">Left</span></button>
+              <button data-cmd="view" data-arg="right" data-tip="Right view" data-key="4"><svg class="i" aria-hidden="true"><use href="#v-right"/></svg><span class="lbl">Right</span></button>
+              <button data-cmd="view" data-arg="top" data-tip="Top view" data-key="5"><svg class="i" aria-hidden="true"><use href="#v-top"/></svg><span class="lbl">Top</span></button>
+              <button data-cmd="view" data-arg="bottom" data-tip="Bottom view" data-key="6"><svg class="i" aria-hidden="true"><use href="#v-bottom"/></svg><span class="lbl">Bottom</span></button>
+              <button data-cmd="view" data-arg="iso" data-tip="Isometric view" data-key="7"><svg class="i" aria-hidden="true"><use href="#v-iso"/></svg><span class="lbl">Iso</span></button>
+            </div>
+            <div class="seg cam">
+              <button data-cmd="fit" aria-label="Fit all" data-tip="Fit all" data-key="F"><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg><span class="lbl" aria-hidden="true">Fit all</span></button>
+              <button id="btn-fit-sel" data-cmd="fit-selection" aria-label="Fit selection" data-tip="Fit selection" data-key="Z"><svg class="i" aria-hidden="true"><use href="#i-fit-sel"/></svg><span class="lbl" aria-hidden="true">Fit selection</span></button>
+              <button id="btn-projection" data-cmd="projection" data-arg="toggle" data-tip="Toggle projection" data-key="P"><svg class="i" aria-hidden="true"><use href="#i-projection"/></svg><span class="lbl fold">Perspective</span></button>
+            </div>
+          </div>
+        </div>
+        <div class="tgroup fly" id="style-group">
+          <button class="fly-toggle dock-btn" aria-expanded="false" aria-controls="style-body" data-tip="Display mode and what a click picks" data-key="M"><svg class="i" aria-hidden="true"><use href="#i-style"/></svg><span class="lbl">Style</span><svg class="i chev" aria-hidden="true"><use href="#i-chev"/></svg></button>
+          <div class="fly-body" id="style-body" role="group" aria-label="Display and pick">
+            <div class="fly-title">Display</div>
+            <select id="display" data-cmd="display" class="sr-only" tabindex="-1" aria-hidden="true">
+              <option value="shaded-edges">Shaded + edges</option>
+              <option value="shaded">Shaded</option>
+              <option value="wireframe">Wireframe</option>
+              <option value="hidden-line">Hidden line</option>
+            </select>
+            <div class="choice" data-for="display" role="group" aria-label="Display mode">
+              <button data-value="shaded-edges">Edges</button>
+              <button data-value="shaded">Shaded</button>
+              <button data-value="wireframe">Wire</button>
+              <button data-value="hidden-line">Hidden line</button>
+            </div>
+            <div class="fly-title">A tap or click picks</div>
+            <select id="pickmode" data-cmd="pickmode" class="sr-only" tabindex="-1" aria-hidden="true">
+              <option value="auto">Auto</option>
+              <option value="face">Face</option>
+              <option value="edge">Edge</option>
+              <option value="body">Body</option>
+            </select>
+            <div class="choice" data-for="pickmode" role="group" aria-label="Pick mode">
+              <button data-value="auto">Auto</button>
+              <button data-value="face">Face</button>
+              <button data-value="edge">Edge</button>
+              <button data-value="body">Body</button>
+            </div>
+          </div>
+        </div>
+        <div class="tgroup tools" role="group" aria-label="Section and measure">
+          <button id="btn-section" class="dock-btn" aria-pressed="false" data-tip="Section plane" data-key="C"><svg class="i" aria-hidden="true"><use href="#i-section"/></svg><span class="lbl fold">Section</span></button>
+          <button id="btn-distance" class="dock-btn" aria-pressed="false" data-tip="Measure the distance between two points" data-key="D"><svg class="i" aria-hidden="true"><use href="#i-ruler"/></svg><span class="lbl fold">Measure</span></button>
+        </div>
+        <div class="tgroup fly" id="explode-block">
+          <button id="btn-explode" class="fly-toggle dock-btn" aria-expanded="false" aria-controls="explode-body" data-tip="Exploded view"><svg class="i" aria-hidden="true"><use href="#i-explode"/></svg><span class="lbl">Explode</span><svg class="i chev" aria-hidden="true"><use href="#i-chev"/></svg></button>
+          <div class="fly-body" id="explode-body" role="group" aria-label="Exploded view">
+            <div class="fly-title">Exploded view <span id="explode-value" class="num"></span></div>
+            <div class="row"><input id="explode-factor" type="range" min="0" max="1" step="0.05" value="0" aria-label="Explode factor"></div>
+            <select id="explode-axis" class="sr-only" tabindex="-1" aria-hidden="true">
+              <option value="radial">From centre</option><option value="x">Along X</option>
+              <option value="y">Along Y</option><option value="z">Along Z</option>
+            </select>
+            <div class="choice" data-for="explode-axis" role="group" aria-label="Explode direction">
+              <button data-value="radial">From centre</button>
+              <button data-value="x">X</button>
+              <button data-value="y">Y</button>
+              <button data-value="z">Z</button>
+            </div>
+            <p id="explode-note" class="note" hidden><svg class="i" aria-hidden="true"><use href="#i-info"/></svg><span>Needs two or more bodies.</span></p>
+          </div>
+        </div>
+        <button id="dock-panel" class="dock-btn compact-only" aria-controls="panel" aria-expanded="false" data-tip="Bodies, readings, section and settings"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg><span class="lbl">Scene</span></button>
+      </div>
+    </section>
+
+    <!-- Panel. A group is one details.pgroup holding a summary and a
+         div.pgroup-body; data-page names the sheet page it shows on compact
+         screens (scene, inspect, section or settings). -->
+    <aside id="panel" aria-label="Scene panel" data-page="scene">
+      <div class="sheet-head">
+        <div class="handle" id="sheet-handle" role="button" tabindex="0" aria-label="Resize the panel"><span></span></div>
+        <div class="tabs" role="tablist" aria-label="Panel pages">
+          <button role="tab" data-page="scene" aria-selected="true"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg>Scene</button>
+          <button role="tab" data-page="inspect" aria-selected="false"><svg class="i" aria-hidden="true"><use href="#i-inspect"/></svg>Readings</button>
+          <button role="tab" data-page="section" aria-selected="false"><svg class="i" aria-hidden="true"><use href="#i-section"/></svg>Section</button>
+          <button role="tab" data-page="settings" aria-selected="false"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg>Settings</button>
+        </div>
+        <button id="sheet-close" class="icon-btn" aria-label="Close the panel"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <div id="panel-body">
+        <p class="no-model note">Open a model to use these tools.</p>
+        <details class="pgroup page-first" data-page="scene" open>
+          <summary><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg>Bodies</summary>
+          <div class="pgroup-body">
+            <div id="bodies"></div>
+            <div class="actions-row">
+              <button id="btn-show-all" data-cmd="show-all">Show all</button>
+              <button class="compact-only" data-file="file-open"><svg class="i" aria-hidden="true"><use href="#i-open"/></svg>Open</button>
+              <button class="compact-only" data-file="file-add"><svg class="i" aria-hidden="true"><use href="#i-add"/></svg>Add</button>
+            </div>
+          </div>
+        </details>
+
+        <details class="pgroup page-first needs-model" data-page="inspect" open>
+          <summary><svg class="i" aria-hidden="true"><use href="#i-target"/></svg>Selection</summary>
+          <div class="pgroup-body">
+            <div id="selection" aria-live="polite"></div>
+            <div class="actions-row"><button id="btn-clear-sel" data-cmd="clear-selection" data-tip="Clear the selection" data-key="Esc">Clear selection</button></div>
+          </div>
+        </details>
+
+        <details class="pgroup needs-model" data-page="inspect" open>
+          <summary><svg class="i" aria-hidden="true"><use href="#i-inspect"/></svg>Readings</summary>
+          <div class="pgroup-body"><div id="readouts"></div></div>
+        </details>
+
+        <details class="pgroup page-first needs-model" data-page="section" open>
+          <summary><svg class="i" aria-hidden="true"><use href="#i-section"/></svg>Section</summary>
+          <div class="pgroup-body">
+            <label class="switch row-switch"><span>Cut the model</span><input id="section-on" type="checkbox"></label>
+            <select id="section-axis" data-cmd="section-axis" class="sr-only" tabindex="-1" aria-hidden="true">
+              <option value="x">X</option><option value="y">Y</option><option value="z">Z</option>
+            </select>
+            <div class="choice block" data-for="section-axis" role="group" aria-label="Section axis">
+              <button data-value="x">X axis</button><button data-value="y">Y axis</button><button data-value="z">Z axis</button>
+            </div>
+            <div class="offset">
+              <input id="section-offset" type="range" min="0" max="1" step="0.01" value="0" aria-label="Section offset">
+              <span id="section-value" class="num"></span>
+            </div>
+            <div id="section-readings" aria-live="polite"></div>
+            <label class="switch row-switch"><span>Keep the other side <span class="note">(flip)</span></span><input id="section-flip" type="checkbox"></label>
+          </div>
+        </details>
+
+        <details id="planes-block" class="pgroup needs-model" data-page="section" open>
+          <summary><svg class="i" aria-hidden="true"><use href="#i-flip"/></svg>Section planes</summary>
+          <div class="pgroup-body">
+            <select id="plane-select" class="sr-only" tabindex="-1" aria-hidden="true"></select>
+            <div id="plane-chips" role="group" aria-label="Section plane"></div>
+            <div class="actions-row">
+              <button id="plane-add" data-tip="Add a plane on the axis chosen above"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add plane</button>
+              <button id="plane-remove"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Remove</button>
+            </div>
+            <label class="switch row-switch"><span>Sweep the plane back and forth</span><input id="section-animate" type="checkbox"></label>
+          </div>
+        </details>
+
+        <details class="pgroup needs-model" data-page="inspect" open>
+          <summary><svg class="i" aria-hidden="true"><use href="#i-ruler"/></svg>Measure</summary>
+          <div class="pgroup-body">
+            <div class="row">
+              <label for="density" class="label">Density g/cm³</label>
+              <input id="density" class="push num" type="number" min="0.001" step="any" value="1" inputmode="decimal">
+            </div>
+            <div class="actions-row"><button id="btn-clear-points" data-cmd="measure" data-arg="clear">Clear points</button></div>
+          </div>
+        </details>
+
+        <details class="pgroup page-first" data-page="settings" open>
+          <summary><svg class="i" aria-hidden="true"><use href="#i-style"/></svg>Appearance</summary>
+          <div class="pgroup-body">
+            <div class="row"><span class="label">Theme</span>
+              <div class="choice push" id="theme-choice" role="group" aria-label="Theme">
+                <button data-theme-pref="auto">Auto</button><button data-theme-pref="light">Light</button><button data-theme-pref="dark">Dark</button>
+              </div>
+            </div>
+            <label for="background" class="label">Background · <span id="bg-name" class="bg-name"></span></label>
+            <div class="row">
+              <div class="swatches" id="bg-swatches" role="group" aria-label="Background presets">
+                <button data-bg="#102040" style="--sw:#102040" aria-label="Navy (default)" data-tip="Navy (default)"></button>
+                <button data-bg="#1a1d23" style="--sw:#1a1d23" aria-label="Graphite" data-tip="Graphite"></button>
+                <button data-bg="#dfe4ec" style="--sw:#dfe4ec" aria-label="Light grey" data-tip="Light grey"></button>
+                <button data-bg="#ffffff" style="--sw:#ffffff" aria-label="White" data-tip="White"></button>
+                <span class="custom-well" data-tip="Any colour"><input id="background" type="color" value="#102040" aria-label="Background colour"></span>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <details id="open-options" class="pgroup" data-page="scene" open>
+          <summary><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg>Open options</summary>
+          <div class="pgroup-body">
+            <div class="row">
+              <label for="chord" class="label">Chord mm</label>
+              <input id="chord" class="push num" type="number" min="0.0005" max="10" step="any" placeholder="0.1" inputmode="decimal">
+            </div>
+            <p class="note" id="chord-note">Applies to .dcs files opened next. STEP files use decad's fixed 0.01 mm chord.</p>
+          </div>
+        </details>
+
+        <!-- spacemouse: self-contained block (markup here; its styles and script sit in the spacemouse block at the end of the page) -->
+        <details id="spacemouse-block" class="pgroup" data-page="settings" open>
+          <summary><svg class="i" aria-hidden="true"><use href="#i-puck"/></svg>SpaceMouse</summary>
+          <div class="pgroup-body">
+            <div id="sm-state" data-state="idle" role="status">Not connected.</div>
+            <div class="actions-row sm-actions">
+              <button id="sm-connect" class="primary" data-tip="Choose a 3Dconnexion device (WebHID)">Connect</button>
+              <button id="sm-disconnect" disabled>Disconnect</button>
+              <button id="sm-copy" data-tip="Copy the diagnostics as text">Copy diagnostics</button>
+            </div>
+            <details id="sm-settings" open>
+              <summary>Navigation</summary>
+              <label class="switch"><input id="sm-enabled" type="checkbox" checked> Move the camera and run buttons</label>
+              <div class="row"><label for="sm-sens" class="label">Sensitivity</label>
+                <input id="sm-sens" type="range" min="0.05" max="5" step="0.05" value="1"><span id="sm-sens-value" class="num"></span></div>
+              <div class="row"><label for="sm-dead" class="label">Dead zone</label>
+                <input id="sm-dead" type="range" min="0" max="0.9" step="0.01" value="0.1"><span id="sm-dead-value" class="num"></span></div>
+              <div class="row wrap"><span class="label">Axes</span>
+                <label class="switch"><input id="sm-pan" type="checkbox" checked> Pan</label>
+                <label class="switch"><input id="sm-orbit" type="checkbox" checked> Orbit</label>
+                <label class="switch"><input id="sm-zoom" type="checkbox" checked> Zoom</label></div>
+              <label class="switch"><input id="sm-dominant" type="checkbox"> One axis at a time</label>
+              <div class="row wrap" id="sm-invert"><span class="label">Invert</span></div>
+              <div id="sm-buttons"></div>
+              <div class="row">
+                <select id="sm-action" aria-label="Button action" class="grow"></select>
+                <button id="sm-learn" aria-pressed="false" data-tip="Then press the device button to assign">Assign a button</button>
+              </div>
+              <div class="row"><button id="sm-reset-settings">Reset settings</button></div>
+            </details>
+            <div id="sm-hint" hidden></div>
+            <div id="sm-devices"></div>
+            <div id="sm-summary" class="empty"></div>
+            <details id="sm-descriptor"><summary>Report descriptor</summary><pre id="sm-descriptor-text"></pre></details>
+            <details id="sm-log-box" open><summary>Live reports</summary><pre id="sm-log"></pre></details>
+          </div>
+        </details>
+      </div>
+    </aside>
+  </main>
 </div>
+
+<div id="tip" role="tooltip" aria-hidden="true"></div>
 
 <div id="help" hidden role="dialog" aria-modal="true" aria-labelledby="help-title">
   <div class="sheet">
-    <h2 id="help-title">Keyboard shortcuts</h2>
-    <table>
-      <tr><td><kbd>1</kbd> to <kbd>7</kbd></td><td>Front, back, left, right, top, bottom, iso</td></tr>
-      <tr><td><kbd>F</kbd> <kbd>Home</kbd></td><td>Fit all</td></tr>
-      <tr><td><kbd>Z</kbd></td><td>Fit the selection</td></tr>
-      <tr><td><kbd>P</kbd></td><td>Toggle perspective and orthographic</td></tr>
-      <tr><td><kbd>M</kbd></td><td>Cycle the display mode</td></tr>
-      <tr><td><kbd>C</kbd></td><td>Toggle the section</td></tr>
-      <tr><td><kbd>D</kbd></td><td>Toggle the distance tool</td></tr>
-      <tr><td><kbd>E</kbd></td><td>Leave the exploded view</td></tr>
-      <tr><td><kbd>Esc</kbd></td><td>Clear the selection and measured points</td></tr>
-      <tr><td>Arrows</td><td>Orbit; with <kbd>Shift</kbd>, pan</td></tr>
-      <tr><td><kbd>+</kbd> <kbd>-</kbd></td><td>Zoom</td></tr>
-      <tr><td>Drag, wheel</td><td>Orbit, zoom to the cursor; <kbd>Shift</kbd> or right drag pans</td></tr>
-      <tr><td>Click</td><td>Select; <kbd>Shift</kbd> or <kbd>Ctrl</kbd> adds or removes</td></tr>
-      <tr><td><kbd>Ctrl</kbd> <kbd>Z</kbd></td><td>Undo (<kbd>Cmd</kbd> <kbd>Z</kbd> on a Mac)</td></tr>
-      <tr><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd>, <kbd>Ctrl</kbd> <kbd>Y</kbd></td><td>Redo</td></tr>
-      <tr><td><kbd>?</kbd></td><td>Show or hide this list</td></tr>
-    </table>
-    <div class="row"><span class="grow"></span><button id="help-close">Close</button></div>
+    <header>
+      <h2 id="help-title">Help</h2>
+      <button id="help-close" class="icon-btn" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="help-body">
+      <section>
+        <h3>Tools and where to find them</h3>
+        <ul class="tool-list">
+          <li><svg class="i" aria-hidden="true"><use href="#i-open"/></svg><b>Open and add files</b><span><span class="where-compact">⋯ at the top right, or Scene in the toolbar.</span><span class="where-wide">Open and Add files at the top left.</span> Dropping files works too; Shift adds.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-cube"/></svg><b>Standard views, fit, projection</b><span><span class="where-compact">View in the toolbar.</span><span class="where-wide">The toolbar at the bottom of the view.</span></span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-style"/></svg><b>Display mode and pick mode</b><span>Style in the toolbar: edges, shaded, wireframe, hidden line; pick auto, face, edge or body.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-section"/></svg><b>Section planes</b><span>Section in the toolbar cuts the model. <span class="where-compact">The Section page of the sheet opens with the axis, offset, flip, planes, animation and the exact area and perimeter.</span><span class="where-wide">The panel's Section groups hold the axis, offset, flip, planes, animation and the exact area and perimeter.</span></span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-ruler"/></svg><b>Measure</b><span>Measure in the toolbar, then <span class="where-compact">tap</span><span class="where-wide">click</span> two points. Readings of the distance and of selected faces, edges and bodies are on <span class="where-compact">the Readings page.</span><span class="where-wide">the panel.</span></span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-explode"/></svg><b>Exploded view</b><span>Explode in the toolbar: the factor and the direction. It needs two or more bodies. Exit on the banner leaves it.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg><b>Bodies</b><span><span class="where-compact">Scene in the toolbar:</span><span class="where-wide">The panel:</span> show or hide, colour, show only one, remove.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-target"/></svg><b>Selection</b><span><span class="where-compact">Tap</span><span class="where-wide">Click</span> a face, an edge or a body. The line under the view names it; <span class="where-compact">Scene, then Readings,</span><span class="where-wide">the panel</span> lists it with its readings.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg><b>Undo and redo</b><span>The arrows at the top right.</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg><b>Screenshot, save view, load view</b><span><span class="where-compact">⋯ at the top right.</span><span class="where-wide">The icons at the top right.</span></span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg><b>Background, theme, chord</b><span><span class="where-compact">Scene, then Settings for the background; ⋯ for the theme; Scene for the chord of .dcs files.</span><span class="where-wide">The panel for the background and the chord of .dcs files; the theme icon at the top right.</span></span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-puck"/></svg><b>SpaceMouse</b><span><span class="where-compact">Scene, then Settings.</span><span class="where-wide">The panel.</span> It needs WebHID: Chrome or Edge on a desktop computer.</span></li>
+        </ul>
+      </section>
+      <section>
+        <h3>Touch</h3>
+        <table>
+          <tr><td>One finger</td><td>Orbit</td></tr>
+          <tr><td>Two fingers</td><td>Pinch to zoom, move to pan</td></tr>
+          <tr><td>Tap</td><td>Select; the line under the view names what you tapped</td></tr>
+          <tr><td>Long press</td><td>On a button: what it does</td></tr>
+        </table>
+      </section>
+      <section>
+        <h3>Keyboard shortcuts</h3>
+        <table>
+          <tr><td><kbd>1</kbd> to <kbd>7</kbd></td><td>Front, back, left, right, top, bottom, iso</td></tr>
+          <tr><td><kbd>F</kbd> <kbd>Home</kbd></td><td>Fit all</td></tr>
+          <tr><td><kbd>Z</kbd></td><td>Fit the selection</td></tr>
+          <tr><td><kbd>P</kbd></td><td>Toggle perspective and orthographic</td></tr>
+          <tr><td><kbd>M</kbd></td><td>Cycle the display mode</td></tr>
+          <tr><td><kbd>C</kbd></td><td>Toggle the section</td></tr>
+          <tr><td><kbd>D</kbd></td><td>Toggle the distance tool</td></tr>
+          <tr><td><kbd>E</kbd></td><td>Leave the exploded view</td></tr>
+          <tr><td><kbd>Esc</kbd></td><td>Close a menu, else clear the selection and measured points</td></tr>
+          <tr><td>Arrows</td><td>Orbit; with <kbd>Shift</kbd>, pan</td></tr>
+          <tr><td><kbd>+</kbd> <kbd>-</kbd></td><td>Zoom</td></tr>
+          <tr><td>Drag, wheel</td><td>Orbit, zoom to the cursor; <kbd>Shift</kbd> or right drag pans</td></tr>
+          <tr><td>Click</td><td>Select; <kbd>Shift</kbd> or <kbd>Ctrl</kbd> adds or removes</td></tr>
+          <tr><td><kbd>Ctrl</kbd> <kbd>Z</kbd></td><td>Undo (<kbd>Cmd</kbd> <kbd>Z</kbd> on a Mac)</td></tr>
+          <tr><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd>, <kbd>Ctrl</kbd> <kbd>Y</kbd></td><td>Redo</td></tr>
+          <tr><td><kbd>?</kbd></td><td>Show or hide this help</td></tr>
+        </table>
+      </section>
+    </div>
   </div>
 </div>
 
@@ -500,12 +1258,29 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const api = () => globalThis.decadViewer;
+// COMPACT and RAIL match the compact and landscape blocks of the style sheet.
+const compactMQ = matchMedia("(max-width: 899px), (max-height: 520px)");
+const railMQ = matchMedia("(max-height: 520px) and (orientation: landscape)");
+const store = {
+  get(key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
+  set(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* storage blocked */ } },
+};
 let lastState = null;
+let bodyCount = 0;
 
 function say(text, isError) {
   const el = $("status");
   el.textContent = text;
   el.className = isError ? "error" : "";
+}
+
+// busy shows a spinner in the status line and a bar over the canvas while
+// text is set, and clears both for "".
+function busy(text) {
+  if (text) $("statusbar").dataset.busy = "";
+  else delete $("statusbar").dataset.busy;
+  $("viewbox").classList.toggle("busy", !!text);
+  if (text) say(text, false);
 }
 
 // run sends a command to the viewer and refreshes the panel. It reports an
@@ -534,6 +1309,13 @@ function fmt(v) {
   return String(Number(v.toPrecision(7)));
 }
 
+// fmtBound gives a bound to two significant digits: it says how far a
+// reading can be off, not a value to copy.
+function fmtBound(v) { return String(Number(v.toPrecision(2))); }
+
+// fmtLen gives a slider position in mm to at most three decimals.
+function fmtLen(v) { return String(Number(v.toFixed(3))); }
+
 function el(tag, props, ...kids) {
   const e = document.createElement(tag);
   Object.assign(e, props || {});
@@ -541,19 +1323,39 @@ function el(tag, props, ...kids) {
   return e;
 }
 
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "i");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", "#" + name);
+  svg.append(use);
+  return svg;
+}
+
+// rangeFill paints the filled part of a range track.
+function rangeFill(r) {
+  const min = Number(r.min), max = Number(r.max), v = Number(r.value);
+  r.style.setProperty("--pct", (max > min ? ((v - min) / (max - min)) * 100 : 0) + "%");
+}
+
 // renderHistory enables the undo and redo buttons and names the step each acts on.
 function renderHistory(h) {
-  const set = (id, can, verb, label, keys) => {
+  const set = (id, can, verb, label) => {
     $(id).disabled = !can;
-    $(id).dataset.tip = verb + (can ? " " + label : "") + " (" + keys + ")";
+    $(id).dataset.tip = verb + (can && label ? ": " + label : "");
   };
-  set("btn-undo", h.canUndo, "Undo", h.undo, "Ctrl+Z, Cmd+Z");
-  set("btn-redo", h.canRedo, "Redo", h.redo, "Ctrl+Shift+Z, Ctrl+Y");
+  set("btn-undo", h.canUndo, "Undo", h.undo);
+  set("btn-redo", h.canRedo, "Redo", h.redo);
 }
 
 function render(st) {
+  bodyCount = st.bodies.length;
   renderHistory(st.history);
   document.body.classList.toggle("is-empty", st.bodies.length === 0);
+  $("scene-chip").textContent = st.bodies.length === 0 ? "" :
+    st.bodies.length === 1 ? st.bodies[0].name : st.bodies.length + " bodies";
   $("btn-fit-sel").disabled = st.selection.length === 0;
   $("btn-clear-sel").disabled = st.selection.length === 0;
   $("btn-projection").querySelector(".lbl").textContent = st.projection === "ortho" ? "Orthographic" : "Perspective";
@@ -562,39 +1364,130 @@ function render(st) {
   $("btn-section").setAttribute("aria-pressed", String(st.section.on));
   $("btn-distance").setAttribute("aria-pressed", String(st.measure.tool === "distance"));
   $("background").value = st.background;
+  let bgName = "custom";
+  document.querySelectorAll("#bg-swatches button").forEach((b) => {
+    const on = b.dataset.bg === st.background;
+    b.setAttribute("aria-pressed", String(on));
+    if (on) bgName = b.getAttribute("aria-label");
+  });
+  $("bg-name").textContent = bgName;
   if (document.activeElement !== $("density")) $("density").value = st.measure.density;
+  $("btn-show-all").disabled = st.bodies.length === 0;
   renderSection(st.section);
   renderPlanes(st.sectionPlanes);
-  renderExplode(st.explode);
+  renderExplode(st.explode, st.bodies.length);
   renderBodies(st.bodies);
   renderSelection(st.selection);
   renderReadouts(st.readouts);
-  renderSectionReadings(st.sectionReadings);
+  renderSectionReadings(st.sectionReadings, st.sectionPlanes.current);
+  renderSelInfo(st);
+  renderMeasureHint(st);
+  // With nothing loaded the model tools have nothing to act on.
+  const empty = st.bodies.length === 0;
+  for (const b of [$("btn-section"), $("btn-distance"), ...document.querySelectorAll("#toolbar .fly-toggle, #views-body button")]) {
+    if (empty) b.disabled = true;
+    else if (!b.matches("#btn-section, #btn-distance, #btn-fit-sel")) b.disabled = false;
+  }
+  if (empty) $("btn-fit-sel").disabled = true;
+  if (empty) closeFlyouts(null);
+  updateOwners();
+  syncChoices();
   scheduleSettle(st.sectionReadings);
+}
+
+// renderMeasureHint says what the distance tool wants next while it is on.
+function renderMeasureHint(st) {
+  const on = st.measure.tool === "distance" && !st.explode.active;
+  $("measure-hint").hidden = !on;
+  if (!on) return;
+  const n = (st.measure.points || []).length;
+  const tap = compactMQ.matches ? "Tap" : "Click";
+  const dist = st.readouts.find((r) => r.title === "distance");
+  const row = dist && dist.rows.find((x) => x.name === "distance");
+  $("measure-hint-text").textContent = n === 0 ? tap + " the first point" : n === 1 ? tap + " the second point" :
+    "Distance " + (row ? fmt(row.value) + " " + row.unit : "") + " · " + tap.toLowerCase() + " to start again";
+}
+
+// updateOwners marks the dock button whose sheet page is open.
+function updateOwners() {
+  const open = panelOpen() && compactMQ.matches;
+  const page = sheet.page;
+  $("btn-section").classList.toggle("owner", open && page === "section");
+  $("btn-distance").classList.toggle("owner", open && page === "inspect");
+  $("dock-panel").classList.toggle("owner", open && (page === "scene" || page === "settings"));
+}
+
+// renderSelInfo names the last selected item or the distance, with its main
+// reading, in the status line: the tap equivalent of the hover readout.
+function renderSelInfo(st) {
+  let text = "";
+  const measuring = st.measure.tool === "distance" && !st.explode.active;
+  const r = measuring ? st.readouts.find((x) => x.title === "distance") : st.readouts[st.readouts.length - 1];
+  if (r) {
+    const pick = ["distance", "volume", "area", "length"];
+    const row = pick.map((n) => r.rows.find((x) => x.name === n)).find(Boolean) || r.rows[0];
+    text = r.title === "distance" ? "" : r.title;
+    if (row && row.name !== "error") text += (text ? " · " : "") + row.name + " " + fmt(row.value) + " " + row.unit;
+  } else if (st.selection.length && !measuring) {
+    text = st.selection[st.selection.length - 1].label;
+  }
+  if (st.selection.length > 1 && !measuring) text += "  (+" + (st.selection.length - 1) + ")";
+  $("sel-info").textContent = text;
+}
+
+// readingRows lays out readings as name, value with its unit, bound and
+// source. A bound under a billionth of the value is rounding, not a limit, and
+// shows only in the tooltip. withSource false leaves the source column out.
+function readingRows(rows, withSource = true) {
+  return rows.map((row) => {
+    const tiny = row.bound > 0 && row.bound <= 1e-9 * Math.max(1, Math.abs(row.value));
+    const value = el("td", { className: "num", title: row.note + (row.bound > 0 ? " (± " + fmt(row.bound) + ")" : "") },
+      document.createTextNode(fmt(row.value)), el("span", { className: "unit", textContent: " " + row.unit }));
+    const tr = el("tr", {}, el("td", { textContent: row.name, title: row.note }), value,
+      el("td", { className: "num", textContent: row.bound > 0 && !tiny ? "± " + fmtBound(row.bound) : "" }));
+    if (withSource) tr.append(el("td", { className: "src", textContent: row.source, title: row.note }));
+    return tr;
+  });
 }
 
 // renderSectionReadings lists the exact area and perimeter of each visible solid
 // body's cut by each section plane, with decad's bound as the other readings
 // show it.
-function renderSectionReadings(readings) {
+function renderSectionReadings(readings, current) {
   const host = $("section-readings");
-  host.replaceChildren(...readings.flatMap((r) => {
-    const title = el("div", { className: "title", textContent: r.label + " · " + r.name });
-    if (r.status !== "ready") {
-      const text = r.status === "pending" ? "reading…" : r.note;
-      return [title, el("div", { className: "empty", textContent: text, title: r.note })];
+  // Group by plane, in the order the program lists them.
+  const planes = new Map();
+  for (const r of readings) {
+    if (!planes.has(r.label)) planes.set(r.label, []);
+    planes.get(r.label).push(r);
+  }
+  // The current plane comes first, so the reading of the plane the slider
+  // moves is the one in view.
+  const order = Array.from(planes).sort((a, b) => {
+    const cur = (label) => (/^(\d+):/.exec(label) || [])[1] === String(current + 1) ? 0 : 1;
+    return cur(a[0]) - cur(b[0]);
+  });
+  host.replaceChildren(...order.map(([label, rs]) => {
+    const m = /^(\d+): (.*)$/.exec(label);
+    const block = el("div", { className: "readplane" + (m && Number(m[1]) - 1 === current ? " current" : "") });
+    block.append(m ? el("div", { className: "readplane-head" }, el("b", { textContent: "Plane " + m[1] }),
+      document.createTextNode(" · " + m[2])) : el("div", { className: "readplane-head", textContent: label }));
+    for (const r of rs) {
+      const card = el("div", { className: "readcard" }, el("div", { className: "title", textContent: r.name }));
+      if (r.status !== "ready") {
+        card.append(el("div", { className: "empty", textContent: r.status === "pending" ? "reading…" : r.note, title: r.note }));
+      } else if (r.loops === 0) {
+        card.append(el("div", { className: "empty", textContent: "the plane misses this body" }));
+      } else {
+        card.append(el("table", {}, ...readingRows(r.rows, false)),
+          el("div", { className: "empty", textContent: r.regions + (r.regions === 1 ? " region" : " regions") +
+            (r.holes ? ", " + r.holes + (r.holes === 1 ? " hole" : " holes") : ""), title: r.note }));
+      }
+      block.append(card);
     }
-    if (r.loops === 0) return [title, el("div", { className: "empty", textContent: "the plane misses this body" })];
-    const rows = r.rows.map((row) => el("tr", {},
-      el("td", { textContent: row.name, title: row.note }),
-      el("td", { className: "num", textContent: fmt(row.value) + " " + row.unit, title: row.note }),
-      el("td", { className: "num", textContent: row.bound > 0 ? "± " + fmt(row.bound) : "" }),
-      el("td", { className: "src", textContent: row.source, title: row.note })));
-    const parts = [el("table", {}, ...rows)];
-    parts.push(el("div", { className: "empty", textContent: r.regions + (r.regions === 1 ? " region" : " regions") +
-      (r.holes ? ", " + r.holes + (r.holes === 1 ? " hole" : " holes") : ""), title: r.note }));
-    return [title, ...parts];
+    return block;
   }));
+  if (planes.size) host.append(el("div", { className: "readcaption", textContent: "Exact cuts of the mesh, read by decad, with decad's bound." }));
 }
 
 // A large body's cut is read once the plane has rested, so dragging the offset
@@ -620,17 +1513,28 @@ function renderSection(sec) {
   range.max = sec.max;
   range.step = (sec.max - sec.min) / 200 || 1;
   if (document.activeElement !== range) range.value = sec.offset;
-  $("section-value").textContent = fmt(sec.offset) + " mm";
+  rangeFill(range);
+  $("section-value").replaceChildren(document.createTextNode(fmtLen(sec.offset)), el("span", { className: "unit", textContent: " mm" }));
 }
 
 function renderPlanes(pl) {
   const sel = $("plane-select");
   const labels = pl.planes.map((p, i) =>
-    (i + 1) + ": " + p.axis.toUpperCase() + (p.flip ? " ≥ " : " ≤ ") + fmt(p.offset) + (p.animate ? " ~" : ""));
+    (i + 1) + " · " + p.axis + " = " + fmtLen(p.offset) + " mm" + (p.flip ? " · flipped" : "") + (p.animate ? " · sweeping" : ""));
   if (document.activeElement !== sel) {
     sel.replaceChildren(...labels.map((text, i) => el("option", {value: String(i), textContent: text})));
     sel.value = String(pl.current);
   }
+  const chips = $("plane-chips");
+  chips.replaceChildren(...labels.map((text, i) => {
+    const b = el("button", { type: "button", textContent: text });
+    b.setAttribute("aria-pressed", String(i === pl.current));
+    b.addEventListener("click", () => {
+      sel.value = String(i);
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    return b;
+  }));
   $("section-animate").checked = pl.planes[pl.current].animate;
   $("plane-add").disabled = pl.planes.length >= pl.max;
   $("plane-remove").disabled = pl.planes.length <= 1;
@@ -643,21 +1547,31 @@ const explodeLocked = ["btn-section", "btn-distance", "btn-clear-points", "secti
 // The plane buttons are enabled by their own rules; the mode only adds to them.
 const explodeLockedMore = ["plane-add", "plane-remove"];
 
-function renderExplode(ex) {
+function renderExplode(ex, bodies) {
   $("explode-banner").hidden = !ex.active;
   for (const id of explodeLocked) $(id).disabled = ex.active;
   if (ex.active) for (const id of explodeLockedMore) $(id).disabled = true;
+  $("plane-chips").querySelectorAll("button").forEach((b) => { b.disabled = ex.active; });
+  // One body has nothing to move apart from; say so instead of a dead slider.
+  const few = bodies < 2 && !ex.active;
   const range = $("explode-factor");
+  range.disabled = few;
+  $("explode-axis").disabled = few;
+  $("explode-note").hidden = !few;
+  $("explode-note").querySelector("span").textContent = bodies === 0 ?
+    "Needs two or more bodies. Open some files first." : "Needs two or more bodies: this scene has one.";
   range.max = ex.max;
   if (document.activeElement !== range) range.value = ex.factor;
+  rangeFill(range);
   if (document.activeElement !== $("explode-axis")) $("explode-axis").value = ex.axis;
   $("explode-value").textContent = "×" + fmt(ex.factor);
+  $("btn-explode").classList.toggle("mode-on", ex.active);
 }
 
 function renderBodies(bodies) {
   const host = $("bodies");
   if (bodies.length === 0) {
-    host.replaceChildren(el("div", { className: "empty", textContent: "no bodies" }));
+    host.replaceChildren(el("div", { className: "empty", textContent: "No bodies. Open a .dcs or .step file." }));
     return;
   }
   // Update rows in place when the count is unchanged, so a colour picker or a
@@ -667,26 +1581,30 @@ function renderBodies(bodies) {
   }
   bodies.forEach((b, i) => {
     const row = host.children[i];
-    row.querySelector(".name").textContent = b.name;
+    row.querySelector(".name").firstChild.textContent = b.name;
+    row.querySelector(".meta").textContent = b.format + " · " + b.triangles.toLocaleString("en") + " triangles" +
+      (b.sheet ? " · sheet" : "");
     row.querySelector(".name").title = b.format + ", " + b.triangles + " triangles, chord " + fmt(b.chordMM) +
       " mm" + (b.sheet ? ", sheet" : "");
     row.querySelector("input[type=checkbox]").checked = b.visible;
+    row.classList.toggle("off", !b.visible);
     const color = row.querySelector("input[type=color]");
     if (document.activeElement !== color) color.value = b.color;
   });
 }
 
 function bodyRow(i) {
-  const vis = el("input", { type: "checkbox", title: "Show or hide" });
+  const vis = el("input", { type: "checkbox", className: "eye", title: "Show or hide" });
   vis.setAttribute("aria-label", "Visible");
   vis.addEventListener("change", () => run("body-visible", i + " " + (vis.checked ? 1 : 0)));
   const color = el("input", { type: "color", title: "Colour" });
+  color.setAttribute("aria-label", "Colour");
   color.addEventListener("input", () => run("body-color", i + " " + color.value));
-  const name = el("span", { className: "name grow" });
-  const only = el("button", { className: "small", textContent: "only", title: "Show only this body" });
+  const name = el("span", { className: "name grow" }, document.createTextNode(""), el("span", { className: "meta" }));
+  const only = el("button", { className: "small", title: "Show only this body" }, icon("i-solo"));
   only.setAttribute("aria-label", "Show only this body");
   only.addEventListener("click", () => run("isolate", i));
-  const del = el("button", { className: "small", textContent: "×", title: "Remove this body" });
+  const del = el("button", { className: "small", title: "Remove this body" }, icon("i-trash"));
   del.setAttribute("aria-label", "Remove");
   del.addEventListener("click", () => run("remove-body", i));
   return el("div", { className: "row item" }, vis, color, name, only, del);
@@ -695,31 +1613,27 @@ function bodyRow(i) {
 function renderSelection(items) {
   const host = $("selection");
   if (items.length === 0) {
-    host.replaceChildren(el("div", { className: "empty", textContent: "click a face, an edge or a body" }));
+    host.replaceChildren(el("div", { className: "empty",
+      textContent: compactMQ.matches ? "Tap a face, an edge or a body." : "Click a face, an edge or a body." }));
     return;
   }
   host.replaceChildren(...items.map((it, i) => {
-    const del = el("button", { className: "small", textContent: "×", title: "Deselect" });
+    const del = el("button", { className: "small", title: "Deselect" }, icon("i-close"));
     del.setAttribute("aria-label", "Deselect");
     del.addEventListener("click", () => run("deselect", i));
-    return el("div", { className: "row item" }, el("span", { className: "grow", textContent: it.label, title: it.kind }), del);
+    return el("div", { className: "row item" }, el("span", { className: "kind", textContent: it.kind }),
+      el("span", { className: "grow", textContent: it.label, title: it.kind }), del);
   }));
 }
 
 function renderReadouts(readouts) {
   const host = $("readouts");
   if (readouts.length === 0) {
-    host.replaceChildren(el("div", { className: "empty", textContent: "select something, or measure a distance" }));
+    host.replaceChildren(el("div", { className: "empty", textContent: "Select something, or measure a distance." }));
     return;
   }
-  host.replaceChildren(...readouts.flatMap((r) => {
-    const rows = r.rows.map((row) => el("tr", {},
-      el("td", { textContent: row.name, title: row.note }),
-      el("td", { className: "num", textContent: fmt(row.value) + " " + row.unit, title: row.note }),
-      el("td", { className: "num", textContent: row.bound > 0 ? "± " + fmt(row.bound) : "" }),
-      el("td", { className: "src", textContent: row.source, title: row.note })));
-    return [el("div", { className: "title", textContent: r.title }), el("table", {}, ...rows)];
-  }));
+  host.replaceChildren(...readouts.map((r) => el("div", { className: "readcard" },
+    el("div", { className: "title", textContent: r.title }), el("table", {}, ...readingRows(r.rows)))));
 }
 
 function download(name, blob) {
@@ -754,8 +1668,11 @@ async function restoreView(file) {
 // openFiles loads the files in order. The first replaces the scene unless add is
 // set; the rest are added. A .json file is a saved view.
 async function openFiles(files, add) {
-  let loaded = 0;
+  let loaded = 0, bodies = 0, failed = false;
   for (const file of files) {
+    busy("opening " + file.name + "…");
+    // Let the browser paint the busy state before the program decodes.
+    await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
     try {
       if (file.name.toLowerCase().endsWith(".json")) {
         await restoreView(file);
@@ -765,31 +1682,351 @@ async function openFiles(files, add) {
       const chord = $("chord").value.trim();
       const info = await api().load(bytes, file.name, add || loaded > 0, chord === "" ? undefined : Number(chord));
       loaded++;
+      bodies += info.bodies;
       say(file.name + ": " + info.bodies + (info.bodies === 1 ? " body" : " bodies") + " loaded", false);
     } catch (e) {
+      failed = true;
       say(file.name + ": " + e, true);
+    } finally {
+      busy("");
     }
   }
+  if (loaded > 1 && !failed) say(loaded + " files loaded: " + bodies + " bodies", false);
   lastState = null;
   refresh();
+  noteFramed();
+  showTourOnce();
 }
 
-// setPanel shows or hides the side panel and keeps the toggle's state in step.
-function setPanel(open) {
+// ---- Panel and sheet ---------------------------------------------------
+// On wide screens the panel is a column the toggle shows or hides. On compact
+// screens it is a sheet with pages: a bottom sheet with two snap heights in
+// portrait, a drawer beside the rail in landscape. The canvas shrinks to the
+// space the sheet leaves, so the model stays in view.
+const sheet = { snap: "peek", page: "scene" };
+
+function sheetHeights() {
+  const stage = $("stage").getBoundingClientRect();
+  const dock = $("toolbar").getBoundingClientRect().height;
+  const room = Math.max(0, stage.height - dock);
+  return { peek: Math.round(Math.min(room * 0.52, 460)), full: Math.round(room * 0.76) };
+}
+
+// Keeping the model in view. When the canvas changes size under the sheet, or
+// the exploded view moves the bodies, the page fits the view again, but only
+// while the camera is where the last fit, view preset or load put it: a view
+// the user framed by hand is left alone.
+let framedCam = null;
+const camText = () => { const r = api() && api().run("save-view", ""); return r && r.result ? JSON.stringify(JSON.parse(r.result).camera) : null; };
+function noteFramed() { framedCam = camText(); }
+// The program sizes its framebuffer when it draws, so the fit waits two
+// frames for the new size. data-framing="pending" on <html> marks the wait.
+let fitTimer = 0;
+function refit() {
+  if (!api() || bodyCount === 0 || framedCam === null || camText() !== framedCam || fitTimer) return;
+  document.documentElement.dataset.framing = "pending";
+  fitTimer = requestAnimationFrame(() => requestAnimationFrame(() => {
+    fitTimer = 0;
+    delete document.documentElement.dataset.framing;
+    if (camText() !== framedCam) return;
+    api().run("fit", "");
+    noteFramed();
+  }));
+}
+
+// checkFrame refits when the canvas changed size since it last looked.
+let lastBox = "";
+function checkFrame() {
+  const r = $("view").getBoundingClientRect();
+  const box = Math.round(r.width) + "x" + Math.round(r.height);
+  if (lastBox && box !== lastBox) refit();
+  lastBox = box;
+}
+
+function applySheetHeight(px) {
+  document.documentElement.style.setProperty("--sheet-h", Math.max(0, Math.round(px)) + "px");
+}
+
+function layoutSheet() {
+  if (!compactMQ.matches || railMQ.matches) {
+    applySheetHeight(0);
+    return;
+  }
+  const h = sheetHeights();
+  applySheetHeight(sheet.snap === "full" ? h.full : h.peek);
+}
+
+function setPage(page) {
+  sheet.page = page;
+  $("panel").dataset.page = page;
+  document.querySelectorAll(".tabs [role=tab]").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.page === page)));
+  $("panel-body").scrollTop = 0;
+  updateOwners();
+}
+
+// setPanel shows or hides the panel and keeps the toggles' state in step.
+// page and snap choose the sheet page and height on compact screens.
+function setPanel(open, page, snap) {
+  if (page) setPage(page);
+  if (snap) sheet.snap = snap;
   document.body.classList.toggle("panel-closed", !open);
   $("btn-panel").setAttribute("aria-expanded", String(open));
+  $("dock-panel").setAttribute("aria-expanded", String(open));
+  layoutSheet();
+  updateOwners();
+  checkFrame();
 }
 
-// initHelp wires the shortcut overlay: the ? key and the toolbar button toggle
-// it, and Escape, the Close button or a click outside the sheet close it.
+const panelOpen = () => !document.body.classList.contains("panel-closed");
+
+function initSheet() {
+  document.querySelectorAll(".tabs [role=tab]").forEach((t) => t.addEventListener("click", () => setPage(t.dataset.page)));
+  $("sheet-close").addEventListener("click", () => setPanel(false));
+  $("dock-panel").addEventListener("click", () => {
+    if (panelOpen() && (sheet.page === "scene" || sheet.page === "settings")) setPanel(false);
+    else setPanel(true, "scene");
+  });
+  const handle = $("sheet-handle");
+  const panel = $("panel");
+  let drag = null;
+  handle.addEventListener("pointerdown", (ev) => {
+    if (!compactMQ.matches || railMQ.matches) return;
+    drag = { y: ev.clientY, h: panel.getBoundingClientRect().height, t: performance.now(), moved: false, last: ev.clientY, lt: performance.now() };
+    handle.setPointerCapture(ev.pointerId);
+    panel.classList.add("dragging");
+  });
+  handle.addEventListener("pointermove", (ev) => {
+    if (!drag) return;
+    const dy = ev.clientY - drag.y;
+    if (Math.abs(dy) > 4) drag.moved = true;
+    const h = sheetHeights();
+    panel.style.height = Math.max(0, Math.min(h.full + 24, drag.h - dy)) + "px";
+    drag.v = (ev.clientY - drag.last) / Math.max(1, performance.now() - drag.lt);
+    drag.last = ev.clientY;
+    drag.lt = performance.now();
+  });
+  const end = () => {
+    if (!drag) return;
+    panel.classList.remove("dragging");
+    const cur = panel.getBoundingClientRect().height;
+    panel.style.height = "";
+    const h = sheetHeights();
+    const moved = drag.moved;
+    const v = drag.v || 0;
+    drag = null;
+    if (!moved) {
+      setPanel(true, null, sheet.snap === "full" ? "peek" : "full");
+      return;
+    }
+    // Project the release a little along its velocity, then take the nearest stop.
+    const aim = cur - v * 160;
+    if (aim < h.peek * 0.55) return setPanel(false);
+    setPanel(true, null, Math.abs(aim - h.full) < Math.abs(aim - h.peek) ? "full" : "peek");
+  };
+  handle.addEventListener("pointerup", end);
+  handle.addEventListener("pointercancel", end);
+  handle.addEventListener("keydown", (ev) => {
+    if (ev.key === "ArrowUp") setPanel(true, null, "full");
+    else if (ev.key === "ArrowDown") { if (sheet.snap === "full") setPanel(true, null, "peek"); else setPanel(false); }
+    else if (ev.key === "Enter" || ev.key === " ") setPanel(true, null, sheet.snap === "full" ? "peek" : "full");
+    else return;
+    ev.preventDefault();
+  });
+  window.addEventListener("resize", layoutSheet);
+}
+
+// ---- Flyouts and the More menu -----------------------------------------
+const flyGroups = () => Array.from(document.querySelectorAll(".tgroup.fly"));
+function setFly(g, open) {
+  g.classList.toggle("open", open);
+  g.querySelector(".fly-toggle").setAttribute("aria-expanded", String(open));
+}
+const flyPopover = (g) => getComputedStyle(g.querySelector(".fly-toggle")).display !== "none";
+function closeFlyouts(except) { flyGroups().forEach((g) => { if (g !== except && g.classList.contains("open")) setFly(g, false); }); }
+function setMenu(open) {
+  $("menu").classList.toggle("open", open);
+  $("btn-more").setAttribute("aria-expanded", String(open));
+}
+
+function initFlyouts() {
+  flyGroups().forEach((g) => {
+    g.querySelector(".fly-toggle").addEventListener("click", () => {
+      const open = !g.classList.contains("open");
+      closeFlyouts(g);
+      setMenu(false);
+      // A flyout and the sheet share the space over the canvas; the flyout wins.
+      if (open && compactMQ.matches && panelOpen()) setPanel(false);
+      setFly(g, open);
+      hideTour();
+    });
+  });
+  // A view preset closes its flyout, so the model is in sight at once.
+  $("views-body").addEventListener("click", (ev) => {
+    if (ev.target.closest("button[data-cmd]") && flyPopover($("views-group"))) setFly($("views-group"), false);
+  });
+  $("btn-more").addEventListener("click", () => {
+    closeFlyouts(null);
+    setMenu(!$("menu").classList.contains("open"));
+  });
+  $("menu").addEventListener("click", (ev) => {
+    if (compactMQ.matches && ev.target.closest("button") && ev.target.closest("button").id !== "btn-theme") setMenu(false);
+  });
+  $("toolbar").addEventListener("pointerdown", hideTour);
+  $("view").addEventListener("pointerdown", hideTour);
+  document.addEventListener("pointerdown", (ev) => {
+    if (!ev.target.closest(".tgroup.fly")) closeFlyouts(null);
+    if (!ev.target.closest("#menu, #btn-more")) setMenu(false);
+  });
+  // Escape closes a menu before it reaches the viewer. This listener is added
+  // before the program starts, so it runs before the program's own.
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    const open = flyGroups().find((g) => g.classList.contains("open"));
+    if (!open && !$("menu").classList.contains("open")) return;
+    ev.stopImmediatePropagation();
+    ev.preventDefault();
+    if (open) { setFly(open, false); open.querySelector(".fly-toggle").focus(); }
+    setMenu(false);
+  });
+}
+
+// ---- Choices: segmented buttons that drive a hidden <select> -------------
+function syncChoices() {
+  document.querySelectorAll(".choice[data-for]").forEach((g) => {
+    const sel = $(g.dataset.for);
+    g.querySelectorAll("button[data-value]").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.value === sel.value));
+      b.disabled = sel.disabled;
+    });
+  });
+}
+
+function initChoices() {
+  document.querySelectorAll(".choice[data-for]").forEach((g) => {
+    const sel = $(g.dataset.for);
+    g.addEventListener("click", (ev) => {
+      const b = ev.target.closest("button[data-value]");
+      if (!b || b.disabled) return;
+      sel.value = b.dataset.value;
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+      syncChoices();
+    });
+  });
+}
+
+// ---- Tooltips ----------------------------------------------------------
+// A fine pointer shows data-tip after a short rest, keyboard focus at once; a
+// long press on a touch screen shows it and swallows the click it ends with.
+function initTips() {
+  const tip = $("tip");
+  let timer = 0, hideTimer = 0, pressed = null, swallow = false;
+  const show = (target) => {
+    const key = target.dataset.key;
+    tip.replaceChildren(document.createTextNode(target.dataset.tip));
+    if (key) tip.append(el("kbd", { textContent: key }));
+    tip.classList.add("show");
+    const r = target.getBoundingClientRect();
+    const t = tip.getBoundingClientRect();
+    let x = r.left + r.width / 2 - t.width / 2;
+    x = Math.max(8, Math.min(window.innerWidth - t.width - 8, x));
+    let y = r.top - t.height - 10;
+    if (y < 8) y = r.bottom + 10;
+    tip.style.left = x + "px";
+    tip.style.top = y + "px";
+  };
+  const hide = () => { clearTimeout(timer); tip.classList.remove("show"); };
+  document.addEventListener("pointerover", (ev) => {
+    if (ev.pointerType === "touch") return;
+    const t = ev.target.closest("[data-tip]");
+    clearTimeout(timer);
+    if (!t) { hide(); return; }
+    timer = setTimeout(() => show(t), 450);
+  });
+  document.addEventListener("pointerout", (ev) => { if (ev.pointerType !== "touch") hide(); });
+  document.addEventListener("focusin", (ev) => {
+    const t = ev.target.closest && ev.target.closest("[data-tip]");
+    if (t && t.matches(":focus-visible")) show(t); else hide();
+  });
+  document.addEventListener("focusout", hide);
+  document.addEventListener("pointerdown", (ev) => {
+    hide();
+    if (ev.pointerType !== "touch") return;
+    const t = ev.target.closest("[data-tip]");
+    if (!t) return;
+    pressed = { t, x: ev.clientX, y: ev.clientY };
+    timer = setTimeout(() => {
+      swallow = true;
+      show(t);
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(hide, 2200);
+    }, 500);
+  }, true);
+  document.addEventListener("pointermove", (ev) => {
+    if (pressed && Math.hypot(ev.clientX - pressed.x, ev.clientY - pressed.y) > 10) { clearTimeout(timer); pressed = null; }
+  }, true);
+  document.addEventListener("pointerup", () => { if (!swallow) clearTimeout(timer); pressed = null; }, true);
+  document.addEventListener("click", (ev) => {
+    if (!swallow) return;
+    swallow = false;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+  }, true);
+  document.addEventListener("contextmenu", (ev) => { if (ev.target.closest && ev.target.closest("[data-tip]")) ev.preventDefault(); });
+}
+
+// ---- Theme -------------------------------------------------------------
+function initTheme() {
+  const b = $("btn-theme");
+  const names = { auto: "Auto", light: "Light", dark: "Dark" };
+  const icons = { auto: "#i-auto", light: "#i-sun", dark: "#i-moon" };
+  const show = () => {
+    const p = decadTheme.pref();
+    b.querySelector(".val").textContent = names[p];
+    b.querySelector("use").setAttribute("href", icons[p]);
+    b.dataset.tip = "Theme: " + names[p] + " (click to change)";
+    b.setAttribute("aria-label", "Theme: " + names[p]);
+    document.querySelectorAll("#theme-choice button").forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.themePref === p)));
+  };
+  b.addEventListener("click", () => { decadTheme.cycle(); show(); });
+  document.querySelectorAll("#theme-choice button").forEach((c) => c.addEventListener("click", () => { decadTheme.set(c.dataset.themePref); show(); }));
+  show();
+}
+
+// ---- First-run note ----------------------------------------------------
+const TOUR = "decad-viewer.tour";
+function hideTour() {
+  if ($("tour").hidden) return;
+  $("tour").hidden = true;
+  store.set(TOUR, "seen");
+}
+function initTour() {
+  $("tour-close").addEventListener("click", hideTour);
+  $("tour-help").addEventListener("click", () => { hideTour(); openHelp(true); });
+}
+// showTourOnce shows the note the first time a scene is on screen; the empty
+// state has its own way to the help.
+function showTourOnce() {
+  if (bodyCount === 0 || !document.body.classList.contains("ready") || store.get(TOUR) === "seen" || !$("tour").hidden) return;
+  $("tour").hidden = false;
+  setTimeout(hideTour, 12000);
+}
+
+// initHelp wires the help overlay: the ? key and the help buttons toggle it,
+// and Escape, the Close button or a click outside the sheet close it.
+let openHelp = () => {};
 function initHelp() {
   const box = $("help");
+  let back = null;
   const set = (open) => {
+    if (open && box.hidden) back = document.activeElement;
     box.hidden = !open;
     if (open) $("help-close").focus();
+    else if (back && back !== document.body && document.contains(back) && back.offsetParent) back.focus();
     else $("view").focus();
   };
+  openHelp = set;
   $("btn-help").addEventListener("click", () => set(box.hidden));
+  document.querySelectorAll(".empty-help").forEach((b) => b.addEventListener("click", () => set(true)));
   $("help-close").addEventListener("click", () => set(false));
   box.addEventListener("click", (ev) => { if (ev.target === box) set(false); });
   window.addEventListener("keydown", (ev) => {
@@ -797,6 +2034,12 @@ function initHelp() {
       ev.stopImmediatePropagation();
       ev.preventDefault();
       set(false);
+      return;
+    }
+    if (ev.key === "Tab" && !box.hidden) {
+      // Keep focus inside the dialog.
+      const items = Array.from(box.querySelectorAll("button"));
+      if (!items.includes(document.activeElement)) { ev.preventDefault(); items[0].focus(); }
       return;
     }
     if (ev.key !== "?" || ev.ctrlKey || ev.altKey || ev.metaKey) return;
@@ -824,11 +2067,23 @@ function initHover() {
 
 function wire() {
   initHelp();
+  initFlyouts();
+  initChoices();
+  initSheet();
+  initTips();
+  initTheme();
+  initTour();
   document.querySelectorAll("button[data-cmd]").forEach((b) => {
-    b.addEventListener("click", () => run(b.dataset.cmd, b.dataset.arg));
+    b.addEventListener("click", () => {
+      run(b.dataset.cmd, b.dataset.arg);
+      if (b.dataset.cmd === "view" || b.dataset.cmd === "fit") noteFramed();
+    });
   });
   document.querySelectorAll("select[data-cmd]").forEach((s) => {
     s.addEventListener("change", () => run(s.dataset.cmd, s.value));
+  });
+  document.querySelectorAll("button[data-file]").forEach((b) => {
+    b.addEventListener("click", () => $(b.dataset.file).click());
   });
   $("file-open").addEventListener("change", async (ev) => {
     await openFiles(Array.from(ev.target.files), false);
@@ -842,29 +2097,60 @@ function wire() {
     await openFiles(Array.from(ev.target.files), true);
     ev.target.value = "";
   });
-  $("btn-section").addEventListener("click", () => run("section", "toggle"));
+  // On compact screens the section and measure tools open their sheet page
+  // when they turn on, so their controls and readings come with them.
+  $("btn-section").addEventListener("click", () => {
+    run("section", "toggle");
+    if (compactMQ.matches && $("btn-section").getAttribute("aria-pressed") === "true") setPanel(true, "section", "peek");
+  });
   $("section-on").addEventListener("change", (ev) => run("section", ev.target.checked ? "on" : "off"));
   $("section-flip").addEventListener("change", () => run("section-flip"));
-  $("section-offset").addEventListener("input", (ev) => run("section-offset", ev.target.value));
+  $("section-offset").addEventListener("input", (ev) => { rangeFill(ev.target); run("section-offset", ev.target.value); });
   $("plane-select").addEventListener("change", (ev) => run("section-select", ev.target.value));
   $("plane-add").addEventListener("click", () => run("section-add", $("section-axis").value));
   $("plane-remove").addEventListener("click", () => run("section-remove", $("plane-select").value));
   $("section-animate").addEventListener("change", (ev) => run("section-animate", ev.target.checked ? "on" : "off"));
-  $("explode-exit").addEventListener("click", () => run("explode", "0"));
-  $("explode-factor").addEventListener("input", (ev) => run("explode", ev.target.value));
+  $("explode-exit").addEventListener("click", () => { run("explode", "0"); refit(); });
+  $("explode-factor").addEventListener("change", refit);
+  $("explode-factor").addEventListener("input", (ev) => { rangeFill(ev.target); run("explode", ev.target.value); });
   $("explode-axis").addEventListener("change", (ev) => run("explode-axis", ev.target.value));
   $("btn-distance").addEventListener("click", () => {
     run("measure", $("btn-distance").getAttribute("aria-pressed") === "true" ? "off" : "distance");
+    // On a phone the hint over the canvas guides the taps; the sheet stays out of the way.
+    if (compactMQ.matches && $("btn-distance").getAttribute("aria-pressed") === "true" && panelOpen() && !railMQ.matches) setPanel(false);
   });
+  $("measure-off").addEventListener("click", () => run("measure", "off"));
+  $("measure-readings").addEventListener("click", () => setPanel(true, "inspect", "peek"));
   $("density").addEventListener("change", (ev) => run("density", ev.target.value));
   $("background").addEventListener("input", (ev) => run("background", ev.target.value));
+  document.querySelectorAll("#bg-swatches button").forEach((b) => b.addEventListener("click", () => run("background", b.dataset.bg)));
   $("btn-screenshot").addEventListener("click", screenshot);
   $("btn-save-view").addEventListener("click", saveView);
-  $("btn-empty-open").addEventListener("click", () => $("file-open").click());
-  $("btn-panel").addEventListener("click", () => setPanel(document.body.classList.contains("panel-closed")));
-  const narrow = matchMedia("(max-width: 760px)");
-  setPanel(!narrow.matches);
-  narrow.addEventListener("change", (ev) => setPanel(!ev.matches));
+  $("btn-panel").addEventListener("click", () => setPanel(!panelOpen()));
+  // The layout is checked on resize as well as on the media query events,
+  // which some emulated viewport changes do not send.
+  let compact = compactMQ.matches, rail = railMQ.matches;
+  // data-layout on <html> names the layout in use: wide, compact or rail.
+  const mark = () => { document.documentElement.dataset.layout = rail ? "rail" : compact ? "compact" : "wide"; };
+  setPanel(!compact);
+  mark();
+  const relayout = () => {
+    if (compactMQ.matches !== compact) {
+      compact = compactMQ.matches;
+      closeFlyouts(null);
+      setMenu(false);
+      setPanel(!compact);
+    }
+    if (railMQ.matches !== rail) {
+      rail = railMQ.matches;
+      closeFlyouts(null);
+      layoutSheet();
+    }
+    mark();
+  };
+  compactMQ.addEventListener("change", relayout);
+  railMQ.addEventListener("change", relayout);
+  window.addEventListener("resize", () => { relayout(); checkFrame(); });
 
   let depth = 0;
   window.addEventListener("dragenter", (ev) => { ev.preventDefault(); depth++; document.body.classList.add("dragging"); });
@@ -879,6 +2165,36 @@ function wire() {
   new ResizeObserver(() => window.dispatchEvent(new Event("resize"))).observe($("viewbox"));
 }
 
+// ---- Startup -------------------------------------------------------------
+function loading(title, sub, frac) {
+  if (title) $("loading-title").textContent = title;
+  if (sub !== undefined) $("loading-sub").textContent = sub;
+  const known = typeof frac === "number" && frac >= 0 && frac <= 1;
+  $("loading-progress").classList.toggle("indeterminate", !known);
+  $("loading-bar").style.width = known ? (frac * 100).toFixed(1) + "%" : "";
+}
+
+// instantiate streams the program and counts its bytes for the progress bar.
+async function instantiate(go) {
+  const resp = await fetch("decad-viewer.wasm");
+  if (!resp.ok) throw new Error("decad-viewer.wasm: HTTP " + resp.status);
+  const total = Number(resp.headers.get("Content-Length")) || 0;
+  if (!resp.body || !total) return WebAssembly.instantiateStreaming(resp, go.importObject);
+  const reader = resp.body.getReader();
+  let seen = 0;
+  const counted = new ReadableStream({
+    async pull(ctrl) {
+      const { done, value } = await reader.read();
+      if (done) { ctrl.close(); loading(null, "Compiling the program", undefined); return; }
+      seen += value.byteLength;
+      const mb = (n) => (n / 1048576).toFixed(1);
+      loading(null, "Downloading the program · " + mb(Math.min(seen, total)) + " of " + mb(total) + " MB", Math.min(seen / total, 1));
+      ctrl.enqueue(value);
+    },
+  });
+  return WebAssembly.instantiateStreaming(new Response(counted, { headers: { "Content-Type": "application/wasm" } }), go.importObject);
+}
+
 async function loadStartupBodies() {
   let list = [];
   try {
@@ -886,7 +2202,8 @@ async function loadStartupBodies() {
     if (resp.ok) list = (await resp.json()) || [];
   } catch (e) { /* no list: start empty */ }
   const files = [];
-  for (const item of list) {
+  for (const [i, item] of list.entries()) {
+    loading("Opening the scene", item.name + (list.length > 1 ? " · " + (i + 1) + " of " + list.length : ""), i / list.length);
     const resp = await fetch(item.url);
     if (resp.ok) files.push(new File([await resp.arrayBuffer()], item.name));
   }
@@ -896,33 +2213,50 @@ async function loadStartupBodies() {
 async function start() {
   wire();
   const go = new Go();
-  const result = await WebAssembly.instantiateStreaming(fetch("decad-viewer.wasm"), go.importObject);
+  const result = await instantiate(go);
   go.run(result.instance);
   api().onchange = refresh;
   initHover();
   globalThis.decadViewerReady = true;
   refresh();
-  say("open a .dcs or .step file, or drop one here", false);
+  say(compactMQ.matches ? "open a .dcs or .step file from ⋯" : "open a .dcs or .step file, or drop one here", false);
   await loadStartupBodies();
   document.body.classList.add("ready");
+  showTourOnce();
   globalThis.decadViewerStarted = true;
 }
-start().catch((e) => say(String(e), true));
+start().catch((e) => {
+  $("loading").classList.add("failed");
+  loading("The viewer could not start", String(e));
+  say(String(e), true);
+});
 </script>
 <style>
   /* spacemouse block */
-  #spacemouse-block pre { margin: 2px 0; max-height: 220px; overflow: auto; font: 11px/1.3 ui-monospace, monospace;
-                          white-space: pre-wrap; overflow-wrap: anywhere; }
-  #spacemouse-block [hidden] { display: none; }
-  #sm-state[data-state=connected] { color: var(--c-accent-strong); }
-  #sm-state[data-state=denied], #sm-state[data-state=error], #sm-state[data-state=unsupported] { color: var(--c-danger); }
-  #sm-hint { color: var(--c-accent-strong); margin: 4px 0; }
-  #sm-devices .dev { margin: 4px 0; overflow-wrap: anywhere; }
+  #spacemouse-block pre { margin: 2px 0; max-height: 220px; overflow: auto; font: 11.5px/1.35 var(--font-num);
+    white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--sp-2); border-radius: var(--r-2);
+    background: var(--surface-3); color: var(--text-2); }
+  #spacemouse-block details > summary { cursor: pointer; color: var(--text-2); font-size: var(--fs-2); font-weight: 600;
+    min-height: var(--ctl); display: flex; align-items: center; }
+  #sm-settings { display: grid; gap: var(--sp-1); }
+  #sm-state { padding: var(--sp-2) var(--sp-3); border-radius: var(--r-3); background: var(--surface-3);
+    border: 1px solid var(--line); font-size: var(--fs-2); }
+  #sm-state[data-state=connected] { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+  #sm-state[data-state=denied], #sm-state[data-state=error] { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+  #sm-state[data-state=unsupported] { color: var(--text); background: var(--warn-bg);
+    border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+  #sm-state[data-state=unsupported]::before { content: "WebHID unavailable"; display: block; font-weight: 650; color: var(--warn);
+    font-size: var(--fs-1); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 2px; }
+  #spacemouse-block.no-hid #sm-settings, #spacemouse-block.no-hid .sm-actions, #spacemouse-block.no-hid #sm-descriptor,
+  #spacemouse-block.no-hid #sm-log-box, #spacemouse-block.no-hid #sm-summary, #spacemouse-block.no-hid #sm-devices { display: none; }
+  #sm-hint { color: var(--accent); margin: 4px 0; font-size: var(--fs-2); }
+  #sm-devices .dev { margin: 4px 0; overflow-wrap: anywhere; font-size: var(--fs-2); }
+  #sm-buttons .row { font-size: var(--fs-2); }
+  #sm-sens-value, #sm-dead-value { min-width: 5ch; text-align: right; }
 </style>
 <script>
 // spacemouse: self-contained block. WebHID reads the device here; the Go side
-// (decadViewer.spacemouse) decodes the reports. Diagnostic mode only: nothing
-// here moves the camera.
+// (decadViewer.spacemouse) decodes the reports and moves the camera.
 "use strict";
 (() => {
   const NO_DATA_MS = 3000;
@@ -932,6 +2266,8 @@ start().catch((e) => say(String(e), true));
     device: null, opened: 0, count: 0, ids: new Map(), lines: [], dirty: false, timer: 0,
     descriptor: "", info: "",
   };
+  const UNSUPPORTED = "This browser has no WebHID, so it cannot read a SpaceMouse. Phones and tablets never do. " +
+    "Use Chrome or Edge on a desktop computer, on https or localhost.";
 
   const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, "0")).join(" ");
   const h4 = (n) => "0x" + n.toString(16).padStart(4, "0");
@@ -1039,9 +2375,14 @@ start().catch((e) => say(String(e), true));
     sm.device = null;
   }
 
+  function unsupported() {
+    setState("unsupported", UNSUPPORTED);
+    q("spacemouse-block").classList.add("no-hid");
+  }
+
   async function connect() {
     if (!navigator.hid) {
-      setState("unsupported", "WebHID is not available. Use a Chromium-based browser on https or localhost.");
+      unsupported();
       return;
     }
     const go = goApi();
@@ -1172,12 +2513,19 @@ start().catch((e) => say(String(e), true));
     return "";
   }
 
+  function fill(r) {
+    const min = Number(r.min), max = Number(r.max);
+    r.style.setProperty("--pct", ((Number(r.value) - min) / (max - min)) * 100 + "%");
+  }
+
   function showSettings() {
     q("sm-enabled").checked = cur.enabled;
     q("sm-sens").value = cur.sensitivity;
     q("sm-sens-value").textContent = "×" + cur.sensitivity;
     q("sm-dead").value = cur.deadZone;
     q("sm-dead-value").textContent = Math.round(cur.deadZone * 100) + "%";
+    fill(q("sm-sens"));
+    fill(q("sm-dead"));
     q("sm-pan").checked = cur.pan;
     q("sm-orbit").checked = cur.orbit;
     q("sm-zoom").checked = cur.zoom;
@@ -1191,6 +2539,7 @@ start().catch((e) => say(String(e), true));
     }
     host.replaceChildren(...entries.map(([n, action]) => {
       const del = Object.assign(document.createElement("button"), { textContent: "×", title: "Remove" });
+      del.className = "icon-btn ghost";
       del.setAttribute("aria-label", "Remove button " + n);
       del.addEventListener("click", () => { goApi().clearButton(Number(n)); readSettings(true); });
       const row = document.createElement("div");
@@ -1256,6 +2605,7 @@ start().catch((e) => say(String(e), true));
   function initControls() {
     for (const a of AXES) {
       const label = document.createElement("label");
+      label.className = "switch";
       const box = Object.assign(document.createElement("input"), { type: "checkbox", id: "sm-inv-" + a, disabled: true });
       label.append(box, " " + a);
       q("sm-invert").append(label);
@@ -1290,7 +2640,7 @@ start().catch((e) => say(String(e), true));
     q("sm-disconnect").addEventListener("click", disconnect);
     q("sm-copy").addEventListener("click", copy);
     if (!navigator.hid) {
-      setState("unsupported", "WebHID is not available. Use a Chromium-based browser on https or localhost.");
+      unsupported();
       q("sm-connect").disabled = true;
       return;
     }

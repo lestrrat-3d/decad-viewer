@@ -112,8 +112,9 @@ func openSitePage(t *testing.T, page string) context.Context {
 }
 
 // openSiteWith serves the site, lets setup add routes to the mux, starts headless
-// Chrome and loads page, which is ready when the ready expression is true.
-func openSiteWith(t *testing.T, page string, setup func(*http.ServeMux), ready string) context.Context {
+// Chrome, runs the before actions (device emulation, scripts) and loads page,
+// which is ready when the ready expression is true.
+func openSiteWith(t *testing.T, page string, setup func(*http.ServeMux), ready string, before ...chromedp.Action) context.Context {
 	t.Helper()
 
 	mux := http.NewServeMux()
@@ -144,6 +145,7 @@ func openSiteWith(t *testing.T, page string, setup func(*http.ServeMux), ready s
 	ctx, cancelTimeout := context.WithTimeout(ctx, 60*time.Second)
 	t.Cleanup(cancelTimeout)
 
+	require.NoError(t, chromedp.Run(ctx, before...))
 	require.NoError(t, chromedp.Run(ctx,
 		chromedp.Navigate(srv.URL+page),
 		chromedp.Poll(ready, nil, chromedp.WithPollingTimeout(30*time.Second)),

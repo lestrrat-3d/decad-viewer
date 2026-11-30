@@ -25,8 +25,29 @@ type appPage struct {
 }
 
 // openApp serves the shipped page with the named corpus files as its startup
-// bodies, waits until it has loaded them and returns it in a 1280 x 800 window.
+// bodies, waits until it has loaded them and returns it in a 1280 x 800 window
+// with the wide layout in place.
 func openApp(t *testing.T, startup ...string) *appPage {
+	t.Helper()
+	a := openAppWith(t, nil, startup...)
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.EmulateViewport(1280, 800)))
+	a.waitLayout(t, "wide")
+	return a
+}
+
+// waitLayout waits until the page has laid itself out for the viewport: the
+// page names its layout (wide, compact or rail) in data-layout on <html>, and
+// marks a fit it has still to make after a size change in data-framing.
+func (a *appPage) waitLayout(t *testing.T, want string) {
+	t.Helper()
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.Poll(
+		fmt.Sprintf(`document.documentElement.dataset.layout === %q && !document.documentElement.dataset.framing`, want), nil,
+		chromedp.WithPollingTimeout(10*time.Second))))
+}
+
+// openAppWith is openApp without the window size: the before actions run
+// before the page loads, so a test can load it under device emulation.
+func openAppWith(t *testing.T, before []chromedp.Action, startup ...string) *appPage {
 	t.Helper()
 	type entry struct {
 		Name string `json:"name"`
@@ -46,8 +67,7 @@ func openApp(t *testing.T, startup ...string) *appPage {
 		for path, data := range files {
 			mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) })
 		}
-	}, `globalThis.decadViewerStarted === true`)
-	require.NoError(t, chromedp.Run(ctx, chromedp.EmulateViewport(1280, 800)))
+	}, `globalThis.decadViewerStarted === true`, before...)
 	return &appPage{viewer{ctx: ctx}}
 }
 
@@ -161,7 +181,7 @@ func TestAppEmptyStart(t *testing.T) {
 	a := openApp(t)
 	require.Empty(t, a.state(t).Bodies)
 	require.Contains(t, a.text(t, "#status"), "open a .dcs or .step file")
-	require.Contains(t, a.text(t, "#bodies"), "no bodies")
+	require.Contains(t, a.text(t, "#bodies"), "No bodies")
 }
 
 // TestAppToolbar catches toolbar controls that do not reach the viewer: the
@@ -256,7 +276,7 @@ func TestAppSelection(t *testing.T) {
 
 	require.NoError(t, chromedp.Run(a.ctx, chromedp.KeyEvent("\x1b")))
 	require.Equal(t, 0, a.count(t, "#selection .row"))
-	require.Contains(t, a.text(t, "#readouts"), "select something")
+	require.Contains(t, a.text(t, "#readouts"), "Select something")
 
 	// Keys typed into the density field are not viewer shortcuts.
 	var before string
