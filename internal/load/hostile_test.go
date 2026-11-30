@@ -235,13 +235,13 @@ func TestHostileInputLimit(t *testing.T) {
 }
 
 // TestHostileTriangleLimit catches an over-limit body reaching later layers,
-// and a limit applied after the allocation instead of before: a chord of
-// 1e-6 mm on a plate would take billions of triangles, and decad refuses it
+// and a limit applied after the allocation instead of before: a chord
+// at MinChordMM on a plate takes more triangles than the limit, and decad refuses it
 // with ErrMeshTooLarge inside a bounded allocation.
 func TestHostileTriangleLimit(t *testing.T) {
 	data := fixture.Wire(t, "plate-hole")
-	lim := testLimits(1e-6)
-	lim.MaxTriangles = 1000
+	lim := testLimits(load.MinChordMM)
+	lim.MaxTriangles = 100
 	lim.MaxDecodedBytes = 1 << 20
 
 	vtest.AllocBudget(t, 4*uint64(lim.MaxDecodedBytes), func() {

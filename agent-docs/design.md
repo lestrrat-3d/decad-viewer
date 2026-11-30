@@ -92,7 +92,9 @@ A failed load leaves the previous meshes and camera in place.
   `decad.ReadSTEP` with the triangle and byte limits. Its body has `Magic` `"STEP"`, `ChordMM` `load.STEPChordMM`
   (0.01 mm, fixed by decad), no sender bound, and `Sheet` set when the mesh has boundary edges.
 - `Limits{MaxInputBytes, MaxDecodedBytes, MaxTriangles, MaxBodies, ChordMM}` is a value the caller passes.
-  `DefaultLimits()` returns the viewer's values.
+  `DefaultLimits()` returns the viewer's values. `ChordMM` must lie in `[MinChordMM, MaxChordMM]` (0.0005 to 10 mm),
+  else `ErrLimit`. It applies to wire frames only: decad has no chord option for `ReadSTEP`, so a STEP body always
+  reports `STEPChordMM`.
 - `Body{Mesh *decad.MeshBody, Sheet bool, Magic string, ChordMM float64, SenderBound}`. `SenderBound` records the
   bound a `DCS2` or `DCS3` sender claims, and is never presented as proven.
 - Errors: `ErrMalformed` for framing faults, `ErrLimit` for limits L1 enforces, decad's sentinels unchanged, and the
@@ -263,8 +265,8 @@ A failed load leaves the previous meshes and camera in place.
 
 ### `cmd/decad-viewer`
 
-- Registers `globalThis.decadViewer.load(Uint8Array, name?, add?)` (frames or STEP; `add` appends instead of
-  replacing), a promise for `{bodies}` that rejects with
+- Registers `globalThis.decadViewer.load(Uint8Array, name?, add?, chordMM?)` (frames or STEP; `add` appends instead of
+  replacing; `chordMM` sets the wire tessellation chord and is ignored for STEP), a promise for `{bodies}` that rejects with
   the error text, `decadViewer.run(name, arg)` returning `{result}` or `{error}`, and `decadViewer.state()` returning
   the session state as JSON text.
 - A failed load leaves the previous meshes and camera in place.
@@ -315,6 +317,8 @@ click, a key or a command.
 - The panel lists the bodies (visibility, colour, isolate, remove), the selection, the readings, the section controls,
   the exploded view factor and direction, the density and the background colour. It re-reads `state()` on `onchange` and updates rows in place, so a colour
   picker or a slider in use is not rebuilt.
+- The Open options block holds the chord field in mm. It is read when a file opens, applies to `.dcs` files and is
+  empty for the default 0.1 mm. A value outside the limits is an error in the status line.
 - A drop of files opens them, replacing the scene, or adds them with Shift; a `.json` file is a saved view. The status
   line shows the last result, and load errors in red. Text from files and bodies reaches the page only as `textContent`.
 - At startup the page fetches `bodies.json` and opens the listed files.

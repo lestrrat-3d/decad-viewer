@@ -221,7 +221,7 @@ func TestCancellation(t *testing.T) {
 }
 
 // TestInvalidLimits catches limits that silently admit everything: a zero
-// field or a non-positive chord is ErrLimit.
+// field or a chord outside [MinChordMM, MaxChordMM] (NaN and Inf included) is ErrLimit.
 func TestInvalidLimits(t *testing.T) {
 	data := fixture.Wire(t, "box")
 	for name, mutate := range map[string]func(*load.Limits){
@@ -230,6 +230,10 @@ func TestInvalidLimits(t *testing.T) {
 		"triangles": func(l *load.Limits) { l.MaxTriangles = 0 },
 		"bodies":    func(l *load.Limits) { l.MaxBodies = 0 },
 		"chord":     func(l *load.Limits) { l.ChordMM = 0 },
+		"chordLow":  func(l *load.Limits) { l.ChordMM = load.MinChordMM / 2 },
+		"chordHigh": func(l *load.Limits) { l.ChordMM = load.MaxChordMM * 2 },
+		"chordNaN":  func(l *load.Limits) { l.ChordMM = math.NaN() },
+		"chordInf":  func(l *load.Limits) { l.ChordMM = math.Inf(1) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			lim := testLimits(chordMM)
@@ -238,4 +242,26 @@ func TestInvalidLimits(t *testing.T) {
 			require.ErrorIs(t, err, load.ErrLimit)
 		})
 	}
+}
+
+// TestChordRangeEdges catches an off-by-one in the chord limits: the two end
+// values are valid and decode at exactly that chord.
+func TestChordRangeEdges(t *testing.T) {
+	data := fixture.Wire(t, "box")
+	for _, chord := range []float64{load.MinChordMM, load.MaxChordMM} {
+		b := decodeOne(t, data, testLimits(chord))
+		require.Equal(t, chord, b.ChordMM)
+	}
+}
+
+// TestSTEPIgnoresChord catches a chord that is claimed for STEP input: decad
+// samples STEP curves at its own fixed chord, so the body reports STEPChordMM
+// and the same triangles whatever Limits.ChordMM says.
+func TestSTEPIgnoresChord(t *testing.T) {
+	data := fixture.STEP(t, "plate-hole")
+	a := decodeOne(t, data, testLimits(load.MinChordMM))
+	b := decodeOne(t, data, testLimits(load.MaxChordMM))
+	require.Equal(t, load.STEPChordMM, a.ChordMM)
+	require.Equal(t, load.STEPChordMM, b.ChordMM)
+	require.Equal(t, a.Mesh.Report().Triangles, b.Mesh.Report().Triangles)
 }

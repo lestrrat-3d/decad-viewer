@@ -110,10 +110,15 @@ func (a *app) schedule() {
 
 // loadBytes decodes data and, only if every step succeeds, replaces the shown
 // scene, or appends to it when add is set. A failure leaves the previous scene
-// and camera untouched. name labels the bodies.
-func (a *app) loadBytes(data []byte, name string, add bool) (int, error) {
+// and camera untouched. name labels the bodies. chordMM is the tessellation chord
+// for wire frames; zero keeps the default. STEP input ignores it.
+func (a *app) loadBytes(data []byte, name string, add bool, chordMM float64) (int, error) {
 	ctx := context.Background()
-	bodies, err := load.Decode(ctx, bytes.NewReader(data), load.DefaultLimits())
+	lim := load.DefaultLimits()
+	if chordMM != 0 {
+		lim.ChordMM = chordMM
+	}
+	bodies, err := load.Decode(ctx, bytes.NewReader(data), lim)
 	if err != nil {
 		return 0, err
 	}
@@ -196,8 +201,8 @@ func (a *app) promise(fn func() (js.Value, error)) js.Value {
 // loadPromise is the JS-facing load: Uint8Array in, {bodies} out.
 func (a *app) loadPromise(args []js.Value) js.Value {
 	return a.promise(func() (js.Value, error) {
-		if len(args) < 1 || len(args) > 3 {
-			return js.Undefined(), fmt.Errorf("load takes bytes, an optional name and an optional add flag")
+		if len(args) < 1 || len(args) > 4 {
+			return js.Undefined(), fmt.Errorf("load takes bytes, an optional name, an optional add flag and an optional chord in mm")
 		}
 		data, err := bytesFromJS(args[0], load.DefaultLimits().MaxInputBytes)
 		if err != nil {
@@ -208,7 +213,15 @@ func (a *app) loadPromise(args []js.Value) js.Value {
 			name = args[1].String()
 		}
 		add := len(args) > 2 && args[2].Type() == js.TypeBoolean && args[2].Bool()
-		n, err := a.loadBytes(data, name, add)
+		chord := 0.0
+		if len(args) > 3 && args[3].Type() == js.TypeNumber {
+			chord = args[3].Float()
+			if chord == 0 {
+				return js.Undefined(), fmt.Errorf("%w: the chord must be between %g and %g mm",
+					load.ErrLimit, load.MinChordMM, load.MaxChordMM)
+			}
+		}
+		n, err := a.loadBytes(data, name, add, chord)
 		if err != nil {
 			return js.Undefined(), err
 		}
