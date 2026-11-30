@@ -3,6 +3,7 @@ package drawlist
 import (
 	"encoding/binary"
 	"math"
+	"slices"
 
 	"github.com/lestrrat-3d/r3"
 )
@@ -35,6 +36,7 @@ func (s Section) clipUniform(origin r3.Vec) [4]float32 {
 // capSet holds the cap quads built for one plane, one per item.
 type capSet struct {
 	section Section
+	offsets []r3.Vec
 	quads   []Buffer
 }
 
@@ -44,14 +46,23 @@ type capSet struct {
 // plane, centred on the body's bounding sphere projected onto it, with sides
 // of the sphere's diameter, so it covers any cross-section of the body. An
 // item the plane misses has an empty buffer.
-func (b *Builder) capQuads(sec Section) []Buffer {
-	if cur := b.caps.Load(); cur != nil && cur.section == sec {
+//
+// offsets displaces item i by offsets[i]. The quad is built for the plane as the
+// item sees it before the displacement, in the item's own frame, so drawing it
+// with the displaced model matrix puts it in the world plane. Planes and
+// offsets are both part of the cache key.
+func (b *Builder) capQuads(world Section, offsets []r3.Vec) []Buffer {
+	if cur := b.caps.Load(); cur != nil && cur.section == world && slices.Equal(cur.offsets, offsets) {
 		return cur.quads
 	}
-	set := &capSet{section: sec, quads: make([]Buffer, len(b.items))}
+	set := &capSet{section: world, offsets: slices.Clone(offsets), quads: make([]Buffer, len(b.items))}
 	for i, item := range b.items {
 		if item.Mesh == nil || item.Sheet {
 			continue
+		}
+		sec := world
+		if i < len(offsets) {
+			sec.D -= world.Normal.Dot(offsets[i])
 		}
 		m := item.Mesh
 		centre := r3.Vec{X: (m.Min.X + m.Max.X) / 2, Y: (m.Min.Y + m.Max.Y) / 2, Z: (m.Min.Z + m.Max.Z) / 2}

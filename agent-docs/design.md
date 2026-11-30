@@ -28,7 +28,8 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
   and touch and trackpad gestures; picking of bodies, faces and feature edges with hover, selection, highlight and
   a selection list; display modes (shaded, shaded with edges, wireframe, hidden line), a colour and visibility per
   body, the background colour, and several bodies from several files; an interactive clip plane perpendicular to a
-  world axis, with an offset and a flip, and a capped cross-section for solids.
+  world axis, with an offset and a flip, and a capped cross-section for solids; an exploded view that moves each
+  body away from the scene centre by a factor.
 - Measuring: the distance between two clicked points (snapped to a corner within 8 px), the area of a selected face, the
   length of a selected edge, and a selected body's bounds, area, volume, mass, centre and inertia.
 - Output: a PNG screenshot of the frame, and the view state saved as JSON and restored: camera, display mode,
@@ -105,6 +106,9 @@ A failed load leaves the previous meshes and camera in place.
 - `Camera.View()`, `Camera.Proj(aspect)`, `Camera.ViewProj(aspect)`, `Camera.ToPixel(point, Viewport)`.
 - `Scene{Bounds, Camera}` keeps the clip distances around the bounds. `Fit(Bounds, aspect, Projection) Scene`
   frames the bounding sphere; `Scene.SetCamera` replaces the camera and refreshes the clip distances.
+- `ExplodeOffsets(centres, sceneCentre, factor, axis) []r3.Vec` returns each body's displacement: `factor * (c - C)`, or
+  with an axis only its component along it. The factor is clamped to `[0, MaxExplodeFactor]` (4); a non-finite factor
+  or centre, or a zero axis, gives no displacement. `Bounds.Shift` moves a box.
 - `Scene.Apply(Event, Viewport)` maps drag and wheel events: orbit about world +Z, pan, zoom about the target, and
   `EventZoomAt`, which zooms about the cursor pixel `Event.X, Event.Y`.
 - `Scene.ZoomAt(factor, x, y, vp)` keeps the point of the target plane under the cursor in place, orthographic or
@@ -147,6 +151,8 @@ A failed load leaves the previous meshes and camera in place.
   Edges within a quarter pixel of each other are ordered by depth.
 - `Index.Vertex(...)` returns the feature edge end nearest to a pixel, visible and unclipped: the corner a
   measurement snaps to.
+- `Index.WithOffsets(offsets)` returns an index that shares the BVHs and places body i at its mesh placement plus
+  `offsets[i]`. Rays, edges and vertices use the displaced world coordinates; nothing is rebuilt.
 - `Index.RayClip(ray, filter, *Clip)` ignores hits on the cut-away side of a plane and goes on to the surface behind;
   `Hit.Back` says the ray met the triangle from behind. `Edge` skips segments with both ends cut away.
 
@@ -180,15 +186,21 @@ A failed load leaves the previous meshes and camera in place.
 - The section is a plane perpendicular to x, y or z at an offset (clamped to the scene bounds along the axis); the
   part with coordinate at most the offset stays, or at least it when flipped. A click whose ray meets the inside of a
   cut solid is a click on the cap and selects nothing. The key `c` toggles it.
+- The exploded view is `explode <factor>` and `explode-axis <radial|x|y|z>`. The session keeps a factor and an axis,
+  derives the offsets from the bodies' bounds centres, and gives them to the pick index and the draw style. Mesh data
+  is not changed. The scene bounds, the clip distances and the section range follow the displaced bodies, and the
+  measured points are cleared, since they no longer lie on the bodies. The camera is not moved: Fit frames the
+  exploded scene. Distances are measured between the points as shown.
 - `SaveView() ([]byte, error)` and `RestoreView([]byte) (warnings, error)`. The view file is JSON with
   `format` "decad-viewer-view", `version` 1, `camera` (`projection`, `eye`, `target`, `up`, `halfHeightMM`, `fovYDeg`),
-  `display`, `background` (#rrggbb), `pickMode`, `section` (`on`, `axis`, `offset`, `flip`) and `bodies` (`name`,
+  `display`, `background` (#rrggbb), `pickMode`, `section` (`on`, `axis`, `offset`, `flip`), `explode` (`factor`, `axis`; optional on restore, where a view without it
+  leaves the exploded view as it is) and `bodies` (`name`,
   `visible`, `color`). Numbers are written at full precision. A restore reads at most `MaxViewBytes` (1 MiB), refuses
   unknown members, checks every value, and changes nothing unless all are valid (`ErrView`). Bodies match by name; a
   saved body with no loaded namesake is a warning. The section offset is clamped to the scene bounds.
 - `Command(name, arg) (json, error)` runs `view`, `fit`, `projection`, `zoom`, `pickmode`, `clear-selection`,
   `deselect`, `fit-selection`, `display`, `background`, `body-visible`, `body-color`, `remove-body`, `isolate` and
-  `show-all`, `section`, `section-axis`, `section-offset`, `section-flip`, `measure`, `density`, `save-view` (returns the JSON) and `restore-view <json>` (returns `{"warnings": [...]}`); `State` and `StateJSON` give the
+  `show-all`, `section`, `section-axis`, `section-offset`, `section-flip`, `explode`, `explode-axis`, `measure`, `density`, `save-view` (returns the JSON) and `restore-view <json>` (returns `{"warnings": [...]}`); `State` and `StateJSON` give the
   page what it draws its panels from.
 
 ### `internal/meshprep`
@@ -217,6 +229,9 @@ A failed load leaves the previous meshes and camera in place.
   pass: a stencil count of back faces (cull front, increment), one of front faces (cull back, decrement), and a cap quad
   in `CapColor` drawn where the stencil is not zero, then reset. The count handles cavities. A sheet is clipped and not
   capped. The cap quad is a square of the bounding sphere's diameter in the plane and is cached by plane.
+- `Style.Offsets` displaces item i by `Offsets[i]` in world mm: the model matrix, the item's overlays and its clip
+  uniform follow, buffers are shared unchanged. The section plane stays in world space. The cap quad of a displaced
+  item is built for the plane in the item's own frame (`D - dot(Normal, offset)`) and cached by plane and offsets.
 - `NewSegmentOverlay(segments, colour, width, onTop)` draws world-space segments as thick lines with no item
   (`Call.Item` is -1); vertices are relative to the first point. It carries the measuring markers and dimension line.
 - `NewTriangleOverlay(item, triangles, colour)` and `NewLineOverlay(item, segments, colour)` build a highlight once;
@@ -298,7 +313,7 @@ click, a key or a command.
   menus, the Section and Distance toggles, Screenshot, Save view and Load view. Buttons with `data-cmd` run that
   command with `data-arg`.
 - The panel lists the bodies (visibility, colour, isolate, remove), the selection, the readings, the section controls,
-  the density and the background colour. It re-reads `state()` on `onchange` and updates rows in place, so a colour
+  the exploded view factor and direction, the density and the background colour. It re-reads `state()` on `onchange` and updates rows in place, so a colour
   picker or a slider in use is not rebuilt.
 - A drop of files opens them, replacing the scene, or adds them with Shift; a `.json` file is a saved view. The status
   line shows the last result, and load errors in red. Text from files and bodies reaches the page only as `textContent`.

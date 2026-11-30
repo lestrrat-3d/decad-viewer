@@ -53,7 +53,8 @@ func (ix *Index) Edge(
 		if b.mesh == nil || (f != nil && !f(i)) {
 			continue
 		}
-		mvp := viewProj.Mul(scene.Translation(b.mesh.Origin))
+		origin := ix.origin(i)
+		mvp := viewProj.Mul(scene.Translation(origin))
 		seg := b.mesh.EdgeSegments
 		for k := range len(seg) / 6 {
 			p0, ok0 := toPixel(mvp, seg[6*k:6*k+3], vp)
@@ -65,8 +66,8 @@ func (ix *Index) Edge(
 			if dist > tolPx {
 				continue
 			}
-			a := worldPoint(b.mesh.Origin, seg[6*k:6*k+3])
-			c := worldPoint(b.mesh.Origin, seg[6*k+3:6*k+6])
+			a := worldPoint(origin, seg[6*k:6*k+3])
+			c := worldPoint(origin, seg[6*k+3:6*k+6])
 			if clip != nil && !clip.Keeps(a) && !clip.Keeps(c) {
 				continue
 			}
@@ -163,7 +164,8 @@ func (ix *Index) Vertex(
 		if b.mesh == nil || (f != nil && !f(i)) {
 			continue
 		}
-		mvp := viewProj.Mul(scene.Translation(b.mesh.Origin))
+		origin := ix.origin(i)
+		mvp := viewProj.Mul(scene.Translation(origin))
 		seg := b.mesh.EdgeSegments
 		for k := range len(seg) / 3 {
 			p, ok := toPixel(mvp, seg[3*k:3*k+3], vp)
@@ -174,7 +176,7 @@ func (ix *Index) Vertex(
 			if dist > tolPx {
 				continue
 			}
-			w := worldPoint(b.mesh.Origin, seg[3*k:3*k+3])
+			w := worldPoint(origin, seg[3*k:3*k+3])
 			if clip != nil && !clip.Keeps(w) {
 				continue
 			}

@@ -354,5 +354,6 @@ func TestCommands(t *testing.T) {
 	require.JSONEq(t, `{"bodies":[{"name":"box","sheet":false,"format":"DCS1","chordMM":0.1,"triangles":12,"color":"#9fbfdf","visible":true}],`+
 		`"projection":"persp","pickMode":"auto","display":"shaded-edges","background":"#102040","selection":[],`+
 		`"section":{"on":false,"axis":"x","offset":10,"min":0,"max":20,"flip":false},`+
+		`"explode":{"factor":0,"axis":"radial","max":4},`+
 		`"measure":{"tool":"off","points":[],"density":1},"readouts":[]}`, js)
 }

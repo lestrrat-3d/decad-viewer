@@ -44,7 +44,29 @@ const leafSize = 4
 // and safe for concurrent use.
 type Index struct {
 	bodies []*body
+	// offsets is the displacement of each body from its mesh placement, or nil
+	// for none. See WithOffsets.
+	offsets []r3.Vec
 }
+
+// WithOffsets returns an index that shares ix's BVHs and places body i at its
+// mesh placement plus offsets[i]. Hits, edges and vertices are reported in the
+// displaced world coordinates. A body beyond the slice has no offset. The BVHs
+// are not rebuilt, so changing the offsets is cheap.
+func (ix *Index) WithOffsets(offsets []r3.Vec) *Index {
+	return &Index{bodies: ix.bodies, offsets: slices.Clone(offsets)}
+}
+
+// offset returns the displacement of body i.
+func (ix *Index) offset(i int) r3.Vec {
+	if i < len(ix.offsets) {
+		return ix.offsets[i]
+	}
+	return r3.Vec{X: 0, Y: 0, Z: 0}
+}
+
+// origin returns the world position of body i's mesh coordinate origin.
+func (ix *Index) origin(i int) r3.Vec { return ix.bodies[i].mesh.Origin.Add(ix.offset(i)) }
 
 // body is one mesh with its acceleration structure. Triangles are in mesh
 // coordinates: positions relative to the mesh's Origin, in float64.
@@ -70,7 +92,7 @@ var emptyNode = node{lo: [3]float64{}, hi: [3]float64{}, first: 0, count: 0, lef
 
 // NewIndex builds the index. A nil mesh is an empty body that is never hit.
 func NewIndex(meshes []*meshprep.Mesh) *Index {
-	ix := &Index{bodies: make([]*body, len(meshes))}
+	ix := &Index{bodies: make([]*body, len(meshes)), offsets: nil}
 	for i, m := range meshes {
 		ix.bodies[i] = newBody(m)
 	}
@@ -220,7 +242,7 @@ func (ix *Index) cast(r scene.Ray, f Filter, clip *Clip, brute bool) (Hit, bool)
 			continue
 		}
 		// Work relative to the mesh origin, where float32 positions are exact.
-		o := r.Origin.Sub(b.mesh.Origin)
+		o := r.Origin.Sub(ix.origin(i))
 		var c candidate
 		if brute {
 			for t := range len(b.tris) / 9 {

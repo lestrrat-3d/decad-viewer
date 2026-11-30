@@ -137,6 +137,20 @@
       <span id="section-value" class="num"></span>
     </div>
 
+    <div id="explode-block">
+      <h2>Exploded view</h2>
+      <div class="row">
+        <input id="explode-factor" type="range" min="0" max="1" step="0.05" value="0" aria-label="Explode factor">
+        <span id="explode-value" class="num"></span>
+      </div>
+      <div class="row">
+        <select id="explode-axis" aria-label="Explode direction">
+          <option value="radial">From centre</option><option value="x">Along X</option>
+          <option value="y">Along Y</option><option value="z">Along Z</option>
+        </select>
+      </div>
+    </div>
+
     <h2>Measure and appearance</h2>
     <div class="row">
       <label>Density g/cm³ <input id="density" type="number" min="0.001" step="any" value="1" style="width: 80px"></label>
@@ -208,6 +222,7 @@ function render(st) {
   $("background").value = st.background;
   if (document.activeElement !== $("density")) $("density").value = st.measure.density;
   renderSection(st.section);
+  renderExplode(st.explode);
   renderBodies(st.bodies);
   renderSelection(st.selection);
   renderReadouts(st.readouts);
@@ -223,6 +238,14 @@ function renderSection(sec) {
   range.step = (sec.max - sec.min) / 200 || 1;
   if (document.activeElement !== range) range.value = sec.offset;
   $("section-value").textContent = fmt(sec.offset) + " mm";
+}
+
+function renderExplode(ex) {
+  const range = $("explode-factor");
+  range.max = ex.max;
+  if (document.activeElement !== range) range.value = ex.factor;
+  if (document.activeElement !== $("explode-axis")) $("explode-axis").value = ex.axis;
+  $("explode-value").textContent = "×" + fmt(ex.factor);
 }
 
 function renderBodies(bodies) {
@@ -366,6 +389,8 @@ function wire() {
   $("section-on").addEventListener("change", (ev) => run("section", ev.target.checked ? "on" : "off"));
   $("section-flip").addEventListener("change", () => run("section-flip"));
   $("section-offset").addEventListener("input", (ev) => run("section-offset", ev.target.value));
+  $("explode-factor").addEventListener("input", (ev) => run("explode", ev.target.value));
+  $("explode-axis").addEventListener("change", (ev) => run("explode-axis", ev.target.value));
   $("btn-distance").addEventListener("click", () => {
     run("measure", $("btn-distance").getAttribute("aria-pressed") === "true" ? "off" : "distance");
   });

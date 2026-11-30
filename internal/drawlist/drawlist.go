@@ -312,7 +312,7 @@ func (b *Builder) BuildStyled(cam scene.Camera, vp scene.Viewport, style Style, 
 	grow := func() { list.Buffers = slices.Clone(b.buffers) }
 	appended := false
 	emit := func(pass int, c Call, color [4]float32) {
-		emitAt(pass, c, color, b.items[c.Item].Mesh.Origin)
+		emitAt(pass, c, color, b.items[c.Item].Mesh.Origin.Add(style.offset(c.Item)))
 	}
 	emitAt = func(pass int, c Call, color [4]float32, origin r3.Vec) {
 		model := scene.Translation(origin)
@@ -343,7 +343,7 @@ func (b *Builder) BuildStyled(cam scene.Camera, vp scene.Viewport, style Style, 
 		}
 	}
 	if style.Section != nil && style.Display != DisplayWireframe {
-		quads := b.capQuads(*style.Section)
+		quads := b.capQuads(*style.Section, style.Offsets)
 		for _, c := range b.surfaces {
 			if !style.item(c.Item).Visible || b.items[c.Item].Sheet || len(quads[c.Item].Data) == 0 {
 				continue
@@ -404,7 +404,7 @@ func (b *Builder) BuildStyled(cam scene.Camera, vp scene.Viewport, style Style, 
 		}
 		origin := o.origin
 		if c.Item >= 0 {
-			origin = b.items[c.Item].Mesh.Origin
+			origin = b.items[c.Item].Mesh.Origin.Add(style.offset(c.Item))
 		}
 		emitAt(2, c, c.Uniforms.Color, origin)
 	}

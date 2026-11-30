@@ -5,6 +5,8 @@ import (
 	"math"
 	"slices"
 	"sync"
+
+	"github.com/lestrrat-3d/r3"
 )
 
 // DisplayMode is how bodies are drawn.
@@ -49,6 +51,19 @@ type Style struct {
 	// two-sided with half-strength insides and get a flat cap in CapColor
 	// where the plane cuts them; sheets are only clipped.
 	Section *Section
+	// Offsets is the displacement of item i from its placement, in world mm, at
+	// Offsets[i]; an item beyond the slice has none. It moves the item's model
+	// matrix, its overlays and its cap, and the Section stays a plane in world
+	// space. No buffer changes.
+	Offsets []r3.Vec
+}
+
+// offset returns the displacement of item i.
+func (s Style) offset(i int) r3.Vec {
+	if i >= 0 && i < len(s.Offsets) {
+		return s.Offsets[i]
+	}
+	return r3.Vec{X: 0, Y: 0, Z: 0}
 }
 
 // DefaultItemStyle is the style of an item the Style does not mention.
@@ -56,7 +71,7 @@ func DefaultItemStyle() ItemStyle { return ItemStyle{Color: SolidColor, Visible:
 
 // DefaultStyle is shaded with edges on the default background.
 func DefaultStyle() Style {
-	return Style{Display: DisplayShadedEdges, Background: ClearColor, Items: nil, Section: nil}
+	return Style{Display: DisplayShadedEdges, Background: ClearColor, Items: nil, Section: nil, Offsets: nil}
 }
 
 func (s Style) item(i int) ItemStyle {
