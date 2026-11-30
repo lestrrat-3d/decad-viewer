@@ -30,7 +30,7 @@ func TestRoutes(t *testing.T) {
 		"index.html":        {Data: []byte("<html>page</html>"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil},
 		"decad-viewer.wasm": {Data: []byte("wasm-bytes"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil},
 	}
-	s, err := serve.New("127.0.0.1:0", site, []serve.Body{{Name: "a.dcs", Data: []byte("DCS1-body")}, {Name: "b.step", Data: []byte("STEP-body")}})
+	s, err := serve.New("127.0.0.1:0", site, []serve.Body{{Name: "a.dcs", Data: []byte("DCS1-body")}, {Name: "b.step", Data: []byte("STEP-body")}}, nil)
 	require.NoError(t, err)
 
 	ctx, cancel := contextWithCancel(t)
@@ -63,11 +63,11 @@ func TestRoutes(t *testing.T) {
 	require.ErrorIs(t, ctrl.Wait(), serve.ErrServerClosed)
 }
 
-// TestNoBody catches a body route that answers when no body was given, and a
-// list that is not an empty array.
+// TestNoBody catches a body route that answers when no body was given, and
+// body and sample lists that are not empty arrays.
 func TestNoBody(t *testing.T) {
 	site := fstest.MapFS{"index.html": {Data: []byte("x"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil}}
-	s, err := serve.New("127.0.0.1:0", site, nil)
+	s, err := serve.New("127.0.0.1:0", site, nil, nil)
 	require.NoError(t, err)
 	ctx, cancel := contextWithCancel(t)
 	ctrl, err := s.Run(ctx)
@@ -77,13 +77,16 @@ func TestNoBody(t *testing.T) {
 	code, body := get(t, "http://"+ctrl.Addr().String()+"/bodies.json")
 	require.Equal(t, http.StatusOK, code)
 	require.JSONEq(t, `[]`, body)
+	code, body = get(t, "http://"+ctrl.Addr().String()+"/samples.json")
+	require.Equal(t, http.StatusOK, code)
+	require.JSONEq(t, `[]`, body)
 	cancel()
 	require.ErrorIs(t, ctrl.Wait(), serve.ErrServerClosed)
 }
 
 // TestNeedsIndex catches a site without a page being accepted.
 func TestNeedsIndex(t *testing.T) {
-	_, err := serve.New("127.0.0.1:0", fstest.MapFS{}, nil)
+	_, err := serve.New("127.0.0.1:0", fstest.MapFS{}, nil, nil)
 	require.Error(t, err)
 }
 
@@ -91,9 +94,43 @@ func TestNeedsIndex(t *testing.T) {
 // instead of Run: a malformed address fails Run itself.
 func TestBindError(t *testing.T) {
 	site := fstest.MapFS{"index.html": {Data: []byte("x"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil}}
-	s, err := serve.New("not an address", site, nil)
+	s, err := serve.New("not an address", site, nil, nil)
 	require.NoError(t, err)
 	ctrl, err := s.Run(t.Context())
 	require.Error(t, err)
 	require.Nil(t, ctrl)
+}
+
+// TestSamples catches sample scenes served from the wrong path or listed out of
+// order: body j of sample i is at /samples/i/j with its bytes, /samples.json
+// lists the titles and relative URLs in order, a body past the end is absent,
+// and a caller changing its slice after New changes nothing served.
+func TestSamples(t *testing.T) {
+	site := fstest.MapFS{"index.html": {Data: []byte("x"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil}}
+	samples := []serve.Sample{
+		{Title: "Two parts", Bodies: []serve.Body{{Name: "a.dcs", Data: []byte("A")}, {Name: "b.dcs", Data: []byte("B")}}},
+		{Title: "One part", Bodies: []serve.Body{{Name: "c.dcs", Data: []byte("C")}}},
+	}
+	s, err := serve.New("127.0.0.1:0", site, nil, samples)
+	require.NoError(t, err)
+	samples[0].Bodies[0].Data = []byte("changed")
+	samples[1].Title = "changed"
+
+	ctx, cancel := contextWithCancel(t)
+	ctrl, err := s.Run(ctx)
+	require.NoError(t, err)
+	base := "http://" + ctrl.Addr().String()
+	code, body := get(t, base+"/samples.json")
+	require.Equal(t, http.StatusOK, code)
+	require.JSONEq(t, `[{"title":"Two parts","bodies":[{"name":"a.dcs","url":"samples/0/0"},{"name":"b.dcs","url":"samples/0/1"}]},
+		{"title":"One part","bodies":[{"name":"c.dcs","url":"samples/1/0"}]}]`, body)
+	for path, want := range map[string]string{"/samples/0/0": "A", "/samples/0/1": "B", "/samples/1/0": "C"} {
+		code, body = get(t, base+path)
+		require.Equal(t, http.StatusOK, code, path)
+		require.Equal(t, want, body, path)
+	}
+	code, _ = get(t, base+"/samples/1/1")
+	require.Equal(t, http.StatusNotFound, code)
+	cancel()
+	require.ErrorIs(t, ctrl.Wait(), serve.ErrServerClosed)
 }

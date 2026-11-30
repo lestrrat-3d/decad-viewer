@@ -56,7 +56,7 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 | `internal/present/webgl` | L5 | executes a draw list on a WebGL2 context |
 | `internal/present/guard` | L5 | recovers panics from JS callbacks and counts them; all GOOS |
 | `cmd/decad-viewer` | L5 | wasm program: canvas, DOM events, file input, render loop |
-| `cmd/decad-viewer-serve` | tooling | native command: builds the wasm program and serves the page and the `.dcs` and `.step` files named by `-body` |
+| `cmd/decad-viewer-serve` | tooling | native command: builds the wasm program and serves the page, the `.dcs` and `.step` files named by `-body`, and the sample scenes |
 | `internal/spacemouse` | input device | decodes 3Dconnexion HID input reports and holds the model table; all GOOS, no `syscall/js` |
 | `internal/serve` | tooling | the HTTP server behind `decad-viewer-serve`, stopped by its context |
 | `web` | L5 | embedded `index.html`: the app bar, toolbar, panel or sheet, canvas and status line |
@@ -395,9 +395,13 @@ A failed load leaves the previous meshes and camera in place.
   contract"). The default build registers nothing and does not keep the drawing buffer after presenting.
 - Every JS callback the program registers runs inside `Guard.Do`. A panic adds one to the panic counter, and a
   promise-returning callback rejects with the panic text.
-- `go run ./cmd/decad-viewer-serve [-body file]... [-addr host:port]` builds the program into a temporary directory and
-  serves the page, `wasm_exec.js`, the program, each `-body` file at `/bodies/<i>` and the list of them at
-  `/bodies.json` (`[{name, url}]`, empty when there are none).
+- `go run ./cmd/decad-viewer-serve [-body file]... [-addr host:port] [-samples dir]` builds the program into a temporary
+  directory and serves the page, `wasm_exec.js`, the program, each `-body` file at `/bodies/<i>` and the list of them at
+  `/bodies.json` (`[{name, url}]`, empty when there are none). It also serves the sample scenes, read from the corpus
+  directory `-samples` (default `internal/fixture/testdata/corpus/current`, `""` for none): body j of scene i at
+  `/samples/<i>/<j>` and the list at `/samples.json` (`[{title, bodies: [{name, url}]}]`). The first scene has four
+  bodies, so the exploded view has something to move apart. The command reads the corpus files from disk; it does not
+  import `internal/fixture`.
 
 ## The page
 
@@ -456,6 +460,11 @@ Layouts. The page has three, named in `data-layout` on `<html>`, which the page 
 - Loading. Until the program runs and the startup files are open, an overlay shows the download progress of
   `decad-viewer.wasm` (from its `Content-Length`) and then the files being opened. With no bodies, `#empty-state`
   shows in the viewport. The fit-selection and clear-selection buttons are disabled while nothing is selected.
-- At startup the page fetches `bodies.json` and opens the listed files.
+- At startup the page fetches `bodies.json` and opens the listed files, and fetches `samples.json`: when it lists any
+  scene, the empty state's Load sample button shows the scenes and opens the chosen one in place of the scene.
+- Keep model in view (`#btn-autofit`, in the page group, so in the More menu on compact screens) is on by default and is
+  kept in local storage under `decad-viewer.autofit`. On, the page fits the view again two frames after the canvas
+  changes size (sheet, drawer, panel, rotation) and when the explode slider is released, but only while the camera is
+  where the last fit, view preset or load put it; `data-framing="pending"` on `<html>` marks the wait.
 - The SpaceMouse block reads WebHID. Without it, as on phones, the block says WebHID is unavailable and why, disables
   Connect and hides the settings and diagnostics.
