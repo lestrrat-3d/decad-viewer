@@ -173,8 +173,8 @@ CI (`.github/workflows/ci.yml`) runs on pushes to `main`, on pull requests and o
 - `verify`: `go mod tidy` in both modules must leave no diff.
 
 `.github/workflows/fuzz.yml` runs weekly (Monday 03:00 UTC) and on dispatch. It fuzzes `FuzzLoadWire`,
-`FuzzLoadSTEP`, `FuzzCameraEvents`, `FuzzMeshPrep`, `FuzzPick`, `FuzzSessionInput`, `FuzzRestoreView` and `FuzzDecode`
-for 10 minutes each, and uploads the reproducers of a failing target as an artifact.
+`FuzzLoadSTEP`, `FuzzCameraEvents`, `FuzzMeshPrep`, `FuzzPick`, `FuzzSessionInput`, `FuzzRestoreView`, `FuzzDecode`,
+`FuzzNavigator` and `FuzzLoadSettings` for 10 minutes each, and uploads the reproducers of a failing target as an artifact.
 
 ## License
 
