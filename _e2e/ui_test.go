@@ -424,3 +424,47 @@ func TestAppChord(t *testing.T) {
 	require.Equal(t, "error", cls)
 	require.Equal(t, 0.01, a.state(t).Bodies[0].Chord)
 }
+
+// TestAppChrome catches page chrome that does not follow the scene: the empty-state
+// card shows only with no bodies, the selection buttons are disabled until something
+// is selected, and the panel toggle hides and restores the panel with its
+// aria-expanded state.
+func TestAppChrome(t *testing.T) {
+	visible := func(a *appPage, id string) bool {
+		var v bool
+		a.eval(t, fmt.Sprintf(`getComputedStyle(document.getElementById(%q)).display !== "none"`, id), &v)
+		return v
+	}
+	disabled := func(a *appPage, id string) bool {
+		var v bool
+		a.eval(t, fmt.Sprintf(`document.getElementById(%q).disabled`, id), &v)
+		return v
+	}
+
+	empty := openApp(t)
+	require.True(t, visible(empty, "empty-state"))
+	require.True(t, disabled(empty, "btn-fit-sel"))
+
+	a := openApp(t, "box")
+	require.False(t, visible(a, "empty-state"))
+	require.True(t, disabled(a, "btn-fit-sel"))
+	require.True(t, disabled(a, "btn-clear-sel"))
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.SetValue("#pickmode", "body", chromedp.ByID)))
+	x, y := a.canvasCentre(t)
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.MouseClickXY(x, y)))
+	require.False(t, disabled(a, "btn-fit-sel"))
+	require.False(t, disabled(a, "btn-clear-sel"))
+
+	var expanded string
+	a.eval(t, `document.getElementById("btn-panel").getAttribute("aria-expanded")`, &expanded)
+	require.Equal(t, "true", expanded)
+	a.click(t, "#btn-panel")
+	a.eval(t, `document.getElementById("btn-panel").getAttribute("aria-expanded")`, &expanded)
+	require.Equal(t, "false", expanded)
+	var panel string
+	a.eval(t, `getComputedStyle(document.getElementById("panel")).visibility`, &panel)
+	require.Equal(t, "hidden", panel)
+	a.click(t, "#btn-panel")
+	a.eval(t, `getComputedStyle(document.getElementById("panel")).visibility`, &panel)
+	require.Equal(t, "visible", panel)
+}

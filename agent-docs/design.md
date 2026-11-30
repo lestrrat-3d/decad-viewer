@@ -335,4 +335,14 @@ click, a key or a command.
   empty for the default 0.1 mm. A value outside the limits is an error in the status line.
 - A drop of files opens them, replacing the scene, or adds them with Shift; a `.json` file is a saved view. The status
   line shows the last result, and load errors in red. Text from files and bodies reaches the page only as `textContent`.
+- The page is dark with one accent colour. Colour, spacing, radius, type, elevation and motion are CSS custom
+  properties on `:root`. Icons are inline SVG symbols, the fonts are the system stack, and the page loads nothing from
+  the network. Controls show a tooltip with the shortcut from `data-tip` and `data-key`. Motion is off under
+  `prefers-reduced-motion`.
+- Extension points: a toolbar control group is one `div.tgroup` in `#toolbar`, and a panel group is one
+  `details.pgroup` with a `summary` and a `div.pgroup-body` in `#panel`. Neither needs style changes.
+- Below 760 px the panel is a bottom sheet that `#btn-panel` toggles, and the toolbar scrolls sideways. Below 1400 px
+  and 1100 px, button labels fold into their icons and stay available to screen readers.
+- With no bodies, `#empty-state` shows in the viewport. The fit-selection and clear-selection buttons are disabled
+  while nothing is selected.
 - At startup the page fetches `bodies.json` and opens the listed files.
