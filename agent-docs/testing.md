@@ -1,0 +1,401 @@
+# Test guidance
+
+Read this file before adding, renaming or removing tests, fixtures, fuzz targets or CI test jobs, and before
+adding code to any viewer layer.
+
+## Question router
+
+Navigation only. Sections below own the rules.
+
+| Question | Section |
+|---|---|
+| Which package does a test belong in? | Layers |
+| What counts as a passing check? | Oracles |
+| What must layer N test? | L1 … L5 contracts |
+| Where do fixtures come from? | Fixtures from the real producer |
+| How do I bump decad or Go? | Committed corpus and dependency bumps |
+| Fuzzing, crafted input, resource limits | Hostile input and fuzzing |
+| Float tolerances | Floating point across platforms |
+| Rendering without a GPU | Headless rendering in CI |
+| CI jobs, budgets, sharding | CI jobs and time budgets |
+
+## Rules
+
+- ALWAYS assert on computed values: coordinates, counts, volumes, pixel colours. NEVER "it ran" or "no error".
+- Tests use `testify/require` (never `assert`) and `t.Context()`. Prefer external `_test` packages.
+- Every test class states the failure it catches in its doc comment.
+- ALWAYS show a new oracle fails once: break the code it guards (or delete one bound leg) and watch it go red. State
+  this in the PR description.
+- NEVER pass a mesh, draw list or image to `require.Equal`. Its failure path dumps the whole value. Use the bounded
+  comparison helpers in `internal/vtest`, which report counts and at most 8 differing entries.
+- NEVER call `recover` in L1–L4. Fuzzing must see every panic.
+- L5 ALWAYS wraps each JS callback in a `recover` that rejects the callback's promise with the panic text and
+  increments a panic counter. The `e2e` hook exposes the counter, and every L5 test asserts it is 0 at the end.
+  This keeps the page alive after a bug without hiding the bug from tests.
+- NEVER `t.Skip` a test to get CI green. Platform-specific tests use build constraints, as listed in this file.
+- Local fuzz runs and resource-limit tests ALWAYS run under `timeout` and a hard memory cap
+  (e.g. `systemd-run --user --scope -p MemoryMax=4G`). `GOMEMLIMIT` is not a cap.
+- A decad defect found by a viewer test → write a hand-off file in the decad checkout's `.tmp/`. NEVER open a
+  GitHub issue for it.
+
+## Layers
+
+| Layer | Package | Owns | Builds on |
+|---|---|---|---|
+| L1 Input decoding | `internal/load` | format sniffing, frame header checks, frame loop, limits, calls to decad readers, tolerance choice | all GOOS |
+| L2 Scene, camera, picking | `internal/scene` | body placement, camera state and matrices (float64), fit-to-bounds, picking, input-event → camera mapping | all GOOS |
+| L3 Mesh preparation | `internal/meshprep` | `decad.MeshBody` → GPU-ready arrays: recentred float32 positions, normals, edge segments, indices | all GOOS |
+| L4 Draw-list generation | `internal/drawlist` | scene + prepared meshes → backend-neutral draw list: buffers, pipeline state, uniforms, draw calls | all GOOS |
+| L5 Presentation | `internal/present/webgl`, `cmd/decad-viewer` | executes a draw list on WebGL2, turns DOM events into L2 events, file input | `js && wasm` |
+| Test support | `internal/fixture`, `internal/vtest` | real-producer fixtures, corpus, assertion helpers | all GOOS |
+| Browser tests | `_e2e/` (nested module) | headless Chrome tests of L5 | linux CI job |
+
+## Testability requirements
+
+Later architecture designs MUST keep these. Each one exists so a property can be tested below L5.
+
+- L1–L4 import no `syscall/js` and no cgo. The 3-OS `go test` job proves the first; the `wasm` job proves they run
+  on wasm.
+- L5 holds no geometry, camera or picking math. It receives a draw list and emits L2 event values only. Device
+  pixel ratio conversion (CSS px → framebuffer px) is the one coordinate step L5 owns.
+- The draw list is a plain Go value with exported fields. Building it twice from the same input on the same arch
+  gives identical field values.
+- L1 errors are classifiable with `errors.Is` into exactly these classes:
+  - `load.ErrMalformed`: framing faults L1 detects itself (truncated header, declared length beyond the remaining
+    input, unknown magic).
+  - `load.ErrLimit`: limits L1 enforces (`load.Limits`).
+  - decad's sentinels, wrapped unchanged, for faults decad detects: `decad.ErrMalformedMesh`,
+    `decad.ErrMeshTooLarge`, `decad.ErrUnsupported`.
+  - the context error, for cancellation.
+- L1 limits are a value passed in (`load.Limits`), never package constants only.
+- Production packages NEVER import `internal/fixture` or `internal/vtest`. depguard enforces this.
+- L5 registers a JS test hook only under build tag `e2e` (see "L5 contract").
+
+## Oracles
+
+An oracle is the independent source of the expected value. Accepted oracles, strongest first:
+
+| Oracle | Use for | Example |
+|---|---|---|
+| Exact arithmetic | inputs chosen so every intermediate is exact in binary64 | ortho camera, power-of-two scale, integer coordinates |
+| Analytic formula | primitive geometry | box volume `20*10*5`, projected pixel of a known point |
+| decad's own answer on the source body | curved geometry | `decad.Body.Volume`, `.Area`, `.Bounds`, `.DistanceToPoint`; `decad.MeshBody.Report`, `.Volume`, `.Area` |
+| Differential | optimised vs brute-force paths | BVH picking vs all-triangle picking |
+| Invariant | properties any valid output has | indices < vertex count, all coordinates finite |
+
+- A decad answer used as an oracle carries its own bound (`decad.Measurement`, `decad.Box`). Use that bound. NEVER
+  replace it with a literal.
+- A residual check (distance from a point to the source surface) can only fail a test, never prove geometry right.
+  Pair it with an exact or analytic check where one exists.
+- NEVER use the code under test as its own oracle (e.g. computing expected pixel positions with `internal/scene` in
+  an L2 test). Compute expected values in the test from the analytic formula.
+- Mesh comparisons across a reader compare triangles as a multiset keyed by vertex coordinates, keeping each
+  triangle's cyclic order. decad's STEP reader merges vertices and walks faces in its own order, so index-for-index
+  equality is not expected.
+
+## L1 contract: input decoding
+
+Lands in the same PR as `internal/load`. Inputs come from `internal/fixture` (live) and the corpus (committed).
+The Input column says which reader a row exercises. Wire input (`.dcs`) is tessellated at a tolerance L1 chooses.
+STEP input goes through `decad.ReadSTEP`, which samples curves at its own fixed 0.01 mm chord.
+
+| Test class | Input | Oracle | Catches |
+|---|---|---|---|
+| Sniffing | both | `DCS1`/`DCS2`/`DCS3` magic, STEP `ISO-10303-21;` header, other bytes → `load.ErrMalformed` | wrong reader chosen; unknown input reaching a decad reader |
+| Planar round trip (`box`) | both | bounds exact (`require.Equal`); analytic volume within `MeshBody.Volume`'s bound | lost or moved vertices; unit mix-up (m vs mm) |
+| Curved round trip, wire (`plate-hole`, `cylinder-rotated`) at `tol` and `tol/4` | wire | source `Body.Volume` ± its bound ± `Body.Area × tol`; every triangle centroid's `Body.DistanceToPoint` ≤ `tol` + bound | tessellation coarser than requested; rotated-axis decoding errors |
+| Finer tolerance refines | wire | triangle count at `tol/4` > at `tol`; volume error at `tol/4` ≤ at `tol` | tolerance not passed through; mesh cached across tolerance changes |
+| Curved round trip, STEP (`plate-hole`, `cylinder-rotated`) | STEP | source `Body.Volume` ± its bound ± `Body.Area × 0.01 mm` | STEP path dropping or misplacing curved faces |
+| Multi-shell (`cavity`) | both | source volume ± bound ± area term; `MeshBody.Report` shows 2 shells | inner void dropped |
+| Analytic body sent faceted (`cone`) | wire | magic `DCS2`; `SourceBoundaryBound` returns true; L1 requests max(own tolerance, bound); volume within source `Body.Volume` ± its bound ± `Body.Area × bound` | viewer requesting below the bound and refusing valid files |
+| Held facets (`faceted`) | wire | magic `DCS2`; triangle multiset equals that of source `Body.Tessellate` at the sender's verification tolerance | held facets altered or re-sampled |
+| Bound not shown as proven | wire | the body's L1 metadata marks the bound as the sender's claim | UI presenting an unverified claim as proof |
+| Sheet frame (`sheet-open`) | wire | `IsSheet` true; triangle multiset equals source `Body.Tessellate(ctx, verificationTol, decad.WithVerification(decad.VerifyBoundary))`; `Report.BoundaryEdges` equal | winding flipped; sheet treated as solid |
+| Sheet STEP (`sheet-open`) | STEP | `Report.BoundaryEdges` > 0; mesh not closed; `MeshBody.Area` within source `Body.Area` ± its bound ± 0.01 mm × boundary length | open shells refused or closed |
+| Multi-frame file | wire | 3 concatenated frames → 3 bodies in order; truncated 3rd frame → `load.ErrMalformed`, no bodies | frames after the first ignored; partial scene on error |
+| STEP assembly (`export.STEPItems` output) | STEP | `decad.ErrUnsupported` | silent empty scene |
+| Corpus decode | both | every corpus file decodes; bounds within manifest bounds expanded by tolerance and bound; `IsSheet` matches manifest | decad bump breaking files written by older decad |
+| Cancellation | both | already-cancelled context derived from `t.Context()` → context error, decad never called | work continuing after the user cancels |
+| Hostile regression set | both | see "Hostile input and fuzzing" | panics, unbounded allocation |
+
+## L2 contract: scene, camera, picking
+
+Lands with `internal/scene`. Use exact arithmetic wherever the scene allows it (see "Floating point across
+platforms").
+
+| Test class | Oracle | Catches |
+|---|---|---|
+| Exact ortho projection | camera looking down −Z, power-of-two half-height, integer points → exact pixel coordinates | matrix layout, sign and handedness errors |
+| Perspective axis point | point on the view axis projects to the viewport centre exactly | off-centre projection |
+| Project/unproject round trip | `vtest.Bound` from input magnitude and op count | inverse not matching forward |
+| Fit to bounds | all 8 bbox corners project inside the viewport; projected extent ≥ half the shorter viewport side | model clipped, or framed too small |
+| Orbit invariants | after 1000 orbit steps: eye–target distance and basis orthonormality within `vtest.Bound` | accumulated drift (slow zoom, skewed basis) |
+| Elevation pole | orbit through ±90° keeps a finite, orthonormal basis | gimbal flip, NaN |
+| Zoom to cursor | ortho, dyadic inputs: world point under the cursor is unchanged, exact | zoom drifting off the cursor |
+| Depth precision | after fit to `box` scaled ×100, two points 0.01 mm apart along the view axis at the far bbox face map to distinct float32 NDC depths | near plane too small → z-fighting |
+| Event mapping | drag `(dx,dy)` → orbit angles at the stated sensitivity; wheel → zoom factor | wrong axis or sign on input |
+| Analytic pick | ortho view of `box`; ray through pixel centre `(i+0.5, j+0.5)` hits the top face at an exact point | half-pixel offset; wrong ray origin |
+| Nearest hit | two boxes overlapping in view → nearer body | first or farthest hit returned |
+| Miss | ray outside all bounds → no hit | false positives |
+| Pick in placed body | hit point's `Body.DistanceToPoint` on the source body ≤ tessellation tolerance + bound | placement transform not applied |
+| Differential pick | accelerated vs brute force over 256 rays per fixture: same body, triangle and bit-equal hit parameter | acceleration structure bugs |
+| Tie-break | dyadic ray through a shared edge → lower triangle index | nondeterministic picks |
+| Determinism | same scene twice → identical matrices | hidden state, map order |
+| `FuzzCameraEvents`, `FuzzPick` | see "Hostile input and fuzzing" | NaN propagation, panics |
+
+## L3 contract: mesh preparation
+
+Lands with `internal/meshprep`. Inputs are `decad.MeshBody` values from the fixtures or from `decad.NewMeshBody`
+on generated arrays (allowed here because decad's constructor is the real producer of L3's input type).
+
+| Test class | Oracle | Catches |
+|---|---|---|
+| Triangle preservation | multiset of source triangles (mapped back through any vertex split), cyclic order kept | dropped, duplicated or flipped triangles |
+| Recentre precision | each `float32 position + origin` within half a float32 ulp of the source vertex at the largest local coordinate (`math.Nextafter32`) | jitter on bodies far from origin |
+| Far-offset body | `box` translated by 2^20 mm | precision loss after recentring |
+| Flat normals | float64 cross product of the source triangle, normalised, then float32 | wrong normal formula |
+| Outward normals | closed fixture: signed volume Σ(area × (n · centroid))/3 from the prepared normals and source vertices is positive and within `vtest.Bound` of source `MeshBody.Volume` | normals flipped for solids |
+| Crease split | cylinder wall vertices smooth; cap–wall edge split; fixture dihedral angles ≥ 10° away from the threshold | faceted curved walls; smoothed hard edges |
+| Feature edges | `box` → 12 edges; sheet boundary segments = source `Report.BoundaryEdges` | missing or extra outline lines |
+| Index width (only if L3 picks uint16) | generated mesh with 65 535 and 65 536 vertices | index wrap-around |
+| Limit | over-limit triangle count → `load.ErrLimit` before allocating | out-of-memory on huge meshes |
+| Determinism | twice → equal `vtest.Hash` | map iteration order changing edges per run |
+| `FuzzMeshPrep` | see "Hostile input and fuzzing" | panics on odd meshes |
+
+## L4 contract: draw-list generation
+
+Lands with `internal/drawlist`.
+
+| Test class | Oracle | Catches |
+|---|---|---|
+| Coverage | each prepared mesh drawn exactly once per pass; index ranges inside their buffers | missing bodies; out-of-range GPU reads |
+| Alignment | every buffer byte offset is a multiple of its element size | WebGL `INVALID_OPERATION` at draw time |
+| Pipeline state by body kind | solids: back-face cull on; sheets: cull off and two-sided shading flag set | sheets with missing back sides |
+| Pass order | surfaces with polygon offset, then edges with depth test on | edges hidden by z-fighting or drawn through bodies |
+| Matrix upload | uniform equals the L2 camera × placement matrix converted to float32 in column-major order; translation at elements 12–14 | transposed matrices |
+| Determinism | twice → equal `vtest.Hash` | flicker from unstable ordering |
+
+## L5 contract: presentation
+
+Lands with `internal/present/webgl`. Tests live in `_e2e/` and run in the `browser` job only. With build tag
+`e2e`, the wasm binary registers `globalThis.decadViewerTest`:
+
+| Member | Shape |
+|---|---|
+| `load(bytes)` | `Uint8Array` → `Promise<{bodies: number}>`; rejects with the error text |
+| `setView(json)` | `{"projection":"ortho"\|"persp","eye":[x,y,z],"target":[x,y,z],"up":[x,y,z],"halfHeightMM":n,"fovYDeg":n}` |
+| `render()` | draws one frame synchronously |
+| `pixels()` | `{width, height, rgba: Uint8Array}`, rows top-down (the hook flips `readPixels` output) |
+| `lastPick()` | `{body: number, triangle: number}` or `null` |
+| `panics()` | number of panics recovered since load |
+| `rendererInfo()` | `UNMASKED_RENDERER_WEBGL` string |
+
+Probe rules: probe pixels sit ≥ 3 px from every projected edge. Colour tolerance is ±2 per 8-bit channel (1 for
+rounding between Go and the GPU, 1 for float32 shader arithmetic). Expected colours come from the shading formula
+evaluated in the test.
+
+| Test class | Oracle | Catches |
+|---|---|---|
+| Renderer check | `rendererInfo()` contains `SwiftShader` | job silently running a different renderer |
+| Background | probe outside projected bounds = clear colour, exact | viewport or clear misconfigured |
+| Asymmetric placement | `box` offset to +X, +Y in ortho front view → top-right probe is body colour, bottom-left is background | transposed or mirrored matrices; `readPixels` Y flip |
+| Face shading | probe at a face centre = Lambert colour for its analytic normal | normals not uploaded; shader errors |
+| Depth order | two overlapping boxes → overlap probe = nearer box's colour | depth test off or inverted |
+| Sheet back side | sheet seen from behind → back material colour | culling on sheets |
+| Edge overlay | some pixel in the 3×3 window on a projected box edge = edge colour | edge pass missing or hidden |
+| Pick through DOM | CDP mouse click at a CSS point with `deviceScaleFactor` 2 → `lastPick()` = expected body | CSS px vs framebuffer px errors; DPR bugs |
+| Load failure | corrupt bytes → `load` rejects with L1's error text; a following `render()` still shows the previous scene; `panics()` = 0 | L1 errors lost in the JS bridge; a failed load clearing or corrupting the scene |
+
+## Fixtures from the real producer
+
+- ALWAYS build fixtures by calling decad: construct the body, then `export.STEP` or `bodywire.Write`. The real
+  producer's bytes go through the real consumer (decad's readers, called through L1).
+- ALWAYS write STEP fixtures with fixed header fields: `export.WithSTEPTimestamp(time.Unix(0, 0).UTC())`,
+  `export.WithSTEPName(<fixture name>)`, `export.WithSTEPAuthor("decad-viewer")`,
+  `export.WithSTEPOrganization("decad-viewer")`. Without them the header carries the current time and every corpus
+  hash changes per run. `bodywire.Write` already fixes its own header.
+- NEVER hand-write fixture bytes. The one exception is the hostile set, which mutates real producer bytes with a
+  documented mutation (see "Hostile input and fuzzing").
+- `internal/fixture` owns the catalogue. Each fixture uses the smallest geometry that reaches the branch under test.
+  Dimensions are integers in mm so axis-aligned planar bounds are exact on every arch.
+
+| Name | Body | Reaches |
+|---|---|---|
+| `box` | 20 × 10 × 5 mm extrusion, axis-aligned, corner at origin | planar faces, exact vertices |
+| `plate-hole` | 40 × 30 × 4 mm plate with a Ø10 mm through-hole | cylinder face, circular edges |
+| `cylinder-rotated` | Ø12 × 30 mm cylinder, axis rotated off every world axis | analytic surface with general placement |
+| `cavity` | 20 mm cube, `decad.ShellClosed` with 5 mm wall | two shells, `BREP_WITH_VOIDS` |
+| `cone` | full `Revolve` of a frustum profile Ø20 → Ø10, 15 mm tall | analytic body sent as faceted STEP (`DCS2`) |
+| `faceted` | mesh `Union` of two crossing Ø10 mm cylinders | held facets sent as `DCS2` |
+| `sheet-open` | open-profile extrusion with `ExtrudeCommand.SurfaceResult()` | `DCS3`, open-shell STEP |
+
+- `fixture.Build` returns a fresh `*decad.Body` per call. Producer bytes are memoised per process; bodies are not,
+  because decad does not document bodies as safe for concurrent use across tests.
+- Each fixture has its own test asserting decad's `Volume` and `Bounds` against the analytic value within decad's
+  own bound. It catches a decad regression at the source instead of three layers later.
+- A fixture that names a frame magic in its row (`cone`, `faceted` → `DCS2`; `sheet-open` → `DCS3`) asserts that
+  magic. A decad change that silently moves it to another writer path fails there. If `faceted` does not come out
+  as `DCS2`, choose another mesh-Boolean result that does and update the row.
+
+## Committed corpus and dependency bumps
+
+The live fixtures test the pinned decad against itself. The committed corpus tests that files already on disk keep
+decoding after a bump.
+
+Layout, under `internal/fixture/testdata/corpus/`, embedded as `fixture.Corpus()`:
+
+- `current/<name>.<step|dcs>`: written by the pinned decad.
+- `compat/<decad-version>/<name>.<ext>`: at most one file per (fixture, format), the oldest producer's. Never
+  regenerated.
+- `MANIFEST.json`: decad version, Go version, `GOARCH`, `GOAMD64`, and per file: path, fixture, format, sha256,
+  bounds in mm, sheet flag.
+
+Checks:
+
+| Test | Runs on | Catches |
+|---|---|---|
+| `TestCorpusMatchesProducer` | `amd64` only (build constraint); fails unless `GOAMD64` is `v1`, because `v3` fuses multiply-add | producer bytes changed without regeneration |
+| `TestCorpusManifest` | all | manifest decad or Go version ≠ `go.mod`; sha256 mismatch; file not in manifest |
+| L1 "Corpus decode" | all, and wasm | files from current or older decad no longer decoding |
+
+`.gitattributes` marks `testdata/**` as `-text`. Without it the Windows runner's checkout rewrites STEP line
+endings and every sha256 fails.
+
+### Bump procedure
+
+Applies to a decad bump and to a Go toolchain bump (`compress/flate` output may change with Go).
+
+1. Put the bump in its own PR. NEVER mix it with feature work.
+2. decad: `go get github.com/lestrrat-3d/decad@<commit>` then `go mod tidy`. Go: edit the `go` line in `go.mod`
+   and `_e2e/go.mod`.
+3. On amd64 with `GOAMD64=v1`: `go test ./internal/fixture -run '^TestCorpusMatchesProducer$' -update`. It
+   rewrites `current/` and the manifest. For each changed file with no `compat/` entry for its (fixture, format),
+   it moves the old bytes to `compat/<old-decad-version>/`.
+4. `go test ./...` and the wasm command (see "CI jobs and time budgets").
+5. A `compat/` file that no longer decodes means decad dropped support. Delete it in the bump PR only if that drop
+   is intended upstream. Otherwise hand off to decad and do not merge the bump.
+6. A crash reproducer waiting on a decad fix is committed in the bump PR that brings the fix, never earlier.
+
+## Hostile input and fuzzing
+
+`SECURITY.md` scope: a crafted file that causes a reachable panic or unbounded resource use.
+
+Deterministic hostile set, in `internal/load`. Each case mutates a real frame or STEP file from the corpus. A
+mutation that changes a frame's payload decompresses it, edits it, recompresses it with `compress/gzip`, and
+rewrites both length fields, so the case reaches the check it names and not an earlier length check.
+
+| Mutation | Detected by | Expected | Catches |
+|---|---|---|---|
+| truncate header to 10 bytes | L1 | `load.ErrMalformed` | short-read panic |
+| compressed length field > remaining input | L1 | `load.ErrMalformed`, before decad allocates from the field | allocation sized by a header field |
+| uncompressed length smaller than real payload (payload unchanged) | decad | `decad.ErrMalformedMesh` | decompression past declared size |
+| second gzip member appended inside the frame, compressed length updated | decad | `decad.ErrMalformedMesh` | trailing data accepted |
+| `DCS3` vertex count = 2^63 | decad | `decad.ErrMalformedMesh` or `decad.ErrMeshTooLarge`; `AllocBudget` holds | count × size overflow |
+| `DCS3` index ≥ vertex count | decad | `decad.ErrMalformedMesh` | out-of-range reads in L3 |
+| `DCS3` vertex = NaN | decad | refusal | NaN reaching camera fit |
+| frames whose declared sizes sum past `Limits.MaxDecodedBytes` | L1 | `load.ErrLimit` at the first header over the limit | per-frame limit bypassed by many frames |
+| STEP entity referencing itself | decad | refusal | infinite recursion |
+| input over `Limits.MaxInputBytes` | L1 | `load.ErrLimit` after reading at most the limit + 1 bytes | unbounded read into memory |
+| STEP body over `Limits.MaxTriangles` | decad via `decad.WithMaxMeshTriangles` | `decad.ErrMeshTooLarge`; `AllocBudget` holds | GPU-side out-of-memory |
+| wire body over `Limits.MaxTriangles` | L1, after tessellation | `load.ErrLimit` | over-limit bodies reaching L3 |
+
+- The "Expected" column for decad rows states the sentinel decad returned at the decad version that added the
+  row. A decad bump that changes a sentinel updates the row in the bump PR.
+- The wire-path triangle row checks refusal only, with no `AllocBudget`. It moves to pre-allocation with an
+  `AllocBudget` when decad gives `bodywire.Body.Tessellate` a limit option.
+
+Allocation checks use `vtest.AllocBudget(t, budget, fn)`, which measures the `runtime.MemStats.TotalAlloc` delta.
+Budget = 4 × the relevant limit (decompressed buffer, parsed model, one copy). A test using it is top-level and
+never calls `t.Parallel`, so no other test in the binary runs during the measurement.
+
+Fuzz targets:
+
+| Target | Package | Input | Asserts | Catches |
+|---|---|---|---|---|
+| `FuzzLoadWire` | `internal/load` | bytes; seeds = every `.dcs` in the corpus | no panic; error or result; coordinates finite; indices valid; triangles ≤ limit; `AllocBudget` with budget 4 × `Limits.MaxDecodedBytes` | decoder panics, decompression bombs |
+| `FuzzLoadSTEP` | `internal/load` | bytes; seeds = every `.step` in the corpus | same, with triangle limit via `decad.WithMaxMeshTriangles` | STEP parser panics, recursion |
+| `FuzzMeshPrep` | `internal/meshprep` | bytes → vertex and index arrays → `decad.NewMeshBody`; refusal ends the case | no panic; output invariants | prep panics on degenerate meshes |
+| `FuzzCameraEvents` | `internal/scene` | bytes → event sequence | camera finite; basis orthonormal within `vtest.Bound` | NaN propagation, gimbal flips |
+| `FuzzPick` | `internal/scene` | ray floats incl. NaN/Inf | no panic; any hit parameter finite and ≥ 0 | NaN hits |
+
+- `FuzzLoadWire` passes a fixed tolerance no smaller than 1/1000 of the decoded body's bbox diagonal. Until decad
+  has the limit option, this bounds the mesh decad allocates for a valid-looking frame.
+- Seeds come from `f.Add` over `fixture.Corpus()`. Commit only crash reproducers under `testdata/fuzz/<Target>/`;
+  `go test` then replays them on every run.
+- PR CI replays seeds and reproducers only (plain `go test`).
+- `.github/workflows/fuzz.yml` runs weekly and on dispatch: one matrix job per target,
+  `go test -run '^$' -fuzz '^<Target>$' -fuzztime 10m -parallel 2 ./<package>`, `timeout-minutes: 30`. On failure it
+  uploads `testdata/fuzz/<Target>/` as artifact `fuzz-<Target>`. The PR that adds the first fuzz target creates this
+  workflow. Each later target adds a matrix entry.
+- A crash inside decad's reader → hand-off file to decad (see "Rules"), then "Bump procedure" step 6.
+
+## Floating point across platforms
+
+The Go compiler fuses `x*y+z` on arm64 and on amd64 with `GOAMD64=v3` or higher. It does not fuse on default
+amd64 (`v1`) or wasm. The CI matrix covers both: ubuntu and windows are amd64 `v1`, macOS is arm64. Results may
+differ in the last bits across archs.
+
+- NEVER pin a float literal observed from a run, as an expected value or as a tolerance.
+  `TestNoLiteralTolerances` enforces the tolerance half.
+- Exact equality (`require.Equal`) only when every input is a small integer or dyadic fraction and every operation
+  on it is exact in binary64. Say so in a comment. Build axis-aligned camera bases directly; `math.Cos(math.Pi/2)`
+  is not 0.
+- Otherwise use `vtest.Bound(scale, ops)` = `ops × 2^-52 × scale`, where `scale` is the largest magnitude feeding
+  the computation and `ops` the count of rounding operations on the longest path. One fused op changes rounding by
+  at most the same amount, so the count covers FMA.
+- A decad `Measurement` or `Box` bound is used as decad reports it.
+- Integer outputs derived from float comparisons (edge counts, crease splits, tie-breaks) must be identical on every
+  arch. Choose fixture angles and pick rays far from thresholds or on exact dyadic values.
+- Same-arch determinism is required and tested (L2–L4 "Determinism"). Cross-arch bit equality is not required.
+- Where cross-arch equality matters in production code, force rounding with an explicit conversion
+  (`float64(x*y) + z`), which the spec forbids fusing.
+
+## Headless rendering in CI
+
+| Option | Cost | Catches | Decision |
+|---|---|---|---|
+| Structural assertions on the draw list (L4) | low; all 3 OSes and wasm; exact | wrong buffers, ranges, state flags, matrix layout | ALWAYS |
+| Pixel probes on real WebGL2 in headless Chrome (L5) | one linux job, ~2–3 min; needs `_e2e` module + chromedp | pipeline state, shader, DPR, Y-flip, depth bugs in the shipped path | ALWAYS |
+| Golden images with tolerance | stored images; churn on every Chrome/SwiftShader or shading change; reviewers re-bless without reading | anything, but explains nothing | NEVER as a gate |
+| Go reference rasteriser executing the draw list | a second renderer to maintain | bugs in a model of the GPU, not the GPU | NEVER |
+
+- Probes are property checks at chosen pixels (see "L5 contract"). They follow solidlens's approach of asserting
+  pixel values at known positions, not whole-image comparison.
+- NEVER compare whole images byte-for-byte. NEVER commit screenshots as test expectations.
+
+## CI jobs and time budgets
+
+| Job | Command | Runs | Budget (wall, incl. setup) |
+|---|---|---|---|
+| `test` (existing matrix) | `go test -v ${race} -timeout 10m ./...` | every PR | 5 min |
+| `wasm` | `PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/...` | every PR | 5 min |
+| `browser` | `go -C _e2e test -v ./...` | every PR | 4 min |
+| `verify` (existing) | also tidies `_e2e/go.mod` | every PR | 2 min |
+| `fuzz.yml` | see "Hostile input and fuzzing" | weekly + dispatch | 30 min per target |
+
+- Any single test ≤ 5 s under `-race` on ubuntu. Over budget → shrink the fixture first, then split the test.
+- Measure test durations from the `--- PASS: Name (x.xxs)` lines in CI logs (`-v`). NEVER time tests locally to
+  decide a split.
+- No test sharding exists. Add a sharded matrix only when one package still exceeds the job budget after the two
+  steps above.
+- `_e2e/` is a nested module so chromedp and its dependencies stay out of the viewer's `go.mod` and govulncheck
+  scope. `go list ./...`, `go test ./...` and the root lint never see it.
+- The `lint` job also runs `golangci-lint` and `go vet ./...` in `_e2e/`, and `go vet ./smoke/` there with
+  `GOOS=js GOARCH=wasm`, because `_e2e/smoke` is built only for `js && wasm` and the default-target vet skips it.
+- The browser test builds the wasm program once in `TestMain` into a temporary directory, copies `wasm_exec.js` from
+  `$(go env GOROOT)/lib/wasm/`, and serves both over `httptest.NewServer`. Each test reuses that build.
+- The browser test starts Chrome through chromedp with `headless`, `use-angle=swiftshader` and
+  `enable-unsafe-swiftshader`, and always passes `NoSandbox`, because user-namespace limits on runners and containers
+  stop a sandboxed Chrome from starting. The `CHROME_BIN` environment variable overrides the Chrome binary path.
+
+## Out of scope
+
+- Proving decad's geometry. decad's own tests own it. Viewer tests check decad only where the viewer consumes it.
+- Reading analytic conical STEP surfaces: no real decad producer writes one.
+- How shading looks (aesthetics). Probes only distinguish regions.
+- GPUs and drivers on user machines. CI renders on SwiftShader only.
+- Browsers other than Chrome, and browser runs on macOS or Windows.
+- STEP files from producers other than decad, and STEP assemblies beyond the refusal test.
+- Frame-rate or memory benchmarks as CI gates.
+- UI layout, text, accessibility.
+- Fuzzing on PRs beyond replaying committed inputs.
