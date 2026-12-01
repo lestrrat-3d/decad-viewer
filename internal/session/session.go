@@ -84,6 +84,8 @@ type Session struct {
 	// cuts caches the exact section of each body by each plane offset read.
 	cuts    sectionCache
 	measure measureState
+	// clearance caches decad's clearance of body pairs and the overlay of the pair drawn.
+	clearance clearanceState
 
 	mode      PickMode
 	selection []Selection
@@ -272,6 +274,9 @@ func (s *Session) Frame() drawlist.DrawList {
 	s.resolveHover()
 	overlays := s.overlayList()
 	if o := s.measureOverlay(); o != nil {
+		overlays = append(overlays, o)
+	}
+	if o := s.clearanceOverlay(); o != nil {
 		overlays = append(overlays, o)
 	}
 	overlays = append(overlays, s.sectionOverlays()...)

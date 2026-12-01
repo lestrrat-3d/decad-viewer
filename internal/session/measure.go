@@ -25,6 +25,7 @@ const (
 // measurePoint is one point of the distance tool and the chord tolerance of the
 // body it was picked on, which bounds how far it can be from the source solid.
 type measurePoint struct {
+	body    int
 	p       r3.Vec
 	chordMM float64
 	snapped bool
@@ -82,14 +83,14 @@ func (s *Session) measurePoint(x, y float64) bool {
 	if !hasSurface || (s.sectionActive() && surface.Back && !s.bodies[surface.Body].Sheet) {
 		return false
 	}
-	pt := measurePoint{p: surface.Point, chordMM: s.bodies[surface.Body].ChordMM, snapped: false}
+	pt := measurePoint{body: surface.Body, p: surface.Point, chordMM: s.bodies[surface.Body].ChordMM, snapped: false}
 	depth := math.Inf(1)
 	if _, _, fwd, ok := s.sc.Camera.Basis(); ok {
 		depth = surface.Point.Sub(s.sc.Camera.Eye).Dot(fwd)
 	}
 	slack := 3*s.worldPerPixel() + 1e-3*s.sc.Bounds.Radius()
 	if v, ok := s.index.Vertex(s.sc.Camera, s.vp, x, y, snapTolPx, depth, slack, s.bodyVisible, s.clip()); ok {
-		pt = measurePoint{p: v.Point, chordMM: s.bodies[v.Body].ChordMM, snapped: true}
+		pt = measurePoint{body: v.Body, p: v.Point, chordMM: s.bodies[v.Body].ChordMM, snapped: true}
 	}
 	if len(s.measure.points) >= 2 {
 		s.measure.points = nil
@@ -199,6 +200,9 @@ func (s *Session) readouts() []Readout {
 	out := make([]Readout, 0, len(s.selection)+1)
 	if len(s.measure.points) == 2 && !s.Exploded() {
 		out = append(out, s.distanceReadout())
+	}
+	if r, ok := s.clearanceReadout(); ok {
+		out = append(out, r)
 	}
 	for _, sel := range s.selection {
 		if sel.Body < 0 || sel.Body >= len(s.bodies) {

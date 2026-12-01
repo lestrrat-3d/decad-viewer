@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/chromedp/chromedp"
@@ -156,5 +157,44 @@ func TestViewerFaceAndEdgeIdentity(t *testing.T) {
 	v.click(t, 48, 160) // (0, 1)
 	_, rows = only()
 	require.InDelta(t, math.Pi, rowValue(t, rows, "length").Value, 1e-9)
+	v.requireNoPanics(t)
+}
+
+// TestViewerBodyClearance catches a body distance taken from the clicked
+// points: in the STEP assembly, with the distance tool on and the top view over
+// (10, 15) at 8 px per mm, a click on block-left's top face at (10, 5) and one
+// on block-right's at (24, 25) read a point distance of sqrt(14^2 + 20^2) and
+// decad's clearance of the two blocks, exactly 10 mm along Y with the closest
+// points (20, 10, 4) and (20, 20, 4); the segment between them is drawn in the
+// clearance colour.
+func TestViewerBodyClearance(t *testing.T) {
+	v := openViewer(t)
+	msg, n := v.load(t, corpusFile(t, "assembly", "step"))
+	require.Empty(t, msg)
+	require.Equal(t, 4, n)
+	v.draw(t, topDown(15, 9))
+	require.Empty(t, v.run(t, "measure", "distance"))
+
+	v.click(t, 128, 208) // (10, 5)
+	v.click(t, 240, 48)  // (24, 25)
+	var clearance []readoutRow
+	for title, rows := range v.readouts(t) {
+		if strings.HasPrefix(title, "clearance") {
+			require.Equal(t, "clearance: block-left ↔ block-right", title)
+			clearance = rows
+		}
+	}
+	require.NotEmpty(t, clearance)
+	d := rowValue(t, clearance, "distance")
+	require.InDelta(t, 10, d.Value, 1e-9)
+	require.Equal(t, "decad", d.Source)
+	for name, want := range map[string]float64{"a x": 20, "a y": 10, "a z": 4, "b x": 20, "b y": 20, "b z": 4} {
+		require.InDelta(t, want, rowValue(t, clearance, name).Value, 1e-9, name)
+	}
+	// Block-left is 20 mm wide and block-right sits 10 mm up: the midpoint of the
+	// segment, (20, 15, 4), is hidden under the blocks' top faces only if drawn
+	// with depth; the segment is drawn on top, so the pixel at (20, 15) is its colour.
+	f := v.render(t)
+	near(t, [3]byte{64, 230, 230}, f.at(208, 128), "closest-point segment at (20, 15)")
 	v.requireNoPanics(t)
 }
