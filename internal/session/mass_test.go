@@ -48,29 +48,34 @@ func itoaFloat(v float64) string {
 	return "7.85"
 }
 
-// TestMassUnavailable catches a body whose moments decad cannot prove being
-// shown with invented ones: the rotated cylinder at the viewer's default chord
-// is a mesh decad's inertia proof refuses, so the readout keeps the mass of
-// decad's volume (pi r² h rho / 1000 within the tessellation) and has a row
-// saying centre and inertia are unavailable, and no centre or inertia rows.
-func TestMassUnavailable(t *testing.T) {
-	bodies, err := load.Decode(t.Context(), bytes.NewReader(fixture.Wire(t, "cylinder-rotated")), load.DefaultLimits())
-	require.NoError(t, err)
-	s := session.New()
-	s.SetViewport(scene.Viewport{Width: 256, Height: 128})
-	require.NoError(t, s.Load(t.Context(), bodies, []string{"cyl"}))
-	s.SetPickMode(session.PickBody)
-	clickAt(t, s, r3.Vec{X: 0, Y: 0, Z: 0}, noMods)
-	require.Len(t, s.Selection(), 1)
-	body := s.State().Readouts[0]
-	mass := row(t, body, "mass")
-	require.Equal(t, "decad", mass.Source)
-	// The tessellation is inside the cylinder by at most 4 chord / r in relative terms.
-	require.InEpsilon(t, math.Pi*6*6*30/1000, mass.Value, math.Abs(4*load.DefaultLimits().ChordMM/6))
-	un := row(t, body, "centre and inertia unavailable")
-	require.NotEmpty(t, un.Note)
-	for _, r := range body.Rows {
-		require.NotContains(t, r.Name, "inertia xx")
-		require.NotEqual(t, "centre x", r.Name)
+// TestRotatedCylinderMass catches missing centre or inertia readings for a
+// rotated cylinder at the default chord and at 0.06 mm.
+func TestRotatedCylinderMass(t *testing.T) {
+	for _, chord := range []float64{load.DefaultLimits().ChordMM, 0.06} {
+		lim := load.DefaultLimits()
+		lim.ChordMM = chord
+		bodies, err := load.Decode(t.Context(), bytes.NewReader(fixture.Wire(t, "cylinder-rotated")), lim)
+		require.NoError(t, err)
+		s := session.New()
+		s.SetViewport(scene.Viewport{Width: 256, Height: 128})
+		require.NoError(t, s.Load(t.Context(), bodies, []string{"cyl"}))
+		s.SetPickMode(session.PickBody)
+		clickAt(t, s, r3.Vec{X: 0, Y: 0, Z: 0}, noMods)
+		require.Len(t, s.Selection(), 1)
+		body := s.State().Readouts[0]
+		mass := row(t, body, "mass")
+		require.Equal(t, "decad", mass.Source)
+		require.InEpsilon(t, math.Pi*6*6*30/1000, mass.Value, 4*chord/6)
+		centre := fixture.CylinderRotation(t).Apply(r3.Vec{Z: 15})
+		for name, want := range map[string]float64{"centre x": centre.X, "centre y": centre.Y, "centre z": centre.Z} {
+			reading := row(t, body, name)
+			require.Equal(t, "decad", reading.Source)
+			require.InDelta(t, want, reading.Value, reading.Bound+1e-9, name)
+		}
+		for _, name := range []string{"inertia xx", "inertia yy", "inertia zz"} {
+			reading := row(t, body, name)
+			require.Equal(t, "decad", reading.Source)
+			require.Greater(t, reading.Value-reading.Bound, 0.0, name)
+		}
 	}
 }

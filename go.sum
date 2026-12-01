@@ -1,5 +1,5 @@
-github.com/lestrrat-3d/decad v0.0.0-20261201032847-6141bd5cb702 h1:QdWlYsanBZAqzCPcwzWdEPmLbNygxwXo4+9oBXzpZEw=
-github.com/lestrrat-3d/decad v0.0.0-20261201032847-6141bd5cb702/go.mod h1:DdaydWaVFRDqos9COH8xjfa8ueIP4idIpsDMEXyyU6U=
+github.com/lestrrat-3d/decad v0.0.0-20261201233222-398505cac61a h1:LNbcgalKzFFNu+ugvqn/ba5i+ewOu8QVPQHPeqwiBkc=
+github.com/lestrrat-3d/decad v0.0.0-20261201233222-398505cac61a/go.mod h1:DdaydWaVFRDqos9COH8xjfa8ueIP4idIpsDMEXyyU6U=
 github.com/lestrrat-3d/r3 v0.0.0-20261014125509-3c90eee135e1 h1:fgCGzCJZtB56H7nPuXgr3OTS7km1+f8AVLCOMBWJeGA=
 github.com/lestrrat-3d/r3 v0.0.0-20261014125509-3c90eee135e1/go.mod h1:4ZWWwLiR9tf6tOORKYM95+OXLMbdAmHywWdUYsDJfYc=
 github.com/lestrrat-3d/sketch v0.0.0-20261130084553-3baea7c5ebe0 h1:7jzv+vTNZHRYG2viwMRSlrbv4wnpxpHzz6zl1dTJ04Y=
