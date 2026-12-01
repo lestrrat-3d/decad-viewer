@@ -185,7 +185,7 @@ func mmSquared(t testing.TB, v units.Value) float64 {
 func TestWireCatalogue(t *testing.T) {
 	magic := map[string]string{
 		"box": "DCS1", "plate-hole": "DCS1", "cylinder-rotated": "DCS1", "cavity": "DCS2",
-		"cone": "DCS2", "sheet-open": "DCS3",
+		"cone": "DCS2", "sheet-open": "DCS4",
 	}
 	for _, name := range fixture.Names() {
 		t.Run(name, func(t *testing.T) {

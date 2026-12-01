@@ -136,7 +136,7 @@ func TestHostileLengthFieldAllocation(t *testing.T) {
 // uint32 per triangle.
 const sheetCountsLen = 16
 
-// TestHostileSheetPayload catches decoder faults in the DCS3 payload: a
+// TestHostileSheetPayload catches decoder faults in the sheet payload (DCS4): a
 // vertex count of 2^63, an index past the vertex count and a NaN coordinate
 // are each refused by decad as malformed, and the count case allocates less
 // than 4 times the decoded limit.

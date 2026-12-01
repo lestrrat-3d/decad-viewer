@@ -99,7 +99,7 @@ type Body struct {
 	// Sheet reports whether the sender's body was a sheet. For STEP input it is
 	// true when the mesh has boundary edges.
 	Sheet bool
-	// Magic is the frame magic: "DCS1", "DCS2" or "DCS3", or "STEP" for a STEP file.
+	// Magic is the frame magic: "DCS1", "DCS2", "DCS3" or "DCS4", or "STEP" for a STEP file.
 	Magic string
 	// ChordMM is the chord tolerance the body was tessellated at: for STEP input
 	// Limits.STEPChord, or STEPChordMM when that is zero.

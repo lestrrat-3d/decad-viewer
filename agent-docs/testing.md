@@ -104,7 +104,7 @@ without assembly structure reads as `decad.ReadSTEP` reads it.
 
 | Test class | Input | Oracle | Catches |
 |---|---|---|---|
-| Sniffing | both | `DCS1`/`DCS2`/`DCS3` magic, STEP `ISO-10303-21;` header, other bytes → `load.ErrMalformed` | wrong reader chosen; unknown input reaching a decad reader |
+| Sniffing | both | `DCS1`/`DCS2`/`DCS3`/`DCS4` magic, STEP `ISO-10303-21;` header, other bytes → `load.ErrMalformed` | wrong reader chosen; unknown input reaching a decad reader |
 | Planar round trip (`box`) | both | bounds exact (`require.Equal`); analytic volume within `MeshBody.Volume`'s bound | lost or moved vertices; unit mix-up (m vs mm) |
 | Curved round trip, wire (`plate-hole`, `cylinder-rotated`) at `tol` and `tol/4` | wire | source `Body.Volume` ± its bound ± `Body.Area × tol`; every triangle centroid's `Body.DistanceToPoint` ≤ `tol` + bound | tessellation coarser than requested; rotated-axis decoding errors |
 | Finer tolerance refines | wire | triangle count at `tol/4` > at `tol`; volume error at `tol/4` ≤ at `tol` | tolerance not passed through; mesh cached across tolerance changes |
@@ -113,7 +113,8 @@ without assembly structure reads as `decad.ReadSTEP` reads it.
 | Analytic body sent faceted (`cone`) | wire | magic `DCS2`; `SourceBoundaryBound` returns true; L1 requests max(own tolerance, bound); volume within source `Body.Volume` ± its bound ± `Body.Area × bound` | viewer requesting below the bound and refusing valid files |
 | Held facets (`faceted`) | wire | magic `DCS2`; triangle multiset equals that of source `Body.Tessellate` at the sender's verification tolerance | held facets altered or re-sampled |
 | Bound not shown as proven | wire | the body's L1 metadata marks the bound as the sender's claim | UI presenting an unverified claim as proof |
-| Sheet frame (`sheet-open`) | wire | `IsSheet` true; triangle multiset equals source `Body.Tessellate(ctx, verificationTol, decad.WithVerification(decad.VerifyBoundary))`; `Report.BoundaryEdges` equal | winding flipped; sheet treated as solid |
+| Sheet frame (`sheet-open`) | wire | magic `DCS4`; `IsSheet` true; triangle multiset equals source `Body.Tessellate(ctx, verificationTol, decad.WithVerification(decad.VerifyBoundary))`; `Report.BoundaryEdges` equal | winding flipped; sheet treated as solid |
+| Sheet frame, legacy (`compat/.../sheet-open.dcs`) | wire | the committed `DCS3` frame decodes with magic `DCS3`, the sheet flag and boundary edges | a receiver that refuses `DCS3` once `DCS4` is accepted |
 | Sheet STEP (`sheet-open`) | STEP | `Report.BoundaryEdges` > 0; mesh not closed; `MeshBody.Area` within source `Body.Area` ± its bound ± 0.01 mm × boundary length | open shells refused or closed |
 | Multi-frame file | wire | 3 concatenated frames → 3 bodies in order; truncated 3rd frame → `load.ErrMalformed`, no bodies | frames after the first ignored; partial scene on error |
 | STEP assembly: placements (`assembly.step`) | STEP | four bodies in file order named `base-plate`, `block-left`, `block-right`, `cone-standing`; each body's bounds equal the hand-computed box of its part under its placement (exact for planar parts; the cone inside by up to `fixture.STEPToleranceMM`, outside by rounding); every placed mesh is closed, and the cone's volume equals the unplaced cone's | placement dropped, applied twice or to the wrong part; reflection or scale |
@@ -416,13 +417,13 @@ Page text from files reaches the DOM only as `textContent`; there is no `innerHT
 | `cavity` | 20 mm cube, `decad.ShellClosed` with 5 mm wall | two shells, `BREP_WITH_VOIDS`, `DCS2` |
 | `cone` | full `Revolve` of a frustum profile Ø20 → Ø10, 15 mm tall | analytic body sent as faceted STEP (`DCS2`) |
 | `faceted` | mesh `Union` of two crossing Ø10 mm cylinders | held facets sent as `DCS2` |
-| `sheet-open` | open two-line chain (20 mm, then 10 mm) extruded 5 mm | `DCS3`, open-shell STEP |
+| `sheet-open` | open two-line chain (20 mm, then 10 mm) extruded 5 mm | `DCS4`, open-shell STEP |
 
 - `fixture.Build` returns a fresh `*decad.Body` per call. Producer bytes are memoised per process; bodies are not,
   because decad does not document bodies as safe for concurrent use across tests.
 - Each fixture has its own test asserting decad's `Volume` and `Bounds` against the analytic value within decad's
   own bound. It catches a decad regression at the source instead of three layers later.
-- A fixture that names a frame magic in its row (`cone`, `cavity`, `faceted` → `DCS2`; `sheet-open` → `DCS3`) asserts that
+- A fixture that names a frame magic in its row (`cone`, `cavity`, `faceted` → `DCS2`; `sheet-open` → `DCS4`) asserts that
   magic. A decad change that silently moves it to another writer path fails there. If `faceted` does not come out
   as `DCS2`, choose another mesh-Boolean result that does and update the row.
 
@@ -485,9 +486,9 @@ rewrites both length fields, so the case reaches the check it names and not an e
 | compressed length field > remaining input | L1 | `load.ErrMalformed`, before decad allocates from the field | allocation sized by a header field |
 | uncompressed length smaller than real payload (payload unchanged) | decad | `decad.ErrMalformedMesh` | decompression past declared size |
 | second gzip member appended inside the frame, compressed length updated | decad | `decad.ErrMalformedMesh` | trailing data accepted |
-| `DCS3` vertex count = 2^63 | decad | `decad.ErrMalformedMesh` or `decad.ErrMeshTooLarge`; `AllocBudget` holds | count × size overflow |
-| `DCS3` index ≥ vertex count | decad | `decad.ErrMalformedMesh` | out-of-range reads in L3 |
-| `DCS3` vertex = NaN | decad | refusal | NaN reaching camera fit |
+| `DCS4` vertex count = 2^63 | decad | `decad.ErrMalformedMesh` or `decad.ErrMeshTooLarge`; `AllocBudget` holds | count × size overflow |
+| `DCS4` index ≥ vertex count | decad | `decad.ErrMalformedMesh` | out-of-range reads in L3 |
+| `DCS4` vertex = NaN | decad | refusal | NaN reaching camera fit |
 | frames whose declared sizes sum past `Limits.MaxDecodedBytes` | L1 | `load.ErrLimit` at the first header over the limit | per-frame limit bypassed by many frames |
 | STEP entity referencing itself | decad | refusal | infinite recursion |
 | input over `Limits.MaxInputBytes` | L1 | `load.ErrLimit` after reading at most the limit + 1 bytes | unbounded read into memory |

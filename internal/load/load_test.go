@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"math"
 	"testing"
 
@@ -153,12 +154,12 @@ func TestCavityShells(t *testing.T) {
 }
 
 // TestSheetFrame catches sheet winding flipped or a sheet treated as a solid:
-// the frame is DCS3, the sheet flag is set, the triangles equal the source's
+// the frame is DCS4, the sheet flag is set, the triangles equal the source's
 // verified tessellation as a multiset, and the boundary edge count matches.
 func TestSheetFrame(t *testing.T) {
 	src := fixture.Build(t, "sheet-open")
 	b := decodeOne(t, fixture.Wire(t, "sheet-open"), testLimits(chordMM))
-	require.Equal(t, "DCS3", b.Magic)
+	require.Equal(t, "DCS4", b.Magic)
 	require.True(t, b.Sheet)
 
 	mesh, err := src.Tessellate(t.Context(), units.Millimeters(fixture.WireVerificationMM),
@@ -264,4 +265,17 @@ func TestSTEPIgnoresChord(t *testing.T) {
 	require.Equal(t, load.STEPChordMM, a.ChordMM)
 	require.Equal(t, load.STEPChordMM, b.ChordMM)
 	require.Equal(t, a.Mesh.Report().Triangles, b.Mesh.Report().Triangles)
+}
+
+// TestLegacySheetFrame catches a receiver that stopped reading the DCS3 sheet
+// frames older senders wrote: the committed compat file is a real DCS3 frame
+// and decodes to a sheet with boundary edges.
+func TestLegacySheetFrame(t *testing.T) {
+	data, err := fs.ReadFile(fixture.Corpus(), "compat/v0.0.0-20261130235220-3fe5b4315942/sheet-open.dcs")
+	require.NoError(t, err)
+	require.Equal(t, "DCS3", string(data[:4]))
+	b := decodeOne(t, data, testLimits(chordMM))
+	require.Equal(t, "DCS3", b.Magic)
+	require.True(t, b.Sheet)
+	require.Positive(t, b.Mesh.Report().BoundaryEdges)
 }

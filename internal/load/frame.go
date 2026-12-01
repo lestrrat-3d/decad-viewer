@@ -10,7 +10,7 @@ const (
 	// analyticHeaderLen is the DCS1 header: magic, compressed length,
 	// uncompressed length and a reserved word.
 	analyticHeaderLen = 16
-	// facetedHeaderLen is the DCS2 and DCS3 header: the DCS1 header plus the
+	// facetedHeaderLen is the DCS2, DCS3 and DCS4 header: the DCS1 header plus the
 	// sender's float64 bound.
 	facetedHeaderLen = 24
 )
@@ -21,7 +21,7 @@ func headerLen(magic string) (int, bool) {
 	switch magic {
 	case "DCS1":
 		return analyticHeaderLen, true
-	case "DCS2", "DCS3":
+	case "DCS2", "DCS3", "DCS4":
 		return facetedHeaderLen, true
 	}
 	return 0, false
