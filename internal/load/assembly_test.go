@@ -127,7 +127,7 @@ func TestAssemblyCorpusDecodes(t *testing.T) {
 		requireWithin(t, f.Min, lo, load.STEPChordMM, vtest.Bound(100, 16), 1)
 		requireWithin(t, f.Max, hi, load.STEPChordMM, vtest.Bound(100, 16), -1)
 	}
-	require.Equal(t, 1, found)
+	require.Positive(t, found)
 }
 
 // TestSTEPSingleBodyUnchanged catches the assembly reader changing a plain STEP

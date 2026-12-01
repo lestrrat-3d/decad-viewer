@@ -1,5 +1,5 @@
 {
-  "decad": "v0.0.0-20261130235220-3fe5b4315942",
+  "decad": "v0.0.0-20261201032847-6141bd5cb702",
   "go": "1.27.4",
   "goarch": "amd64",
   "goamd64": "v1",
@@ -22,10 +22,113 @@
       "sheet": false
     },
     {
-      "path": "current/assembly.step",
+      "path": "compat/v0.0.0-20261130235220-3fe5b4315942/assembly.step",
       "fixture": "assembly",
       "format": "step",
       "sha256": "cda97c5905b7b540621bc56c36922dd494c53f48864e6ca9fbc215421171b103",
+      "min": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "max": {
+        "X": 70,
+        "Y": 30,
+        "Z": 15
+      },
+      "sheet": false,
+      "assembly": true
+    },
+    {
+      "path": "compat/v0.0.0-20261130235220-3fe5b4315942/cavity.dcs",
+      "fixture": "cavity",
+      "format": "dcs",
+      "sha256": "c6be884d6869395d165ce2d7a743ec9b9e45fe5ac88a33c3f8562f25f4685519",
+      "min": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "max": {
+        "X": 20,
+        "Y": 20,
+        "Z": 20
+      },
+      "sheet": false
+    },
+    {
+      "path": "compat/v0.0.0-20261130235220-3fe5b4315942/cavity.step",
+      "fixture": "cavity",
+      "format": "step",
+      "sha256": "9ef6b9258fa8d41d9e22d8858679021e7e75408524ce13b22582fd3f55f2e8c3",
+      "min": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "max": {
+        "X": 20,
+        "Y": 20,
+        "Z": 20
+      },
+      "sheet": false
+    },
+    {
+      "path": "compat/v0.0.0-20261130235220-3fe5b4315942/cone.dcs",
+      "fixture": "cone",
+      "format": "dcs",
+      "sha256": "355734719a66d8b5ab370a97af61e2c7853e974f2f5461dbcdaa48c9c7406a53",
+      "min": {
+        "X": -10,
+        "Y": 0,
+        "Z": -10
+      },
+      "max": {
+        "X": 10,
+        "Y": 15,
+        "Z": 10
+      },
+      "sheet": false
+    },
+    {
+      "path": "compat/v0.0.0-20261130235220-3fe5b4315942/cone.step",
+      "fixture": "cone",
+      "format": "step",
+      "sha256": "325f18f9e169fd17172030e9f1a02af574b56cd34925e69f0409963cb4305593",
+      "min": {
+        "X": -10,
+        "Y": 0,
+        "Z": -10
+      },
+      "max": {
+        "X": 10,
+        "Y": 15,
+        "Z": 10
+      },
+      "sheet": false
+    },
+    {
+      "path": "compat/v0.0.0-20261130235220-3fe5b4315942/sheet-open.dcs",
+      "fixture": "sheet-open",
+      "format": "dcs",
+      "sha256": "8286a634fbe17e1b4f833620dc2512957081947668ffecd0da63b6d534b1d96e",
+      "min": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "max": {
+        "X": 20,
+        "Y": 10,
+        "Z": 5
+      },
+      "sheet": true
+    },
+    {
+      "path": "current/assembly.step",
+      "fixture": "assembly",
+      "format": "step",
+      "sha256": "a1d25d4f3a0de24bc77ea48a1232109862bc10e20994c1f558607111a92a8fe7",
       "min": {
         "X": 0,
         "Y": 0,
@@ -77,7 +180,7 @@
       "path": "current/cavity.dcs",
       "fixture": "cavity",
       "format": "dcs",
-      "sha256": "c6be884d6869395d165ce2d7a743ec9b9e45fe5ac88a33c3f8562f25f4685519",
+      "sha256": "23e3a210dc09ac5471cca2c4055026fe7ee7876fc21659a288321a0227b403f4",
       "min": {
         "X": 0,
         "Y": 0,
@@ -94,7 +197,7 @@
       "path": "current/cavity.step",
       "fixture": "cavity",
       "format": "step",
-      "sha256": "9ef6b9258fa8d41d9e22d8858679021e7e75408524ce13b22582fd3f55f2e8c3",
+      "sha256": "49083ea71d6106d679da9d9d3cf8a85628bcb151985f24691183d07062a5990e",
       "min": {
         "X": 0,
         "Y": 0,
@@ -111,7 +214,7 @@
       "path": "current/cone.dcs",
       "fixture": "cone",
       "format": "dcs",
-      "sha256": "355734719a66d8b5ab370a97af61e2c7853e974f2f5461dbcdaa48c9c7406a53",
+      "sha256": "be54b16fb4878efe15e39535aa6040ba208d3140dc5c9d5215ebde0644a5cf90",
       "min": {
         "X": -10,
         "Y": 0,
@@ -128,7 +231,7 @@
       "path": "current/cone.step",
       "fixture": "cone",
       "format": "step",
-      "sha256": "325f18f9e169fd17172030e9f1a02af574b56cd34925e69f0409963cb4305593",
+      "sha256": "1cfc0add50716e28a2ca30710f496b0604f319e2dfe2ee48454c9d1e3fedf9e3",
       "min": {
         "X": -10,
         "Y": 0,
@@ -213,7 +316,7 @@
       "path": "current/sheet-open.dcs",
       "fixture": "sheet-open",
       "format": "dcs",
-      "sha256": "8286a634fbe17e1b4f833620dc2512957081947668ffecd0da63b6d534b1d96e",
+      "sha256": "136c2cce608f9e563a555250ab1428587306426a5c77da3c6d3ac10db289638c",
       "min": {
         "X": 0,
         "Y": 0,

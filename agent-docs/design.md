@@ -21,7 +21,7 @@ Navigation only. Sections below own the rules.
 
 The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 
-- Input: files of one or more concatenated `DCS1`, `DCS2` or `DCS3` frames, where a frame holds one body, or one STEP
+- Input: files of one or more concatenated `DCS1`, `DCS2`, `DCS3` or `DCS4` frames, where a frame holds one body, or one STEP
   file that decad wrote, which holds one body or a single-level assembly of named, placed and coloured parts, each
   shown as a body. `load.DefaultLimits()` caps a file at 128 MiB, the decoded payload at
   256 MiB, a file at 64 bodies and a body at 2 million triangles.
@@ -106,7 +106,7 @@ A failed load leaves the previous meshes and camera in place.
   else `ErrLimit`. It applies to wire frames only. `STEPChord` is the chord for STEP input, single body or assembly,
   passed as `decad.WithChordTolerance`; zero keeps decad's 0.01 mm and any other value has the same range and error.
 - `Body{Mesh *decad.MeshBody, Sheet bool, Magic string, ChordMM float64, SenderBound, Name string, Color *color.RGBA}`. `SenderBound` records the
-  bound a `DCS2` or `DCS3` sender claims, and is never presented as proven.
+  bound a `DCS2`, `DCS3` or `DCS4` sender claims, and is never presented as proven.
 - Errors: `ErrMalformed` for framing faults, `ErrLimit` for limits L1 enforces, decad's sentinels unchanged, and the
   context error.
 
@@ -392,7 +392,7 @@ A failed load leaves the previous meshes and camera in place.
 - The committed corpus holds one `.dcs` and one `.step` file per fixture under `current/`, and `assembly.step`, a
   four-occurrence assembly written by `export.STEPItems` (`fixture.AssemblySTEP`, with the expected names, colours,
   placements and bounds in `fixture.AssemblyItems`). L1 decodes both formats.
-- `sheet-open` is the catalogue's sheet body. It writes `DCS3`. `cone` writes `DCS2`.
+- `sheet-open` is the catalogue's sheet body. It writes `DCS4`; the corpus keeps a `DCS3` sheet under `compat/`. `cone` writes `DCS2`.
 - The demo and the browser tests read the committed `.dcs` files from disk. Neither imports `internal/fixture`.
 
 ## Browser build
