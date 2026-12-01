@@ -94,17 +94,17 @@ A failed load leaves the previous meshes and camera in place.
 
 - `Decode(ctx, io.Reader, Limits) ([]Body, error)`. Input that starts with `ISO-10303-21;` after white space goes to
   `decad.ReadSTEPAssembly` with the triangle and byte limits. Each body has `Magic` `"STEP"`, `ChordMM`
-  `load.STEPChordMM` (0.01 mm, fixed by decad), no sender bound, and `Sheet` set when its mesh has boundary edges.
+  `Limits.STEPChord` (decad's 0.01 mm, `load.STEPChordMM`, when that is zero), no sender bound, and `Sheet` set when its mesh has boundary edges.
   A file without assembly structure is one body, with the mesh `decad.ReadSTEP` gives and no name or colour. An
   assembly is one body per occurrence: `Name` is the occurrence's name, `Color` is its part's colour (nil when the file
   states none), and the mesh is the part's mesh moved by the occurrence's placement into a new `decad.MeshBody`, so
   occurrences of one part each own a copy. More occurrences than `MaxBodies`, or placed meshes that add up to more
   than `MaxDecodedBytes` (24 bytes per vertex and per triangle), are `ErrLimit`; `MaxTriangles` is decad's one budget
   across the parts.
-- `Limits{MaxInputBytes, MaxDecodedBytes, MaxTriangles, MaxBodies, ChordMM}` is a value the caller passes.
+- `Limits{MaxInputBytes, MaxDecodedBytes, MaxTriangles, MaxBodies, ChordMM, STEPChord}` is a value the caller passes.
   `DefaultLimits()` returns the viewer's values. `ChordMM` must lie in `[MinChordMM, MaxChordMM]` (0.0005 to 10 mm),
-  else `ErrLimit`. It applies to wire frames only: decad has no chord option for `ReadSTEP`, so a STEP body always
-  reports `STEPChordMM`.
+  else `ErrLimit`. It applies to wire frames only. `STEPChord` is the chord for STEP input, single body or assembly,
+  passed as `decad.WithChordTolerance`; zero keeps decad's 0.01 mm and any other value has the same range and error.
 - `Body{Mesh *decad.MeshBody, Sheet bool, Magic string, ChordMM float64, SenderBound, Name string, Color *color.RGBA}`. `SenderBound` records the
   bound a `DCS2` or `DCS3` sender claims, and is never presented as proven.
 - Errors: `ErrMalformed` for framing faults, `ErrLimit` for limits L1 enforces, decad's sentinels unchanged, and the
@@ -366,7 +366,7 @@ A failed load leaves the previous meshes and camera in place.
 ### `cmd/decad-viewer`
 
 - Registers `globalThis.decadViewer.load(Uint8Array, name?, add?, chordMM?)` (frames or STEP; `add` appends instead of
-  replacing; `chordMM` sets the wire tessellation chord and is ignored for STEP), a promise for `{bodies}` that rejects with
+  replacing; `chordMM` sets the wire tessellation chord and the STEP chord), a promise for `{bodies}` that rejects with
   the error text, `decadViewer.run(name, arg)` returning `{result}` or `{error}`, and `decadViewer.state()` returning
   the session state as JSON text.
 - A failed load leaves the previous meshes and camera in place.
@@ -440,8 +440,8 @@ Layouts. The page has three, named in `data-layout` on `<html>`, which the page 
   opens its page. The sheet's height is `--sheet-h`, and the canvas ends where the sheet starts, so the model stays
   in view. The panel re-reads `state()` on `onchange` and updates rows in place, so a colour picker or a slider in
   use is not rebuilt.
-- The Open options group holds the chord field in mm. It is read when a file opens, applies to `.dcs` files and is
-  empty for the default 0.1 mm. A value outside the limits is an error in the status line.
+- The Open options group holds the chord field in mm. It is read when a file opens, applies to `.dcs` and STEP files and is
+  empty for the defaults, 0.1 mm for `.dcs` and 0.01 mm for STEP. A value outside the limits is an error in the status line.
 - With fewer than two bodies the Explode flyout says the view needs two or more bodies and its slider is disabled.
   In the exploded mode the canvas shows a banner with an exit button, and the controls the mode turns off are
   disabled.

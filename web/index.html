@@ -1160,7 +1160,7 @@
               <label for="chord" class="label">Chord mm</label>
               <input id="chord" class="push num" type="number" min="0.0005" max="10" step="any" placeholder="0.1" inputmode="decimal">
             </div>
-            <p class="note" id="chord-note">Applies to .dcs files opened next. STEP files use decad's fixed 0.01 mm chord.</p>
+            <p class="note" id="chord-note">Applies to files opened next. Empty keeps 0.1 mm for .dcs files and 0.01 mm for STEP files.</p>
           </div>
         </details>
 
@@ -1228,7 +1228,7 @@
           <li><svg class="i" aria-hidden="true"><use href="#i-target"/></svg><b>Selection</b><span><span class="where-compact">Tap</span><span class="where-wide">Click</span> a face, an edge or a body. The line under the view names it; <span class="where-compact">Scene, then Readings,</span><span class="where-wide">the panel</span> lists it with its readings.</span></li>
           <li><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg><b>Undo and redo</b><span>The arrows at the top right.</span></li>
           <li><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg><b>Screenshot, save view, load view</b><span><span class="where-compact">⋯ at the top right.</span><span class="where-wide">The icons at the top right.</span></span></li>
-          <li><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg><b>Background, theme, chord</b><span><span class="where-compact">Scene, then Settings for the background; ⋯ for the theme; Scene for the chord of .dcs files.</span><span class="where-wide">The panel for the background and the chord of .dcs files; the theme icon at the top right.</span></span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg><b>Background, theme, chord</b><span><span class="where-compact">Scene, then Settings for the background; ⋯ for the theme; Scene for the chord of the files you open next.</span><span class="where-wide">The panel for the background and the chord of the files you open next; the theme icon at the top right.</span></span></li>
           <li><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg><b>Keep model in view</b><span><span class="where-compact">⋯ at the top right.</span><span class="where-wide">The fit icon at the top right.</span> On, the view refits when the panel changes the canvas size, unless you moved the camera yourself.</span></li>
           <li><svg class="i" aria-hidden="true"><use href="#i-puck"/></svg><b>SpaceMouse</b><span><span class="where-compact">Scene, then Settings.</span><span class="where-wide">The panel.</span> It needs WebHID: Chrome or Edge on a desktop computer.</span></li>
         </ul>

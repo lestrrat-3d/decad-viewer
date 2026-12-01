@@ -443,8 +443,9 @@ func TestAppDownloads(t *testing.T) {
 
 // TestAppChord catches a chord field that never reaches the decoder: a smaller
 // chord on the same .dcs file gives more triangles and the body reports that
-// chord, a STEP file keeps decad's fixed 0.01 mm whatever the field says, and a
-// chord outside the limits is an error in the status line with the scene kept.
+// chord, a STEP file takes the field's chord too (and decad's 0.01 mm when the
+// field is empty), and a chord outside the limits is an error in the status
+// line with the scene kept.
 func TestAppChord(t *testing.T) {
 	a := openApp(t)
 	dir := t.TempDir()
@@ -469,7 +470,12 @@ func TestAppChord(t *testing.T) {
 	fine := a.state(t).Bodies[0]
 	require.Greater(t, fine.Tris, coarse.Tris)
 
-	open("2", step, 0.01)
+	open("2", step, 2)
+	stepCoarse := a.state(t).Bodies[0]
+	open("0.5", step, 0.5)
+	stepFine := a.state(t).Bodies[0]
+	require.Greater(t, stepFine.Tris, stepCoarse.Tris)
+	open("", step, 0.01)
 
 	a.eval(t, `document.getElementById("chord").value = "100"`, nil)
 	require.NoError(t, chromedp.Run(a.ctx, chromedp.SetUploadFiles("#file-open", []string{plate}, chromedp.ByID)))

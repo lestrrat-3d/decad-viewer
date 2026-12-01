@@ -51,7 +51,7 @@ help button) lists every tool and where it is on the screen in use.
 | Theme (auto, light, dark), help and shortcuts | top right icons | ⋯ menu |
 | Keep model in view (refit when the canvas changes size) | top right fit icon | ⋯ menu |
 | Background colour | panel: Appearance | Scene, Settings page |
-| Chord for `.dcs` files | panel: Open options | Scene |
+| Chord for `.dcs` and STEP files | panel: Open options | Scene |
 | SpaceMouse | panel: SpaceMouse | Scene, Settings page (says WebHID is unavailable) |
 
 Input
@@ -199,7 +199,7 @@ What to try on a SpaceMouse Pro Wireless (Windows, Chrome or Edge, viewer on `lo
   into faces and chains feature segments into edges, and face area and edge length come from the mesh.
 - Section readings describe the decoded mesh. Sheets and meshes that are not closed solids have none, and a plane
   through a vertex where loops touch reads area and perimeter but not the region count.
-- STEP files are read at a fixed 0.01 mm chord. A nested STEP assembly is refused.
+- A nested STEP assembly is refused.
 - The browser tests run only in headless Chrome on a software renderer (SwiftShader). The viewer has also been run
   in the owner's desktop browser, which is the only hardware-rendered run. The phone layouts are checked under headless
   Chrome's phone emulation with emulated touch, not on a phone.
