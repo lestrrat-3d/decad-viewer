@@ -631,3 +631,45 @@ func TestAppUndoRedo(t *testing.T) {
 	require.False(t, disabled("#btn-undo"))
 	require.True(t, disabled("#btn-redo"))
 }
+
+// TestAppDensity catches a density field that does not reach the readings or is
+// forgotten: 7.85 g/cm³ typed in the field gives the box a mass of 7.85 g
+// with decad's bound, the value is kept in local storage, and after a reload the
+// field and the program hold 7.85 again; a refused value (0) is not kept.
+func TestAppDensity(t *testing.T) {
+	a := openApp(t, "box")
+	require.Equal(t, "1", a.jsStringApp(t, `document.getElementById("density").value`))
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.SetValue("#pickmode", "body", chromedp.ByID)))
+	x, y := a.canvasCentre(t)
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.MouseClickXY(x, y)))
+	require.Contains(t, a.text(t, "#readouts"), "mass")
+
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.SetValue("#density", "7.85", chromedp.ByID)))
+	a.waitJS(t, `JSON.parse(decadViewer.state()).measure.density === 7.85`)
+	var mass float64
+	a.eval(t, `JSON.parse(decadViewer.state()).readouts[0].rows.find((r) => r.name === "mass").value`, &mass)
+	require.InDelta(t, 7.85, mass, 1e-9)
+	require.Equal(t, "7.85", a.jsStringApp(t, `localStorage.getItem("decad-viewer.density")`))
+
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.SetValue("#density", "0", chromedp.ByID)))
+	require.Equal(t, "7.85", a.jsStringApp(t, `localStorage.getItem("decad-viewer.density")`))
+
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.Reload()))
+	a.waitJS(t, `globalThis.decadViewerStarted === true`)
+	require.Equal(t, 7.85, a.stateNumApp(t, `JSON.parse(decadViewer.state()).measure.density`))
+	a.waitJS(t, `document.getElementById("density").value === "7.85"`)
+}
+
+func (a *appPage) jsStringApp(t *testing.T, expr string) string {
+	t.Helper()
+	var s string
+	a.eval(t, expr, &s)
+	return s
+}
+
+func (a *appPage) stateNumApp(t *testing.T, expr string) float64 {
+	t.Helper()
+	var v float64
+	a.eval(t, expr, &v)
+	return v
+}

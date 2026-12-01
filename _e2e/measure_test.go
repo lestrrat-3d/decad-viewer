@@ -103,6 +103,14 @@ func TestViewerSelectionReadouts(t *testing.T) {
 	require.InDelta(t, 1000, vol.Value, 1e-9)
 	require.Equal(t, "decad", vol.Source)
 	require.InDelta(t, 700, rowValue(t, rows, "area").Value, 1e-9)
+	// Mass, centre and inertia are decad's reading of the mesh: 1 g at 1 g/cm³,
+	// the centre (10, 5, 2.5) and V rho / 12000 (b² + c²) g·mm² about X.
+	mass := rowValue(t, rows, "mass")
+	require.Equal(t, "decad", mass.Source)
+	require.InDelta(t, 1, mass.Value, 1e-9)
+	require.InDelta(t, 2.5, rowValue(t, rows, "centre z").Value, 1e-9)
+	require.InDelta(t, 1000.0/1000/12*(10*10+5*5), rowValue(t, rows, "inertia xx").Value, 1e-9)
+	require.Equal(t, "decad", rowValue(t, rows, "inertia xx").Source)
 	v.requireNoPanics(t)
 }
 
