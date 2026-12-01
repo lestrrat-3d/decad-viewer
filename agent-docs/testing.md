@@ -99,7 +99,8 @@ The viewer loads binary frames and decad-written STEP files (see `agent-docs/des
 
 Lands in the same PR as `internal/load`. Inputs come from `internal/fixture` (live) and the corpus (committed).
 The Input column says which reader a row exercises. Wire input (`.dcs`) is tessellated at a tolerance L1 chooses.
-STEP input goes through `decad.ReadSTEP`, which samples curves at its own fixed 0.01 mm chord.
+STEP input goes through `decad.ReadSTEPAssembly`, which samples curves at its own fixed 0.01 mm chord. A file
+without assembly structure reads as `decad.ReadSTEP` reads it.
 
 | Test class | Input | Oracle | Catches |
 |---|---|---|---|
@@ -115,7 +116,10 @@ STEP input goes through `decad.ReadSTEP`, which samples curves at its own fixed 
 | Sheet frame (`sheet-open`) | wire | `IsSheet` true; triangle multiset equals source `Body.Tessellate(ctx, verificationTol, decad.WithVerification(decad.VerifyBoundary))`; `Report.BoundaryEdges` equal | winding flipped; sheet treated as solid |
 | Sheet STEP (`sheet-open`) | STEP | `Report.BoundaryEdges` > 0; mesh not closed; `MeshBody.Area` within source `Body.Area` ± its bound ± 0.01 mm × boundary length | open shells refused or closed |
 | Multi-frame file | wire | 3 concatenated frames → 3 bodies in order; truncated 3rd frame → `load.ErrMalformed`, no bodies | frames after the first ignored; partial scene on error |
-| STEP assembly (`export.STEPItems` output) | STEP | `decad.ErrUnsupported` | silent empty scene |
+| STEP assembly: placements (`assembly.step`) | STEP | four bodies in file order named `base-plate`, `block-left`, `block-right`, `cone-standing`; each body's bounds equal the hand-computed box of its part under its placement (exact for planar parts; the cone inside by up to `fixture.STEPToleranceMM`, outside by rounding); every placed mesh is closed, and the cone's volume equals the unplaced cone's | placement dropped, applied twice or to the wrong part; reflection or scale |
+| STEP assembly: colours and sharing | STEP | plate `200,60,60`, both blocks `60,160,80`, cone nil; the blocks are distinct meshes of equal size at different places | colour lost or misassigned; occurrences sharing one placed mesh |
+| STEP assembly: plain file | STEP | one body, no name, no colour, vertices and triangles identical to `decad.ReadSTEP` | the assembly reader changing single-body files |
+| STEP assembly: limits | STEP | `MaxBodies` 3 → `ErrLimit`; `MaxDecodedBytes` 4096 → `ErrLimit`; `MaxTriangles` 8 → `decad.ErrMeshTooLarge`; no bodies each time | limits skipped for assemblies |
 | Corpus decode | both | every corpus file decodes; decoded mesh bounds may sit inside the manifest (source) bounds by up to `fixture.STEPToleranceMM` (0.1 mm, the STEP writer tolerance for faceted bodies) and never outside them by more than the reader chord plus rounding; `IsSheet` matches manifest | decad bump breaking files written by older decad |
 | Chord limits | wire, STEP | `MinChordMM` and `MaxChordMM` decode at exactly that chord; below, above, NaN and Inf are `load.ErrLimit`; a STEP body reports `STEPChordMM` and the same triangle count at either end | silent clamping; a chord claimed for STEP |
 | Cancellation | both | already-cancelled context derived from `t.Context()` → context error, decad never called | work continuing after the user cancels |
@@ -374,6 +378,7 @@ frame, so the phone helpers let running animations finish before they measure.
 | Phone menu | the More menu's Open, Add files and Load view open their inputs, Screenshot and Save view give PNG and JSON blobs, the theme button cycles and stores the choice, Help lists the tools and closes | page actions out of reach |
 | Phone SpaceMouse without WebHID | with `navigator.hid` undefined the Settings page's block says WebHID is unavailable and that phones never have it, Connect is disabled, settings and log are hidden | a SpaceMouse block that looks broken on a phone |
 | Phone gestures | with the sheet open and the exploded banner shown, the canvas keeps over 200 px, its centre is the canvas, and a two-finger pinch zooms; the canvas has `touch-action: none` and html and body `overscroll-behavior: none` | page chrome taking the viewer's gestures |
+| Phone assembly sample | the Load sample list shows the assembly; a tap opens four bodies named as in the file with the file's colours; the Scene panel lists the four names; a 180-character name stays inside the 390 px row and is cut with an ellipsis; Explode is live | assembly unreadable on a phone; long names pushing the row off screen |
 | Phone samples | with nothing loaded and two scenes listed, Load sample shows both with their body counts; a tap on the four-body scene opens the four bodies in order, hides the empty state and leaves the Explode slider live with no one-body note; in landscape the last of four scenes opens with the empty state, not the clipping stage, scrolled; with none listed the button is hidden | sample scenes out of reach; a demo with nothing to explode |
 | Phone keep in view | on, opening the sheet changes the saved camera; the More menu's switch turns it off and stores `off`; then opening the sheet leaves the camera unchanged | a refit that cannot be turned off, or a setting not kept |
 | Phone rotation | portrait to landscape and back: the dock sits on the bottom edge, then a rail on the right edge with the drawer ending at the rail and the canvas at the drawer, then the dock again; landscape targets pass the size check | a layout that breaks when the phone turns |
@@ -428,7 +433,8 @@ decoding after a bump.
 Layout, under `internal/fixture/testdata/corpus/`, embedded as `fixture.Corpus()`:
 
 - `current/<name>.<step|dcs>`: written by the pinned decad. Every fixture has both. `.dcs` is `bodywire.Write` output
-  at `fixture.WireVerificationMM`.
+  at `fixture.WireVerificationMM`. `current/assembly.step` is the one assembly file (manifest `assembly: true`),
+  written by `export.STEPItems`; it has no `.dcs`, and its bounds are the hand-computed union of the placed parts.
 - `compat/<decad-version>/<name>.<ext>`: at most one file per (fixture, format), the oldest producer's. Never
   regenerated.
 - `MANIFEST.json`: decad version, Go version, `GOARCH`, `GOAMD64`, and per file: path, fixture, format, sha256,

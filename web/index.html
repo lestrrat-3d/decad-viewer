@@ -519,7 +519,7 @@
   .row.wrap { flex-wrap: wrap; }
   .empty { color: var(--text-3); padding: var(--sp-1) var(--sp-1); font-size: var(--fs-2); }
   .note { color: var(--text-3); font-size: var(--fs-2); margin: 0; }
-  #bodies { display: grid; gap: var(--sp-1); }
+  #bodies { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
   #bodies .row.item { gap: var(--sp-1); }
   #bodies .name { font-weight: 500; }
   #bodies .meta { display: block; color: var(--text-3); font-size: var(--fs-1); font-weight: 400; }
@@ -1598,7 +1598,7 @@ function renderBodies(bodies) {
     row.querySelector(".name").firstChild.textContent = b.name;
     row.querySelector(".meta").textContent = b.format + " · " + b.triangles.toLocaleString("en") + " triangles" +
       (b.sheet ? " · sheet" : "");
-    row.querySelector(".name").title = b.format + ", " + b.triangles + " triangles, chord " + fmt(b.chordMM) +
+    row.querySelector(".name").title = b.name + ": " + b.format + ", " + b.triangles + " triangles, chord " + fmt(b.chordMM) +
       " mm" + (b.sheet ? ", sheet" : "");
     row.querySelector("input[type=checkbox]").checked = b.visible;
     row.classList.toggle("off", !b.visible);

@@ -22,6 +22,24 @@
       "sheet": false
     },
     {
+      "path": "current/assembly.step",
+      "fixture": "assembly",
+      "format": "step",
+      "sha256": "cda97c5905b7b540621bc56c36922dd494c53f48864e6ca9fbc215421171b103",
+      "min": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "max": {
+        "X": 70,
+        "Y": 30,
+        "Z": 15
+      },
+      "sheet": false,
+      "assembly": true
+    },
+    {
       "path": "current/box.dcs",
       "fixture": "box",
       "format": "dcs",

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,6 +78,12 @@ func openAppWith(t *testing.T, before []chromedp.Action, samples []sampleScene, 
 		e := sampleEntry{Title: sm.Title, Bodies: []entry{}}
 		for j, name := range sm.Bodies {
 			url := fmt.Sprintf("samples/%d/%d", i, j)
+			// A name with ".step" is a STEP corpus file; any other is a .dcs frame.
+			if stem, ok := strings.CutSuffix(name, ".step"); ok {
+				e.Bodies = append(e.Bodies, entry{Name: name, URL: url})
+				files["/"+url] = corpusFile(t, stem, "step")
+				continue
+			}
 			e.Bodies = append(e.Bodies, entry{Name: name + ".dcs", URL: url})
 			files["/"+url] = corpus(t, name)
 		}

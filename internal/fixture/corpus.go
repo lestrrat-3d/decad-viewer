@@ -58,6 +58,9 @@ type ManifestFile struct {
 	Max r3.Vec `json:"max"`
 	// Sheet reports whether the source body is a sheet.
 	Sheet bool `json:"sheet"`
+	// Assembly reports a STEP assembly written by export.STEPItems. Min and Max
+	// are the union of the placed parts' bounds, and decad.ReadSTEP refuses it.
+	Assembly bool `json:"assembly,omitempty"`
 }
 
 // ReadManifest decodes MANIFEST.json from the root of a corpus.

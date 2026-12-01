@@ -569,6 +569,57 @@ func TestPhoneSamples(t *testing.T) {
 	require.False(t, none.jsBool(t, shownJS("#btn-samples")))
 }
 
+// TestPhoneAssemblySample catches an assembly sample a phone cannot open or
+// read: the Load sample list shows the STEP assembly with its four parts, a tap
+// opens it, the Scene panel lists each part by its own name with the colour the
+// file states, every row fits the 390 px viewport even for a very long name,
+// and the Explode slider is live without the one-body note.
+func TestPhoneAssemblySample(t *testing.T) {
+	a := openPhoneSamples(t, phoneW, phoneH, nil, []sampleScene{
+		{Title: "Assembly", Bodies: []string{"assembly.step"}},
+	})
+	a.waitJS(t, shownJS("#btn-samples"))
+	a.tap(t, "#btn-samples")
+	a.waitJS(t, shownJS("#sample-list"))
+	a.tap(t, "#sample-list button")
+	a.waitJS(t, `JSON.parse(decadViewer.state()).bodies.length === 4`)
+	st := a.state(t)
+	names := []string{"base-plate", "block-left", "block-right", "cone-standing"}
+	for i, name := range names {
+		require.Equal(t, name, st.Bodies[i].Name)
+	}
+	require.Equal(t, "#c83c3c", st.Bodies[0].Color)
+	require.Equal(t, "#3ca050", st.Bodies[1].Color)
+	require.Equal(t, "#3ca050", st.Bodies[2].Color)
+
+	a.tap(t, "#dock-panel")
+	a.waitJS(t, `!document.body.classList.contains("panel-closed")`)
+	a.tap(t, `.tabs [data-page="scene"]`)
+	a.waitJS(t, `document.querySelectorAll("#bodies .row.item").length === 4`)
+	rows := a.text(t, "#bodies")
+	for _, name := range names {
+		require.Contains(t, rows, name)
+	}
+
+	// A long part name is cut with an ellipsis inside the row.
+	a.eval(t, `document.querySelector("#bodies .row.item .name").firstChild.textContent = "`+strings.Repeat("long-part-name-", 12)+`"`, nil)
+	var fit struct {
+		Right, Vw       float64
+		Clipped, Cutter bool
+	}
+	a.eval(t, `(() => { const row = document.querySelector("#bodies .row.item"); const n = row.querySelector(".name");
+		return {Right: row.getBoundingClientRect().right, Vw: innerWidth,
+			Clipped: n.scrollWidth > n.clientWidth, Cutter: getComputedStyle(n).textOverflow === "ellipsis"}; })()`, &fit)
+	require.LessOrEqual(t, fit.Right, fit.Vw)
+	require.True(t, fit.Clipped)
+	require.True(t, fit.Cutter)
+
+	a.tap(t, "#sheet-close")
+	a.tap(t, "#btn-explode")
+	require.False(t, a.jsBool(t, `document.getElementById("explode-factor").disabled`))
+	require.False(t, a.jsBool(t, shownJS("#explode-note")))
+}
+
 // TestPhoneAutoFit catches a keep-in-view setting that does nothing or is not
 // kept: on, opening the sheet refits the camera to the smaller canvas; the
 // More menu's switch turns it off, stores "off" in local storage, and then

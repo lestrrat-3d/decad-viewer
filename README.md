@@ -57,7 +57,9 @@ help button) lists every tool and where it is on the screen in use.
 Input
 
 - Binary frames written by decad's `bodywire.Write` (`.dcs`, one or more bodies per file) and STEP files written by
-  decad's `export.STEP` (`.stp` or `.step`, one body per file). A STEP assembly is refused.
+  decad's `export.STEP` (`.stp` or `.step`, one body per file) or `export.STEPItems` (a single-level assembly). Each
+  part of an assembly is one body with its own name, placement and colour, so the Scene panel lists the parts and
+  Explode has parts to move apart. Nested assemblies are refused.
 - Open replaces the scene, Add appends. Drag files onto the page to open them, hold Shift to add. Several bodies can be
   open together. A file over 128 MiB, a file with more than 64 bodies, a body over 2 million triangles, or frames
   that decompress to more than 256 MiB in total are refused, and the scene stays as it was.
@@ -197,7 +199,7 @@ What to try on a SpaceMouse Pro Wireless (Windows, Chrome or Edge, viewer on `lo
   into faces and chains feature segments into edges, and face area and edge length come from the mesh.
 - Section readings describe the decoded mesh. Sheets and meshes that are not closed solids have none, and a plane
   through a vertex where loops touch reads area and perimeter but not the region count.
-- STEP files are read at a fixed 0.01 mm chord. There is no assembly reader: a STEP assembly is refused.
+- STEP files are read at a fixed 0.01 mm chord. A nested STEP assembly is refused.
 - The browser tests run only in headless Chrome on a software renderer (SwiftShader). The viewer has also been run
   in the owner's desktop browser, which is the only hardware-rendered run. The phone layouts are checked under headless
   Chrome's phone emulation with emulated touch, not on a phone.
