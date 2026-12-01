@@ -254,9 +254,9 @@ func TestChordRangeEdges(t *testing.T) {
 	}
 }
 
-// TestSTEPIgnoresChord catches a chord that is claimed for STEP input: decad
-// samples STEP curves at its own fixed chord, so the body reports STEPChordMM
-// and the same triangles whatever Limits.ChordMM says.
+// TestSTEPIgnoresChord catches the wire chord leaking into STEP input: with
+// Limits.STEPChord zero the body reports STEPChordMM and has the same triangles
+// whatever Limits.ChordMM says.
 func TestSTEPIgnoresChord(t *testing.T) {
 	data := fixture.STEP(t, "plate-hole")
 	a := decodeOne(t, data, testLimits(load.MinChordMM))

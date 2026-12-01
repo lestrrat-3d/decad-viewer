@@ -99,7 +99,7 @@ The viewer loads binary frames and decad-written STEP files (see `agent-docs/des
 
 Lands in the same PR as `internal/load`. Inputs come from `internal/fixture` (live) and the corpus (committed).
 The Input column says which reader a row exercises. Wire input (`.dcs`) is tessellated at a tolerance L1 chooses.
-STEP input goes through `decad.ReadSTEPAssembly`, which samples curves at its own fixed 0.01 mm chord. A file
+STEP input goes through `decad.ReadSTEPAssembly`, which cuts circular edges at `Limits.STEPChord`, or at decad's 0.01 mm when that is zero. A file
 without assembly structure reads as `decad.ReadSTEP` reads it.
 
 | Test class | Input | Oracle | Catches |
@@ -121,7 +121,8 @@ without assembly structure reads as `decad.ReadSTEP` reads it.
 | STEP assembly: plain file | STEP | one body, no name, no colour, vertices and triangles identical to `decad.ReadSTEP` | the assembly reader changing single-body files |
 | STEP assembly: limits | STEP | `MaxBodies` 3 → `ErrLimit`; `MaxDecodedBytes` 4096 → `ErrLimit`; `MaxTriangles` 8 → `decad.ErrMeshTooLarge`; no bodies each time | limits skipped for assemblies |
 | Corpus decode | both | every corpus file decodes; decoded mesh bounds may sit inside the manifest (source) bounds by up to `fixture.STEPToleranceMM` (0.1 mm, the STEP writer tolerance for faceted bodies) and never outside them by more than the reader chord plus rounding; `IsSheet` matches manifest | decad bump breaking files written by older decad |
-| Chord limits | wire, STEP | `MinChordMM` and `MaxChordMM` decode at exactly that chord; below, above, NaN and Inf are `load.ErrLimit`; a STEP body reports `STEPChordMM` and the same triangle count at either end | silent clamping; a chord claimed for STEP |
+| Chord limits | wire, STEP | `MinChordMM` and `MaxChordMM` decode at exactly that chord; below, above, NaN and Inf are `load.ErrLimit`, for `ChordMM` and for a non-zero `STEPChord` (negative too); `STEPChord` zero reports `STEPChordMM`, and `ChordMM` never changes a STEP body | silent clamping; the wire chord leaking into STEP |
+| STEP chord | STEP | `plate-hole` at chords 10, 2, 0.5, 0.05, 0.01 and 0.0005 has `4n+16` triangles, n = max(ceil(2 pi / (2 acos(1 - chord/5))), 3), and reports that chord; the assembly's plate has the same count; volume within both bounds and area × chord | chord not reaching decad's STEP reader; assembly parts read at another chord |
 | Cancellation | both | already-cancelled context derived from `t.Context()` → context error, decad never called | work continuing after the user cancels |
 | Hostile regression set | both | see "Hostile input and fuzzing" | panics, unbounded allocation |
 
@@ -364,7 +365,7 @@ frame, so the phone helpers let running animations finish before they measure.
 | Exploded mode cue | the slider shows the banner and disables the section and distance controls; the exit button leaves the mode, hides the banner, enables them and keeps the section on | no cue; live controls in the mode |
 | Explode | the slider and the axis menu set the factor and direction in the state, and the label follows | explode controls dead |
 | Open and drop | the Open input replaces, the Add input appends a STEP file, a drop replaces, a Shift drop appends; a junk file is an error in the status line and the scene stays | file paths not loading |
-| Chord field | the field at 2 then 0.5 mm on one `.dcs` gives bodies reporting those chords and more triangles at 0.5; a STEP file reports 0.01 whatever the field says; 100 is an error in the status line and the scene stays | chord never reaching the decoder; STEP shown at a chord it was not read at |
+| Chord field | the field at 2 then 0.5 mm on one `.dcs` gives bodies reporting those chords and more triangles at 0.5; a STEP file reports the field's chord with more triangles at 0.5 than at 2, and 0.01 with the field empty; 100 is an error in the status line and the scene stays | chord never reaching the decoder; STEP read at a chord other than the one shown |
 | Chrome | the empty-state card shows only with no bodies; fit-selection and clear-selection are disabled until a click selects; the panel toggle flips `aria-expanded` and hides the panel | page chrome out of step with the scene |
 | Hover and help | the cursor over the box centre fills the status bar with a point inside the box bounds and the face name, and leaving empties it; `?` and the toolbar button open the shortcut list, Escape closes it and keeps the selection, `?` in a text field does nothing | readout not reaching the page; help swallowing or leaking keys |
 | Undo and redo | a display change enables Undo; the button and Ctrl-Z revert it, the Redo button and Ctrl-Shift-Z reapply it; a view command changes neither button | history not reaching the page |

@@ -23,6 +23,7 @@ func fuzzLimits() load.Limits {
 		MaxTriangles:    20_000,
 		MaxBodies:       4,
 		ChordMM:         chordMM,
+		STEPChord:       chordMM,
 	}
 }
 

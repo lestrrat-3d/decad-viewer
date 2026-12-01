@@ -27,11 +27,11 @@ var ErrMalformed = errors.New("load: malformed input")
 // ErrLimit marks a limit in [Limits] that the input exceeds.
 var ErrLimit = errors.New("load: limit exceeded")
 
-// STEPChordMM is the chord tolerance in mm decad.ReadSTEP samples curves at. It
-// is fixed by decad and is not a Limits field.
+// STEPChordMM is the chord tolerance in mm decad reads STEP curves at when
+// Limits.STEPChord is zero.
 const STEPChordMM = 0.01
 
-// MinChordMM and MaxChordMM bound Limits.ChordMM. A chord under MinChordMM
+// MinChordMM and MaxChordMM bound Limits.ChordMM and Limits.STEPChord. A chord under MinChordMM
 // would only hit the triangle limit, and one over MaxChordMM is not a surface.
 const (
 	MinChordMM = 0.0005
@@ -52,9 +52,12 @@ type Limits struct {
 	MaxBodies int
 	// ChordMM is the chord tolerance in mm that curved faces are tessellated
 	// at. A faceted frame whose sender claims a larger bound is tessellated at
-	// that bound instead. It does not apply to STEP input, which decad samples at
-	// STEPChordMM.
+	// that bound instead. It does not apply to STEP input; see STEPChord.
 	ChordMM float64
+	// STEPChord is the chord tolerance in mm decad cuts the circular edges of a
+	// STEP file at, for a single body and for every part of an assembly. Zero
+	// means STEPChordMM; any other value must lie in [MinChordMM, MaxChordMM].
+	STEPChord float64
 }
 
 // DefaultLimits returns the limits the viewer uses.
@@ -65,12 +68,14 @@ func DefaultLimits() Limits {
 		MaxTriangles:    2_000_000,
 		MaxBodies:       64,
 		ChordMM:         0.1,
+		STEPChord:       0,
 	}
 }
 
 func (l Limits) validate() error {
 	if l.MaxInputBytes <= 0 || l.MaxDecodedBytes <= 0 || l.MaxTriangles <= 0 || l.MaxBodies <= 0 ||
-		!(l.ChordMM >= MinChordMM && l.ChordMM <= MaxChordMM) {
+		!(l.ChordMM >= MinChordMM && l.ChordMM <= MaxChordMM) ||
+		(l.STEPChord != 0 && !(l.STEPChord >= MinChordMM && l.STEPChord <= MaxChordMM)) {
 		return fmt.Errorf("%w: every limit must be positive and the chord between %g and %g mm",
 			ErrLimit, MinChordMM, MaxChordMM)
 	}
@@ -96,8 +101,8 @@ type Body struct {
 	Sheet bool
 	// Magic is the frame magic: "DCS1", "DCS2" or "DCS3", or "STEP" for a STEP file.
 	Magic string
-	// ChordMM is the chord tolerance the body was tessellated at: STEPChordMM
-	// for STEP input.
+	// ChordMM is the chord tolerance the body was tessellated at: for STEP input
+	// Limits.STEPChord, or STEPChordMM when that is zero.
 	ChordMM float64
 	// SenderBound is the sender's claimed boundary bound.
 	SenderBound SenderBound
@@ -172,15 +177,23 @@ func isSTEP(data []byte) bool {
 	return bytes.HasPrefix(bytes.TrimLeft(data, " \t\r\n"), []byte(stepHeader))
 }
 
-// decodeSTEP hands a STEP file to decad's assembly reader. A file without
+// decodeSTEP hands a STEP file to decad's assembly reader, at the chord
+// lim.STEPChord or decad's default. A file without
 // assembly structure is one body, exactly as decad.ReadSTEP reads it. An
 // assembly gives one body per occurrence, named, coloured and placed as the
 // file states; occurrences of one part each get their own placed copy of its
 // mesh. decad refuses a mesh over the triangle limit before it allocates the
 // triangles, and a structure or surface it cannot read is decad.ErrUnsupported.
 func decodeSTEP(ctx context.Context, data []byte, lim Limits) ([]Body, error) {
-	asm, err := decad.ReadSTEPAssembly(ctx, bytes.NewReader(data),
-		decad.WithMaxMeshTriangles(lim.MaxTriangles), decad.WithMaxMeshBytes(lim.MaxInputBytes))
+	chord := STEPChordMM
+	opts := []decad.MeshImportOption{
+		decad.WithMaxMeshTriangles(lim.MaxTriangles), decad.WithMaxMeshBytes(lim.MaxInputBytes),
+	}
+	if lim.STEPChord != 0 {
+		chord = lim.STEPChord
+		opts = append(opts, decad.WithChordTolerance(units.Millimeters(chord)))
+	}
+	asm, err := decad.ReadSTEPAssembly(ctx, bytes.NewReader(data), opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +218,7 @@ func decodeSTEP(ctx context.Context, data []byte, lim Limits) ([]Body, error) {
 			return nil, fmt.Errorf("%w: decoded meshes are larger than %d bytes", ErrLimit, lim.MaxDecodedBytes)
 		}
 		b := Body{
-			Mesh: mesh, Sheet: rep.BoundaryEdges > 0, Magic: "STEP", ChordMM: STEPChordMM,
+			Mesh: mesh, Sheet: rep.BoundaryEdges > 0, Magic: "STEP", ChordMM: chord,
 			SenderBound: SenderBound{Present: false, MM: 0}, Name: "", Color: nil,
 		}
 		if isAssembly {

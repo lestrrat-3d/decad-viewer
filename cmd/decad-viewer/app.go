@@ -156,12 +156,13 @@ func (a *app) schedule() {
 // loadBytes decodes data and, only if every step succeeds, replaces the shown
 // scene, or appends to it when add is set. A failure leaves the previous scene
 // and camera untouched. name labels the bodies. chordMM is the tessellation chord
-// for wire frames; zero keeps the default. STEP input ignores it.
+// for wire frames and the chord STEP edges are cut at; zero keeps the defaults
+// (0.1 mm for frames, decad's 0.01 mm for STEP).
 func (a *app) loadBytes(data []byte, name string, add bool, chordMM float64) (int, error) {
 	ctx := context.Background()
 	lim := load.DefaultLimits()
 	if chordMM != 0 {
-		lim.ChordMM = chordMM
+		lim.ChordMM, lim.STEPChord = chordMM, chordMM
 	}
 	bodies, err := load.Decode(ctx, bytes.NewReader(data), lim)
 	if err != nil {
