@@ -19,11 +19,22 @@ import (
 // fineChord is the chord curved fixtures are tessellated at: a power of two.
 const fineChord = 0x1p-4
 
+// massChord is the chord the rotated cylinder is tessellated at for its mass
+// properties. decad cannot prove the inertia tensor of that mesh positive at
+// chords from about 0.06 mm up, so the mass tests read it finer.
+const massChord = 0x1p-5
+
 // decoded returns the fixture's mesh body and its prepared mesh at fineChord.
 func decoded(t testing.TB, name string) (*decad.MeshBody, *meshprep.Mesh) {
 	t.Helper()
+	return decodedAt(t, name, fineChord)
+}
+
+// decodedAt is decoded at the given chord.
+func decodedAt(t testing.TB, name string, chord float64) (*decad.MeshBody, *meshprep.Mesh) {
+	t.Helper()
 	lim := load.DefaultLimits()
-	lim.ChordMM = fineChord
+	lim.ChordMM = chord
 	bodies, err := load.Decode(t.Context(), bytes.NewReader(fixture.Wire(t, name)), lim)
 	require.NoError(t, err)
 	m, err := meshprep.Prepare(t.Context(), bodies[0].Mesh, meshprep.DefaultOptions())
@@ -82,22 +93,27 @@ func TestBoxProperties(t *testing.T) {
 	require.True(t, b.HasVolume)
 	require.InDelta(t, 1000, b.Volume.Value, slack(b.Volume.Bound+vtest.Bound(1000, 8)))
 
-	require.True(t, b.HasMass)
-	tol := vtest.Bound(100, 64)
-	require.InDelta(t, 10, b.Centroid.X, slack(tol))
-	require.InDelta(t, 5, b.Centroid.Y, slack(tol))
-	require.InDelta(t, 2.5, b.Centroid.Z, slack(tol))
-	const v = 1000.0
-	itol := vtest.Bound(v*500, 64)
-	require.InDelta(t, v/12*(10*10+5*5), b.Inertia.XX, slack(itol))
-	require.InDelta(t, v/12*(20*20+5*5), b.Inertia.YY, slack(itol))
-	require.InDelta(t, v/12*(20*20+10*10), b.Inertia.ZZ, slack(itol))
-	require.InDelta(t, 0, b.Inertia.XY, slack(itol))
-	require.InDelta(t, 0, b.Inertia.XZ, slack(itol))
-	require.InDelta(t, 0, b.Inertia.YZ, slack(itol))
-
 	require.InDelta(t, 1.0, measure.MassGrams(1000, 1), vtest.Bound(1, 4))
 	require.InDelta(t, 7.85, measure.MassGrams(1000, 7.85), vtest.Bound(8, 4))
+
+	// Mass at 1 and 7.85 g/cm³ from decad: rho V, centre at the middle, V/12 (b² + c²).
+	for _, rho := range []float64{1, 7.85} {
+		m, err := measure.MassProperties(t.Context(), mesh, rho)
+		require.NoError(t, err)
+		require.InDelta(t, rho*1000/1000, m.Mass.Value, slack(vtest.Bound(rho*8, 8), m.Mass.Bound))
+		require.InDelta(t, 10, m.Center[0].Value, slack(vtest.Bound(100, 64), m.Center[0].Bound))
+		require.InDelta(t, 5, m.Center[1].Value, slack(vtest.Bound(100, 64), m.Center[1].Bound))
+		require.InDelta(t, 2.5, m.Center[2].Value, slack(vtest.Bound(100, 64), m.Center[2].Bound))
+		// V rho / 1000 g/mm³ times (b² + c²) / 12 mm².
+		k := 1000 * rho / 1000 / 12
+		itol := vtest.Bound(k*500, 64)
+		require.InDelta(t, k*(10*10+5*5), m.Inertia.XX.Value, slack(itol, m.Inertia.XX.Bound))
+		require.InDelta(t, k*(20*20+5*5), m.Inertia.YY.Value, slack(itol, m.Inertia.YY.Bound))
+		require.InDelta(t, k*(20*20+10*10), m.Inertia.ZZ.Value, slack(itol, m.Inertia.ZZ.Bound))
+		require.InDelta(t, 0, m.Inertia.XY.Value, slack(itol, m.Inertia.XY.Bound))
+		require.InDelta(t, 0, m.Inertia.XZ.Value, slack(itol, m.Inertia.XZ.Bound))
+		require.InDelta(t, 0, m.Inertia.YZ.Value, slack(itol, m.Inertia.YZ.Bound))
+	}
 }
 
 // TestCylinderProperties catches centroid and inertia errors on a body placed
@@ -109,43 +125,46 @@ func TestBoxProperties(t *testing.T) {
 // ones by at most 4 chord / r in relative terms.
 func TestCylinderProperties(t *testing.T) {
 	const radius, height = 6.0, 30.0
-	mesh, _ := decoded(t, "cylinder-rotated")
-	b, err := measure.Measure(mesh)
+	mesh, _ := decodedAt(t, "cylinder-rotated", massChord)
+	m, err := measure.MassProperties(t.Context(), mesh, 1)
 	require.NoError(t, err)
-	require.True(t, b.HasMass)
 
 	rot := fixture.CylinderRotation(t)
 	d := rot.ApplyDir(r3.Vec{X: 0, Y: 0, Z: 1})
 	centre := rot.ApplyDir(r3.Vec{X: 0, Y: 0, Z: height / 2})
-	require.InDelta(t, 0, b.Centroid.Sub(centre).Len(), slack(fineChord))
+	got := r3.Vec{X: m.Center[0].Value, Y: m.Center[1].Value, Z: m.Center[2].Value}
+	require.InDelta(t, 0, got.Sub(centre).Len(), slack(massChord))
 
 	vol := math.Pi * radius * radius * height
-	rel := 4 * fineChord / radius
+	rel := 4 * massChord / radius
 	axial := vol * radius * radius / 2
 	perp := vol * (3*radius*radius + height*height) / 12
 	// The tensor itself already carries the physical sign of its mixed entries.
-	want := measure.Inertia{
-		XX: perp + (axial-perp)*d.X*d.X, YY: perp + (axial-perp)*d.Y*d.Y, ZZ: perp + (axial-perp)*d.Z*d.Z,
-		XY: (axial - perp) * d.X * d.Y, XZ: (axial - perp) * d.X * d.Z, YZ: (axial - perp) * d.Y * d.Z,
+	// At 1 g/cm³ the moments of unit density are in g·mm² after the factor 1e-3.
+	const k = 1e-3
+	want := struct{ XX, YY, ZZ, XY, XZ, YZ float64 }{
+		XX: k * (perp + (axial-perp)*d.X*d.X), YY: k * (perp + (axial-perp)*d.Y*d.Y), ZZ: k * (perp + (axial-perp)*d.Z*d.Z),
+		XY: k * (axial - perp) * d.X * d.Y, XZ: k * (axial - perp) * d.X * d.Z, YZ: k * (axial - perp) * d.Y * d.Z,
 	}
-	scale := perp
-	require.InDelta(t, want.XX, b.Inertia.XX, slack(rel*scale))
-	require.InDelta(t, want.YY, b.Inertia.YY, slack(rel*scale))
-	require.InDelta(t, want.ZZ, b.Inertia.ZZ, slack(rel*scale))
-	require.InDelta(t, want.XY, b.Inertia.XY, slack(rel*scale))
-	require.InDelta(t, want.XZ, b.Inertia.XZ, slack(rel*scale))
-	require.InDelta(t, want.YZ, b.Inertia.YZ, slack(rel*scale))
+	scale := k * perp
+	require.InDelta(t, want.XX, m.Inertia.XX.Value, slack(rel*scale))
+	require.InDelta(t, want.YY, m.Inertia.YY.Value, slack(rel*scale))
+	require.InDelta(t, want.ZZ, m.Inertia.ZZ.Value, slack(rel*scale))
+	require.InDelta(t, want.XY, m.Inertia.XY.Value, slack(rel*scale))
+	require.InDelta(t, want.XZ, m.Inertia.XZ.Value, slack(rel*scale))
+	require.InDelta(t, want.YZ, m.Inertia.YZ.Value, slack(rel*scale))
 }
 
 // TestMassAgainstDecad catches a mass-property error that the analytic bodies
 // miss: for the plate with a hole and the rotated cylinder, decad's own
-// MassProperties of the source solid at 1 g/cm³ agrees with the viewer's mass
-// and centre within decad's bound plus the tessellation allowance.
+// MassProperties of the source solid at 1 g/cm³ agrees with decad's reading of
+// the tessellated mesh within both bounds plus the tessellation allowance
+// 4 chord / r, for mass, centre and the diagonal of the inertia.
 func TestMassAgainstDecad(t *testing.T) {
 	for name, radius := range map[string]float64{"plate-hole": 5, "cylinder-rotated": 6} {
 		t.Run(name, func(t *testing.T) {
-			mesh, _ := decoded(t, name)
-			b, err := measure.Measure(mesh)
+			mesh, _ := decodedAt(t, name, massChord)
+			m, err := measure.MassProperties(t.Context(), mesh, 1)
 			require.NoError(t, err)
 			src := fixture.Build(t, name)
 			props, err := src.MassProperties(t.Context(), units.GramsPerCubicCentimeter(1))
@@ -155,30 +174,28 @@ func TestMassAgainstDecad(t *testing.T) {
 			require.NoError(t, err)
 			massBound, err := props.Mass.Bound.In(units.Gram)
 			require.NoError(t, err)
-			got := measure.MassGrams(b.Volume.Value, 1)
-			rel := 4 * fineChord / radius
-			require.InDelta(t, mass, got, slack(massBound+rel*mass))
+			rel := 4 * massChord / radius
+			require.InDelta(t, mass, m.Mass.Value, slack(massBound+m.Mass.Bound+rel*mass))
 
-			// The viewer's inertia is per unit density in mm^5; at 1 g/cm³ (1e-3 g/mm³)
-			// it is g·mm², and decad reads kg·mm².
-			inertia := func(m decad.Measurement) (float64, float64) {
-				v, err := m.Value.In(units.KilogramSquareMillimeter)
+			inertia := func(q decad.Measurement) (float64, float64) {
+				v, err := q.Value.In(units.KilogramSquareMillimeter)
 				require.NoError(t, err)
-				bd, err := m.Bound.In(units.KilogramSquareMillimeter)
+				bd, err := q.Bound.In(units.KilogramSquareMillimeter)
 				require.NoError(t, err)
 				return v * 1000, bd * 1000
 			}
 			for _, p := range []struct {
 				want decad.Measurement
-				got  float64
+				got  measure.Quantity
 			}{
-				{props.Inertia.XX, b.Inertia.XX}, {props.Inertia.YY, b.Inertia.YY}, {props.Inertia.ZZ, b.Inertia.ZZ},
+				{props.Inertia.XX, m.Inertia.XX}, {props.Inertia.YY, m.Inertia.YY}, {props.Inertia.ZZ, m.Inertia.ZZ},
 			} {
 				v, bd := inertia(p.want)
-				require.InDelta(t, v, p.got*1e-3, slack(bd+rel*v))
+				require.InDelta(t, v, p.got.Value, slack(bd+p.got.Bound+rel*v))
 			}
 			c := props.Center.Value
-			require.InDelta(t, 0, b.Centroid.Sub(c).Len(), slack(fineChord+vtest.Bound(100, 16)))
+			got := r3.Vec{X: m.Center[0].Value, Y: m.Center[1].Value, Z: m.Center[2].Value}
+			require.InDelta(t, 0, got.Sub(c).Len(), slack(massChord+vtest.Bound(100, 16)))
 		})
 	}
 }
@@ -274,7 +291,8 @@ func TestOpenSheet(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, b.Closed)
 	require.False(t, b.HasVolume)
-	require.False(t, b.HasMass)
+	_, err = measure.MassProperties(t.Context(), mesh, 1)
+	require.ErrorIs(t, err, decad.ErrNotSolid)
 	// Two walls, 20 x 5 and 10 x 5.
 	require.InDelta(t, 150, b.Area.Value, slack(b.Area.Bound+vtest.Bound(150, 8)))
 }
@@ -288,8 +306,11 @@ func TestFarFromOrigin(t *testing.T) {
 	b, err := measure.Measure(box)
 	require.NoError(t, err)
 	require.InDelta(t, 8, b.Volume.Value, slack(vtest.Bound(8, 8)+b.Volume.Bound))
-	require.InDelta(t, far+1, b.Centroid.X, vtest.Bound(far, 16))
-	require.InDelta(t, 8.0/12*(4+4), b.Inertia.XX, vtest.Bound(100, 64))
+	m, err := measure.MassProperties(t.Context(), box, 1)
+	require.NoError(t, err)
+	require.InDelta(t, far+1, m.Center[0].Value, slack(vtest.Bound(far, 16), m.Center[0].Bound))
+	// 8 mm³ at 1e-3 g/mm³: V rho / 12 (4 + 4) g·mm².
+	require.InDelta(t, 8.0/1000/12*(4+4), m.Inertia.XX.Value, slack(vtest.Bound(1, 64), m.Inertia.XX.Bound))
 }
 
 // cube returns the vertices of the 2 mm cube at (far, far, far) to +2.

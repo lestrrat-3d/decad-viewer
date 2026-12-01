@@ -1126,7 +1126,14 @@
           <div class="pgroup-body">
             <div class="row">
               <label for="density" class="label">Density g/cm³</label>
-              <input id="density" class="push num" type="number" min="0.001" step="any" value="1" inputmode="decimal">
+              <input id="density" class="push num" type="number" min="0.001" step="any" value="1" inputmode="decimal" list="density-presets" title="Uniform density in g/cm³; 1 is water">
+              <datalist id="density-presets">
+                <option value="1" label="water"></option>
+                <option value="2.7" label="aluminium"></option>
+                <option value="7.85" label="steel"></option>
+                <option value="8.96" label="copper"></option>
+                <option value="1.24" label="PLA"></option>
+              </datalist>
             </div>
             <div class="actions-row"><button id="btn-clear-points" data-cmd="measure" data-arg="clear">Clear points</button></div>
           </div>
@@ -1737,6 +1744,12 @@ function noteFramed() { framedCam = camText(); }
 // frames for the new size. data-framing="pending" on <html> marks the wait.
 let fitTimer = 0;
 const AUTOFIT = "decad-viewer.autofit";
+// The density in g/cm³ is kept in local storage and applied once the program runs.
+const DENSITY = "decad-viewer.density";
+function restoreDensity() {
+  const v = store.get(DENSITY);
+  if (v !== null && v !== undefined && v !== "") api().run("density", v);
+}
 let autofit = store.get(AUTOFIT) !== "off";
 function initAutofit() {
   const b = $("btn-autofit");
@@ -2154,7 +2167,12 @@ function wire() {
   });
   $("measure-off").addEventListener("click", () => run("measure", "off"));
   $("measure-readings").addEventListener("click", () => setPanel(true, "inspect", "peek"));
-  $("density").addEventListener("change", (ev) => run("density", ev.target.value));
+  $("density").addEventListener("change", (ev) => {
+    run("density", ev.target.value);
+    // The program refuses a density that is not positive; only a value it took is kept.
+    const kept = JSON.parse(api().state()).measure.density;
+    if (String(kept) === ev.target.value || kept === Number(ev.target.value)) store.set(DENSITY, String(kept));
+  });
   $("background").addEventListener("input", (ev) => run("background", ev.target.value));
   document.querySelectorAll("#bg-swatches button").forEach((b) => b.addEventListener("click", () => run("background", b.dataset.bg)));
   $("btn-screenshot").addEventListener("click", screenshot);
@@ -2291,6 +2309,7 @@ async function start() {
   const result = await instantiate(go);
   go.run(result.instance);
   api().onchange = refresh;
+  restoreDensity();
   initHover();
   globalThis.decadViewerReady = true;
   refresh();

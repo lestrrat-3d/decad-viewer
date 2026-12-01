@@ -150,10 +150,13 @@ A failed load leaves the previous meshes and camera in place.
 ### `internal/measure`
 
 - `Measure(*decad.MeshBody) (Body, error)`: exact `Min` and `Max`; `Area` and `Volume` as decad reads them with
-  decad's bound (`HasVolume` is false for an open or inside-out mesh); `Closed`, `Shells`; and, for a closed mesh,
-  `Centroid` and `Inertia` (tensor about the centroid at unit density, mm^5, mixed entries with the physical sign),
-  computed here by signed tetrahedra from the bounds centre. decad has no public mass reading for a mesh body, so
-  these two are the mesh's own: they differ from the source solid by the tessellation, by about chord/radius.
+  decad's bound (`HasVolume` is false for an open or inside-out mesh); `Closed`, `Shells`.
+- `MassProperties(ctx, *decad.MeshBody, density g/cm³) (Mass, error)` is `MeshBody.MassProperties`: `Mass` in g, the
+  centre in mm and the inertia tensor about it in g·mm² (mixed entries with the physical sign), each with decad's bound.
+  They describe the mesh's enclosed region, so they differ from the source solid by the tessellation, by about
+  chord/radius. A mesh that is not a closed outward solid is `decad.ErrNotSolid`. decad cannot prove the inertia tensor
+  of some meshes positive (a rotated cylinder at 0.06 mm chord or coarser) and returns `decad.ErrUnsupported`; the
+  session then shows `MassGrams(volume, density)` and no centre or inertia.
 - `ReceivedFaceArea(ctx, *bodywire.Face)` and `ReceivedEdgeLength(ctx, *bodywire.Edge)` give decad's area and length of a
   received face or edge with decad's bound; they do not depend on the chord. `SurfaceName` names a surface kind. A face
   or edge decad does not measure (`decad.ErrUnsupported`) is read from the mesh instead.
@@ -218,7 +221,7 @@ A failed load leaves the previous meshes and camera in place.
 - The distance tool (`measure distance`, key `d`) takes clicks as points instead of selecting: a corner of a feature
   edge within 8 px, else the surface point under the cursor. The third click starts again, Escape clears. Its markers
   and line are a segment overlay on top. `State.Readouts` lists, for the distance and for each selected item, rows of
-  `{name, value, unit, bound, source, note}`; a body's mass uses the density set with `density` (default 1 g/cm³).
+  `{name, value, unit, bound, source, note}`; a body's mass, centre and inertia are decad's `MassProperties` at the density set with `density` (default 1 g/cm³), source `decad` with its bound, cached per body and density; when decad refuses, a `centre and inertia unavailable` row carries decad's text.
 - The section is up to `drawlist.MaxSections` (6) planes, each perpendicular to x, y or z at an offset (clamped to the
   scene bounds along the axis); the part with coordinate at most the offset stays, or at least it when flipped, and the
   kept part is what every plane keeps. `section-add <axis>` adds a plane and makes it current; `section-select`,
@@ -491,6 +494,9 @@ Layouts. The page has three, named in `data-layout` on `<html>`, which the page 
   shows in the viewport. The fit-selection and clear-selection buttons are disabled while nothing is selected.
 - At startup the page fetches `bodies.json` and opens the listed files, and fetches `samples.json`: when it lists any
   scene, the empty state's Load sample button shows the scenes and opens the chosen one in place of the scene.
+- The Measure group's density field (`#density`, g/cm³, default 1, with a list of material presets) sets the density of
+  the mass readings. A value the program accepts is kept in local storage under `decad-viewer.density` and sent to the
+  program again when the page starts.
 - Keep model in view (`#btn-autofit`, in the page group, so in the More menu on compact screens) is on by default and is
   kept in local storage under `decad-viewer.autofit`. On, the page fits the view again two frames after the canvas
   changes size (sheet, drawer, panel, rotation) and when the explode slider is released, but only while the camera is

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strconv"
@@ -269,6 +270,23 @@ func (s *Session) edgeReadout(sel Selection) Readout {
 	}}}
 }
 
+// massOf returns decad's mass properties of body i at a density in g/cm³. The
+// last reading is kept per body, since decad keeps the integration and only the
+// density changes.
+func (s *Session) massOf(i int, density float64) (measure.Mass, error) {
+	b := &s.bodies[i]
+	if b.mass != nil && b.mass.density == density {
+		return b.mass.value, b.mass.err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	defer cancel()
+	m, err := measure.MassProperties(ctx, b.Source, density)
+	if ctx.Err() == nil {
+		b.mass = &massReading{density: density, value: m, err: err}
+	}
+	return m, err
+}
+
 // bodyProps returns the cached measurement of body i.
 func (s *Session) bodyProps(i int) (measure.Body, error) {
 	b := &s.bodies[i]
@@ -313,21 +331,34 @@ func (s *Session) bodyReadout(sel Selection) Readout {
 	if props.HasVolume {
 		rows = append(rows, decadRow("volume", props.Volume, "mm³"))
 	}
-	if props.HasMass {
+	if props.HasVolume {
 		d := s.measure.density
-		k := d / 1000 // g/mm³
-		mass := meshRow("mass", measure.MassGrams(props.Volume.Value, d), "g")
-		mass.Note = fmt.Sprintf("decad's volume at a uniform %.4g g/cm³", d)
-		rows = append(rows, mass)
+		mass, err := s.massOf(sel.Body, d)
+		if err != nil {
+			// decad could not read the mesh's moments: keep the mass of its volume and say why the rest is missing.
+			mass := meshRow("mass", measure.MassGrams(props.Volume.Value, d), "g")
+			mass.Bound = measure.MassGrams(props.Volume.Bound, d)
+			mass.Source = srcDecad
+			mass.Note = fmt.Sprintf("decad's volume at a uniform %.4g g/cm³", d)
+			rows = append(rows, mass, Row{
+				Name: "centre and inertia unavailable", Value: 0, Unit: "", Bound: 0, Source: srcDecad, Note: err.Error(),
+			})
+			return Readout{Title: s.label(sel), Rows: rows}
+		}
+		note := fmt.Sprintf("decad's reading of the mesh's enclosed region at a uniform %.4g g/cm³, with its bound", d)
+		massRow := func(name string, q measure.Quantity, unit string) Row {
+			return Row{Name: name, Value: q.Value, Unit: unit, Bound: q.Bound, Source: srcDecad, Note: note}
+		}
+		rows = append(rows, massRow("mass", mass.Mass, "g"))
 		if !s.Exploded() {
 			rows = append(rows,
-				meshRow("centre x", props.Centroid.X, "mm"), meshRow("centre y", props.Centroid.Y, "mm"),
-				meshRow("centre z", props.Centroid.Z, "mm"))
+				massRow("centre x", mass.Center[0], "mm"), massRow("centre y", mass.Center[1], "mm"),
+				massRow("centre z", mass.Center[2], "mm"))
 		}
 		rows = append(rows,
-			meshRow("inertia xx", props.Inertia.XX*k, "g·mm²"), meshRow("inertia yy", props.Inertia.YY*k, "g·mm²"),
-			meshRow("inertia zz", props.Inertia.ZZ*k, "g·mm²"), meshRow("inertia xy", props.Inertia.XY*k, "g·mm²"),
-			meshRow("inertia xz", props.Inertia.XZ*k, "g·mm²"), meshRow("inertia yz", props.Inertia.YZ*k, "g·mm²"),
+			massRow("inertia xx", mass.Inertia.XX, "g·mm²"), massRow("inertia yy", mass.Inertia.YY, "g·mm²"),
+			massRow("inertia zz", mass.Inertia.ZZ, "g·mm²"), massRow("inertia xy", mass.Inertia.XY, "g·mm²"),
+			massRow("inertia xz", mass.Inertia.XZ, "g·mm²"), massRow("inertia yz", mass.Inertia.YZ, "g·mm²"),
 		)
 	}
 	return Readout{Title: s.label(sel), Rows: rows}

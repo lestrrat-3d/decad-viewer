@@ -343,6 +343,29 @@ func TestPhoneFaceIdentity(t *testing.T) {
 	require.Contains(t, a.state(t).Selection[0].Label, "(")
 }
 
+// TestPhoneDensity catches a density field a thumb cannot use: from the Measure
+// tool's Readings button the field is on screen, inside the viewport and at least
+// 44 px tall with its unit in the label, a value typed into it sets the box's
+// mass, and the page is no wider than the viewport.
+func TestPhoneDensity(t *testing.T) {
+	a := openPhone(t, phoneW, phoneH, nil, "box")
+	a.eval(t, `decadViewer.run("pickmode", "body")`, nil)
+	x, y := a.canvasCentre(t)
+	a.touch(t, input.TouchStart, [2]float64{x, y})
+	a.touch(t, input.TouchEnd)
+	a.tap(t, "#btn-distance")
+	a.waitJS(t, shownJS("#measure-hint"))
+	a.tap(t, "#measure-readings")
+	a.waitJS(t, shownJS("#density"))
+	require.Contains(t, a.text(t, `label[for="density"]`), "g/cm³")
+	require.True(t, a.jsBool(t, `(() => { const r = document.getElementById("density").getBoundingClientRect();
+		return r.height >= 44 && r.left >= 0 && r.right <= window.innerWidth; })()`))
+	require.NoError(t, chromedp.Run(a.ctx, chromedp.SetValue("#density", "7.85", chromedp.ByID)))
+	a.waitJS(t, `JSON.parse(decadViewer.state()).measure.density === 7.85`)
+	require.Contains(t, a.text(t, "#readouts"), "7.85")
+	require.True(t, a.jsBool(t, `document.documentElement.scrollWidth <= window.innerWidth`))
+}
+
 // TestPhoneExplode catches an exploded view a phone cannot find or leave: the
 // Explode tool opens the factor slider and the direction, a drag on the slider
 // explodes the scene and shows the banner, a direction tap sets the axis, and

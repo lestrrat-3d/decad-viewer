@@ -122,11 +122,12 @@ Measuring
   distance and its components, with the tessellation bound.
 - Selected faces read their area and selected edges their length, both from decad's received geometry with decad's bound
   (the sum of the facets for a faceted face), selected bodies their bounds, area, volume, mass at a
-  density you set (default 1 g/cm³), centre of mass and inertia tensor.
+  density you set (default 1 g/cm³, remembered by the page; a list offers common materials), centre of mass and inertia
+  tensor.
 - Every reading says where it comes from. Area and volume of a body, and its bounds, are decad's own reading of the
-  mesh with decad's bound. Centre and inertia are computed from the mesh: they are exact for planar faces and straight
-  edges, and for curved ones are under the true value by about chord/radius. The area of a face or the length of an
-  edge of a body with no decad identity is also computed from the mesh. A sheet has no volume or mass.
+  mesh with decad's bound. Mass, centre and inertia are decad's reading of the mesh's enclosed region with its bound; for
+  a curved body they differ from the source solid by the tessellation, by about chord/radius. The area of a face or the
+  length of an edge of a body with no decad identity is computed from the mesh. A sheet has no volume or mass.
 
 Output
 
@@ -199,6 +200,8 @@ What to try on a SpaceMouse Pro Wireless (Windows, Chrome or Edge, viewer on `lo
 
 ## Known limits
 
+- decad cannot always prove the inertia of a mesh, for example a rotated cylinder tessellated at 0.06 mm or coarser. The
+  readout then keeps the mass of decad's volume and says centre and inertia are unavailable.
 - A STEP assembly's parts carry no face or edge identity, since decad's assembly reader returns meshes only. Their faces
   and edges come from the crease angle and their readings from the mesh.
 - Section readings describe the decoded mesh. Sheets and meshes that are not closed solids have none, and a plane

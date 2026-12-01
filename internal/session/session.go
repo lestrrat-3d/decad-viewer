@@ -38,6 +38,8 @@ type Body struct {
 	Source *decad.MeshBody
 	// props caches the measurement of Source, read on first use.
 	props *measure.Body
+	// mass caches the last mass properties read, by density.
+	mass *massReading
 	// Identity is decad's face and edge identity of the body, nil when decad
 	// states none and faces and edges come from the crease angle.
 	Identity *load.Identity
@@ -200,7 +202,7 @@ func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, k
 			col = [4]float32{float32(b.Color.R) / 255, float32(b.Color.G) / 255, float32(b.Color.B) / 255, 1}
 		}
 		all = append(all, Body{
-			Name: name, Mesh: mesh, Source: b.Mesh, props: nil, Identity: b.Identity, received: newReceivedReadings(), Sheet: b.Sheet, Magic: b.Magic, ChordMM: b.ChordMM, SenderBound: b.SenderBound,
+			Name: name, Mesh: mesh, Source: b.Mesh, props: nil, mass: nil, Identity: b.Identity, received: newReceivedReadings(), Sheet: b.Sheet, Magic: b.Magic, ChordMM: b.ChordMM, SenderBound: b.SenderBound,
 			Color: col, Visible: true,
 		})
 	}
@@ -274,4 +276,11 @@ func (s *Session) Frame() drawlist.DrawList {
 	}
 	overlays = append(overlays, s.sectionOverlays()...)
 	return s.builder.BuildStyled(s.sc.Camera, s.vp, s.style(), overlays...)
+}
+
+// massReading is one cached reading of a body's mass properties.
+type massReading struct {
+	density float64
+	value   measure.Mass
+	err     error
 }
