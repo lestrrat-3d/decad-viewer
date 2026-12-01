@@ -366,6 +366,45 @@ func TestPhoneDensity(t *testing.T) {
 	require.True(t, a.jsBool(t, `document.documentElement.scrollWidth <= window.innerWidth`))
 }
 
+// TestPhoneClearance catches a clearance readout that does not fit a phone: with
+// the assembly's two blocks measured by two taps in the distance tool, the
+// Readings page lists decad's clearance of block-left and block-right (10 mm) and
+// every row of it stays inside the viewport.
+func TestPhoneClearance(t *testing.T) {
+	a := openPhoneSamples(t, phoneW, phoneH, nil, []sampleScene{{Title: "Assembly", Bodies: []string{"assembly.step"}}})
+	a.waitJS(t, shownJS("#btn-samples"))
+	a.tap(t, "#btn-samples")
+	a.waitJS(t, shownJS("#sample-list"))
+	a.tap(t, "#sample-list button")
+	a.waitJS(t, `JSON.parse(decadViewer.state()).bodies.length === 4`)
+	view := `{"format":"decad-viewer-view","version":1,"camera":{"projection":"ortho","eye":[20,15,69],` +
+		`"target":[20,15,9],"up":[0,1,0],"halfHeightMM":22,"fovYDeg":45},"display":"shaded","background":"#102040",` +
+		`"pickMode":"body","section":{"on":false,"axis":"z","offset":0,"flip":false},"bodies":[]}`
+	a.eval(t, fmt.Sprintf(`decadViewer.run("restore-view", %q)`, view), nil)
+	a.tap(t, "#btn-distance")
+	a.waitJS(t, shownJS("#measure-hint"))
+	var r struct{ L, T, W, H float64 }
+	a.eval(t, `(() => { const b = document.getElementById("view").getBoundingClientRect();
+		return {L: b.left, T: b.top, W: b.width, H: b.height}; })()`, &r)
+	scale := r.H / 44
+	at := func(x, y float64) [2]float64 {
+		return [2]float64{r.L + r.W/2 + (x-20)*scale, r.T + r.H/2 - (y-15)*scale}
+	}
+	for _, p := range [][2]float64{at(12, 5), at(30, 25)} {
+		a.touch(t, input.TouchStart, p)
+		a.touch(t, input.TouchEnd)
+	}
+	a.tap(t, "#measure-readings")
+	a.waitJS(t, shownJS("#readouts"))
+	a.waitJS(t, `document.getElementById("readouts").textContent.includes("clearance: block-left")`)
+	require.Contains(t, a.text(t, "#readouts"), "block-right")
+	require.True(t, a.jsBool(t, `(() => { const cards = [...document.querySelectorAll("#readouts .readcard")]
+		.filter((c) => c.textContent.includes("clearance"));
+		return cards.length === 1 && [...cards[0].querySelectorAll("tr")].every((tr) => {
+			const b = tr.getBoundingClientRect(); return b.left >= 0 && b.right <= window.innerWidth; }); })()`))
+	require.True(t, a.jsBool(t, `document.documentElement.scrollWidth <= window.innerWidth`))
+}
+
 // TestPhoneExplode catches an exploded view a phone cannot find or leave: the
 // Explode tool opens the factor slider and the direction, a drag on the slider
 // explodes the scene and shows the banner, a direction tap sets the axis, and

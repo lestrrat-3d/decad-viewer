@@ -120,6 +120,9 @@ Measuring
 
 - Distance: toggle the tool, click two points (a corner of an edge within 8 px is snapped to). The panel gives the
   distance and its components, with the tessellation bound.
+- Clearance: select two bodies, or click the two points of the distance tool on different bodies. The panel gives decad's
+  least distance between the two solids with decad's bound (zero when they touch or overlap) and the two closest
+  points, and the view draws the segment between them. Both bodies must be closed solids.
 - Selected faces read their area and selected edges their length, both from decad's received geometry with decad's bound
   (the sum of the facets for a faceted face), selected bodies their bounds, area, volume, mass at a
   density you set (default 1 g/cm³, remembered by the page; a list offers common materials), centre of mass and inertia

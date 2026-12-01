@@ -151,6 +151,10 @@ A failed load leaves the previous meshes and camera in place.
 
 - `Measure(*decad.MeshBody) (Body, error)`: exact `Min` and `Max`; `Area` and `Volume` as decad reads them with
   decad's bound (`HasVolume` is false for an open or inside-out mesh); `Closed`, `Shells`.
+- `BodyClearance(ctx, a, b *decad.MeshBody) (Clearance, error)` is `MeshBody.Clearance`: `Distance` in mm with decad's
+  bound (zero when the regions share a point, including one inside the other), the closest points `A` on `a` and `B` on
+  `b` in mm (one point at distance zero) and `OffSurface`, the rounding of a witness that no float holds exactly. A mesh
+  that is not closed is `decad.ErrNotSolid`; work past decad's ceiling is `decad.ErrUnsupported`.
 - `MassProperties(ctx, *decad.MeshBody, density g/cm³) (Mass, error)` is `MeshBody.MassProperties`: `Mass` in g, the
   centre in mm and the inertia tensor about it in g·mm² (mixed entries with the physical sign), each with decad's bound.
   They describe the mesh's enclosed region, so they differ from the source solid by the tessellation, by about
@@ -220,8 +224,15 @@ A failed load leaves the previous meshes and camera in place.
   cycles the display mode.
 - The distance tool (`measure distance`, key `d`) takes clicks as points instead of selecting: a corner of a feature
   edge within 8 px, else the surface point under the cursor. The third click starts again, Escape clears. Its markers
-  and line are a segment overlay on top. `State.Readouts` lists, for the distance and for each selected item, rows of
+  and line are a segment overlay on top. `State.Readouts` lists, for the distance, for a pair of bodies and for each selected item, rows of
   `{name, value, unit, bound, source, note}`; a body's mass, centre and inertia are decad's `MassProperties` at the density set with `density` (default 1 g/cm³), source `decad` with its bound, cached per body and density; when decad refuses, a `centre and inertia unavailable` row carries decad's text.
+- Body clearance. When the selection is exactly two whole bodies, or the distance tool's two points lie on different
+  bodies, and both are visible closed solids, `State.Readouts` adds `clearance: <a> ↔ <b>` with rows `distance`, `a x`,
+  `a y`, `a z`, `b x`, `b y`, `b z` (mm, source `decad`, the distance with decad's bound, the points with `OffSurface`)
+  and `off surface` when that is above zero. The readout is of the bodies' meshes, so the exploded view keeps it. `Frame`
+  draws the closest-point segment and a marker at each end in their own colour (`Call.Item` is -1), except while
+  exploded. Readings are cached by the pair of meshes and take at most 20 seconds; a failure is a row `error` with
+  decad's text. The distance tool's own readout stays the distance of the two clicked points.
 - The section is up to `drawlist.MaxSections` (6) planes, each perpendicular to x, y or z at an offset (clamped to the
   scene bounds along the axis); the part with coordinate at most the offset stays, or at least it when flipped, and the
   kept part is what every plane keeps. `section-add <axis>` adds a plane and makes it current; `section-select`,
