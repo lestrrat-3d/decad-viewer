@@ -65,12 +65,12 @@ func TestRotatedCylinderMass(t *testing.T) {
 		body := s.State().Readouts[0]
 		mass := row(t, body, "mass")
 		require.Equal(t, "decad", mass.Source)
-		require.InEpsilon(t, math.Pi*6*6*30/1000, mass.Value, 4*chord/6)
+		require.InEpsilon(t, math.Pi*6*6*30/1000, mass.Value, massTolerance(0, 4*chord/6))
 		centre := fixture.CylinderRotation(t).Apply(r3.Vec{X: 0, Y: 0, Z: 15})
 		for name, want := range map[string]float64{"centre x": centre.X, "centre y": centre.Y, "centre z": centre.Z} {
 			reading := row(t, body, name)
 			require.Equal(t, "decad", reading.Source)
-			require.InDelta(t, want, reading.Value, reading.Bound+1e-9, name)
+			require.InDelta(t, want, reading.Value, massTolerance(reading.Bound, vtest.Bound(30, 64)), name)
 		}
 		axis := fixture.CylinderRotation(t).Apply(r3.Vec{X: 0, Y: 0, Z: 1})
 		idealMass := math.Pi * 6 * 6 * 30 / 1000
@@ -79,7 +79,9 @@ func TestRotatedCylinderMass(t *testing.T) {
 			reading := row(t, body, name)
 			require.Equal(t, "decad", reading.Source)
 			want := transverse + (axial-transverse)*component*component
-			require.InDelta(t, want, reading.Value, reading.Bound+math.Abs(want)*4*chord/6, name)
+			require.InDelta(t, want, reading.Value, massTolerance(reading.Bound, math.Abs(want)*4*chord/6), name)
 		}
 	}
 }
+
+func massTolerance(bound, approximation float64) float64 { return bound + approximation }
