@@ -80,8 +80,11 @@ Selection
 - The cursor highlights what a click would select. A click selects the edge within 6 px, else the face under the
   cursor. The Pick menu limits it to faces, edges or bodies. Shift or Ctrl adds to the selection, a click on nothing
   clears it. The panel lists the selection.
-- A mesh has no source faces, so a face is a connected patch of triangles that meet at less than 30 degrees, and an
-  edge is a run of feature segments. A tangent fillet is part of its neighbours' face.
+- A face and an edge are decad's own: the faces and edges a frame or a single-body STEP file states. A tangent fillet is
+  its own face, a circle is one edge, and the label of a face names its surface (plane, cylinder, cone, sphere, torus or
+  faceted). A body decad states no faces for (a legacy `DCS3` sheet, a faceted frame without labels, or a part of a STEP
+  assembly) falls back to patches of triangles that meet at less than 30 degrees and runs of feature segments, and its
+  readings say they come from the mesh.
 
 Appearance
 
@@ -117,12 +120,13 @@ Measuring
 
 - Distance: toggle the tool, click two points (a corner of an edge within 8 px is snapped to). The panel gives the
   distance and its components, with the tessellation bound.
-- Selected faces read their area, selected edges their length, selected bodies their bounds, area, volume, mass at a
+- Selected faces read their area and selected edges their length, both from decad's received geometry with decad's bound
+  (the sum of the facets for a faceted face), selected bodies their bounds, area, volume, mass at a
   density you set (default 1 g/cm³), centre of mass and inertia tensor.
 - Every reading says where it comes from. Area and volume of a body, and its bounds, are decad's own reading of the
-  mesh with decad's bound. Face area, edge length, centre and inertia are computed from the mesh: decad's public API has
-  no such reading for a mesh body. They are exact for planar faces and straight edges, and for curved ones are under the
-  true value by about chord/radius. A sheet has no volume or mass.
+  mesh with decad's bound. Centre and inertia are computed from the mesh: they are exact for planar faces and straight
+  edges, and for curved ones are under the true value by about chord/radius. The area of a face or the length of an
+  edge of a body with no decad identity is also computed from the mesh. A sheet has no volume or mass.
 
 Output
 
@@ -195,8 +199,8 @@ What to try on a SpaceMouse Pro Wireless (Windows, Chrome or Edge, viewer on `lo
 
 ## Known limits
 
-- Face and edge readings are approximate. A decoded mesh carries no face identity, so the viewer groups triangles
-  into faces and chains feature segments into edges, and face area and edge length come from the mesh.
+- A STEP assembly's parts carry no face or edge identity, since decad's assembly reader returns meshes only. Their faces
+  and edges come from the crease angle and their readings from the mesh.
 - Section readings describe the decoded mesh. Sheets and meshes that are not closed solids have none, and a plane
   through a vertex where loops touch reads area and perimeter but not the region count.
 - A nested STEP assembly is refused.

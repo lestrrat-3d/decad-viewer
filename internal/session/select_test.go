@@ -274,7 +274,7 @@ func TestSelectionState(t *testing.T) {
 	st := s.State()
 	require.Len(t, st.Selection, 2)
 	require.Equal(t, "face", st.Selection[0].Kind)
-	require.Equal(t, "box: face "+itoa(st.Selection[0].Index+1), st.Selection[0].Label)
+	require.Equal(t, "box: face "+itoa(st.Selection[0].Index+1)+" (plane)", st.Selection[0].Label)
 
 	_, err := s.Command("deselect", "0")
 	require.NoError(t, err)

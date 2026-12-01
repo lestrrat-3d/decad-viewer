@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
+	"github.com/lestrrat-3d/decad-viewer/internal/measure"
 	"github.com/lestrrat-3d/decad-viewer/internal/pick"
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
 	"github.com/lestrrat-3d/r3"
@@ -230,6 +231,9 @@ func (s *Session) label(sel Selection) string {
 	}
 	if sel.Kind == KindBody {
 		return name
+	}
+	if id := s.bodies[sel.Body].Identity; id != nil && sel.Kind == KindFace && sel.Index < len(id.Faces) {
+		return fmt.Sprintf("%s: %s %d (%s)", name, sel.Kind, sel.Index+1, measure.SurfaceName(id.Faces[sel.Index].Kind()))
 	}
 	return fmt.Sprintf("%s: %s %d", name, sel.Kind, sel.Index+1)
 }

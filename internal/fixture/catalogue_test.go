@@ -77,7 +77,7 @@ func requireBoundsWithin(t *testing.T, body *decad.Body, lo, hi r3.Vec, slack fl
 
 // TestNames catches a catalogue that drops or reorders a fixture.
 func TestNames(t *testing.T) {
-	require.Equal(t, []string{"box", "plate-hole", "cylinder-rotated", "cavity", "cone", "sheet-open"}, fixture.Names())
+	require.Equal(t, []string{"box", "plate-hole", "cylinder-rotated", "cavity", "cone", "sheet-open", "rounded-box"}, fixture.Names())
 }
 
 // TestFixtureBox catches a decad regression in a plain extrusion.
@@ -154,6 +154,15 @@ func TestSTEPCatalogue(t *testing.T) {
 	}
 }
 
+// TestFixtureRoundedBox catches fillets that are dropped, on the wrong edges or
+// of the wrong radius: the cross-section is the 10 x 5 rectangle less four
+// corners of r^2 (1 - pi/4), extruded 20 mm.
+func TestFixtureRoundedBox(t *testing.T) {
+	body := fixture.Build(t, "rounded-box")
+	requireVolume(t, body, 20*(50-4*4*(1-math.Pi/4)))
+	requireBoundsExact(t, body, r3.Vec{X: 0, Y: 0, Z: 0}, r3.Vec{X: 20, Y: 10, Z: 5})
+}
+
 // TestFixtureSheetOpen catches a chain extrusion that comes back as a solid, or
 // with the wrong wall extent: two planar walls, 20 and 10 mm wide, 5 mm tall.
 func TestFixtureSheetOpen(t *testing.T) {
@@ -185,7 +194,7 @@ func mmSquared(t testing.TB, v units.Value) float64 {
 func TestWireCatalogue(t *testing.T) {
 	magic := map[string]string{
 		"box": "DCS1", "plate-hole": "DCS1", "cylinder-rotated": "DCS1", "cavity": "DCS2",
-		"cone": "DCS2", "sheet-open": "DCS4",
+		"cone": "DCS2", "sheet-open": "DCS4", "rounded-box": "DCS1",
 	}
 	for _, name := range fixture.Names() {
 		t.Run(name, func(t *testing.T) {

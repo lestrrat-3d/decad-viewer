@@ -112,6 +112,9 @@ type Body struct {
 	// Color is the colour the STEP assembly states for the body's part, or nil
 	// when it states none or the body is not from an assembly. A is always 255.
 	Color *color.RGBA
+	// Identity is decad's face and edge identity of the body, or nil when
+	// decad states none (see Identity).
+	Identity *Identity
 }
 
 // Decode reads r and returns the bodies in input order, or no bodies and an
@@ -191,6 +194,11 @@ func decodeSTEP(ctx context.Context, data []byte, lim Limits) ([]Body, error) {
 	}
 	if lim.STEPChord != 0 {
 		chord = lim.STEPChord
+	}
+	if bodies, ok, err := decodeSTEPBody(ctx, data, lim, chord, opts); err != nil || ok {
+		return bodies, err
+	}
+	if lim.STEPChord != 0 {
 		opts = append(opts, decad.WithChordTolerance(units.Millimeters(chord)))
 	}
 	asm, err := decad.ReadSTEPAssembly(ctx, bytes.NewReader(data), opts...)
@@ -219,7 +227,7 @@ func decodeSTEP(ctx context.Context, data []byte, lim Limits) ([]Body, error) {
 		}
 		b := Body{
 			Mesh: mesh, Sheet: rep.BoundaryEdges > 0, Magic: "STEP", ChordMM: chord,
-			SenderBound: SenderBound{Present: false, MM: 0}, Name: "", Color: nil,
+			SenderBound: SenderBound{Present: false, MM: 0}, Name: "", Color: nil, Identity: nil,
 		}
 		if isAssembly {
 			b.Name, b.Color = occ.Name, occ.Product.Color
@@ -255,7 +263,7 @@ func decodeFrame(ctx context.Context, frame []byte, lim Limits) (Body, error) {
 	}
 	body := Body{
 		Mesh: nil, Sheet: wire.IsSheet(), Magic: string(frame[:magicLen]), ChordMM: lim.ChordMM,
-		SenderBound: SenderBound{Present: false, MM: 0}, Name: "", Color: nil,
+		SenderBound: SenderBound{Present: false, MM: 0}, Name: "", Color: nil, Identity: nil,
 	}
 	if bound, ok := wire.SourceBoundaryBound(); ok {
 		mm, err := bound.In(units.Millimeter)
@@ -266,13 +274,44 @@ func decodeFrame(ctx context.Context, frame []byte, lim Limits) (Body, error) {
 		body.ChordMM = max(body.ChordMM, mm)
 	}
 
-	mesh, err := wire.Tessellate(ctx, units.Millimeters(body.ChordMM), decad.WithMaxMeshTriangles(lim.MaxTriangles))
+	tess, err := wire.TessellateTopology(ctx, units.Millimeters(body.ChordMM), decad.WithMaxMeshTriangles(lim.MaxTriangles))
 	if err != nil {
 		return Body{}, err
 	}
+	mesh := tess.Mesh()
+	body.Identity = newIdentity(wire, tess)
 	if mesh.Report().Triangles > lim.MaxTriangles {
 		return Body{}, fmt.Errorf("%w: body has %d triangles, limit %d", ErrLimit, mesh.Report().Triangles, lim.MaxTriangles)
 	}
 	body.Mesh = mesh
 	return body, nil
+}
+
+// decodeSTEPBody reads data as one body through decad's received-body reader,
+// which states the faces and edges of the file. It reports false, with no
+// error, when the file is not one the reader takes: an assembly, a structure or
+// surface it does not read, or a body it cannot tessellate. The caller then
+// reads it as an assembly, which gives the canonical error. A cancelled context
+// and a limit exceeded by a body the reader did take are errors.
+func decodeSTEPBody(ctx context.Context, data []byte, lim Limits, chord float64, opts []decad.MeshImportOption) ([]Body, bool, error) {
+	wire, err := bodywire.ReadSTEP(ctx, bytes.NewReader(data), opts...)
+	if err != nil {
+		return nil, false, ctx.Err()
+	}
+	tess, err := wire.TessellateTopology(ctx, units.Millimeters(chord), opts...)
+	if err != nil {
+		return nil, false, ctx.Err()
+	}
+	mesh := tess.Mesh()
+	rep := mesh.Report()
+	if rep.Triangles > lim.MaxTriangles {
+		return nil, false, fmt.Errorf("%w: body has %d triangles, limit %d", ErrLimit, rep.Triangles, lim.MaxTriangles)
+	}
+	if int64(rep.Vertices+rep.Triangles)*meshEntryBytes > lim.MaxDecodedBytes {
+		return nil, false, fmt.Errorf("%w: decoded meshes are larger than %d bytes", ErrLimit, lim.MaxDecodedBytes)
+	}
+	return []Body{{
+		Mesh: mesh, Sheet: rep.BoundaryEdges > 0, Magic: "STEP", ChordMM: chord,
+		SenderBound: SenderBound{Present: false, MM: 0}, Name: "", Color: nil, Identity: newIdentity(wire, tess),
+	}}, true, nil
 }

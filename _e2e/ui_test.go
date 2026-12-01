@@ -545,7 +545,7 @@ func TestAppHoverReadout(t *testing.T) {
 	require.NoError(t, chromedp.Run(a.ctx, chromedp.Poll(
 		`document.getElementById("hover").textContent !== ""`, nil, chromedp.WithPollingTimeout(10*time.Second))))
 	text := a.text(t, "#hover")
-	m := regexp.MustCompile(`^x (-?[0-9.]+)  y (-?[0-9.]+)  z (-?[0-9.]+) mm  \|  box\.dcs: face [0-9]+$`).FindStringSubmatch(text)
+	m := regexp.MustCompile(`^x (-?[0-9.]+)  y (-?[0-9.]+)  z (-?[0-9.]+) mm  \|  box\.dcs: face [0-9]+ \(plane\)$`).FindStringSubmatch(text)
 	require.NotNil(t, m, text)
 	bounds := [3]float64{20, 10, 5}
 	for i, hi := range bounds {

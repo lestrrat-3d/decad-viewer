@@ -127,7 +127,7 @@ func TestMeasureOverlay(t *testing.T) {
 }
 
 // TestSelectionReadouts catches wrong readings of faces, edges and bodies of the
-// box: the top face is 200 mm² and a bottom edge 20 mm, both from the mesh; the
+// box: the top face is 200 mm² and a bottom edge 20 mm, both decad's exact readings of the received face and edge; the
 // body has decad's exact 1000 mm³ and 700 mm², its bounds, a mass of 1 g at the
 // default 1 g/cm³ and 7.85 g at 7.85 g/cm³, and a centre at (10, 5, 2.5).
 func TestSelectionReadouts(t *testing.T) {
@@ -135,15 +135,17 @@ func TestSelectionReadouts(t *testing.T) {
 	clickAt(t, s, r3.Vec{X: 10, Y: 5, Z: 5}, noMods)
 	face := s.State().Readouts[0]
 	require.Equal(t, "area", face.Rows[0].Name)
-	require.InDelta(t, 200, face.Rows[0].Value, vtest.Bound(200, 16))
-	require.Equal(t, "mesh", face.Rows[0].Source)
+	require.Equal(t, 200.0, face.Rows[0].Value)
+	require.Zero(t, face.Rows[0].Bound)
+	require.Equal(t, "decad", face.Rows[0].Source)
 	require.Equal(t, "mm²", face.Rows[0].Unit)
 
 	x, y, _, _ := s.Camera().ToPixel(r3.Vec{X: 10, Y: 0, Z: 0}, s.Viewport())
 	clickPixel(s, x, y+2, noMods)
 	edge := s.State().Readouts[0]
 	require.Equal(t, "length", edge.Rows[0].Name)
-	require.InDelta(t, 20, edge.Rows[0].Value, vtest.Bound(20, 16))
+	require.Equal(t, 20.0, edge.Rows[0].Value)
+	require.Equal(t, "decad", edge.Rows[0].Source)
 
 	s.SetPickMode(session.PickBody)
 	clickAt(t, s, r3.Vec{X: 10, Y: 5, Z: 5}, noMods)
