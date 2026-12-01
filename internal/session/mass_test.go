@@ -66,13 +66,13 @@ func TestRotatedCylinderMass(t *testing.T) {
 		mass := row(t, body, "mass")
 		require.Equal(t, "decad", mass.Source)
 		require.InEpsilon(t, math.Pi*6*6*30/1000, mass.Value, 4*chord/6)
-		centre := fixture.CylinderRotation(t).Apply(r3.Vec{Z: 15})
+		centre := fixture.CylinderRotation(t).Apply(r3.Vec{X: 0, Y: 0, Z: 15})
 		for name, want := range map[string]float64{"centre x": centre.X, "centre y": centre.Y, "centre z": centre.Z} {
 			reading := row(t, body, name)
 			require.Equal(t, "decad", reading.Source)
 			require.InDelta(t, want, reading.Value, reading.Bound+1e-9, name)
 		}
-		axis := fixture.CylinderRotation(t).Apply(r3.Vec{Z: 1})
+		axis := fixture.CylinderRotation(t).Apply(r3.Vec{X: 0, Y: 0, Z: 1})
 		idealMass := math.Pi * 6 * 6 * 30 / 1000
 		transverse, axial := idealMass*(3*6*6+30*30)/12, idealMass*6*6/2
 		for name, component := range map[string]float64{"inertia xx": axis.X, "inertia yy": axis.Y, "inertia zz": axis.Z} {
