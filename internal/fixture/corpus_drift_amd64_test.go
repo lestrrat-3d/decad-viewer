@@ -65,6 +65,9 @@ func TestCorpusMatchesProducer(t *testing.T) {
 				"producer bytes for %s differ from the corpus; regenerate with -update", p)
 		}
 	}
+	p := "current/" + fixture.AssemblyName + ".step"
+	require.Equal(t, want[p], sum(fixture.AssemblySTEP(t)),
+		"producer bytes for %s differ from the corpus; regenerate with -update", p)
 }
 
 // updateCorpus applies step 3 of the bump procedure.
@@ -102,7 +105,7 @@ func updateCorpus(t *testing.T) {
 			rel := "current/" + name + "." + format
 			entry := fixture.ManifestFile{
 				Path: rel, Fixture: name, Format: format, SHA256: sum(data),
-				Min: box.Min, Max: box.Max, Sheet: body.Kind() == decad.BodySheet,
+				Min: box.Min, Max: box.Max, Sheet: body.Kind() == decad.BodySheet, Assembly: false,
 			}
 
 			if prev, ok := oldByPath[rel]; ok && prev.SHA256 != entry.SHA256 {
@@ -121,10 +124,41 @@ func updateCorpus(t *testing.T) {
 		}
 	}
 
+	m.Files = append(m.Files, assemblyEntries(t, oldByPath, old.Decad, hasCompat)...)
+
 	slices.SortFunc(m.Files, func(a, b fixture.ManifestFile) int { return strings.Compare(a.Path, b.Path) })
 	out, err := json.MarshalIndent(m, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(corpusDir, fixture.ManifestName), append(out, '\n'), 0o644))
+}
+
+// assemblyEntries writes the assembly fixture's current file and returns its
+// manifest entries, keeping the old bytes under compat/ as updateCorpus does for
+// the other fixtures.
+func assemblyEntries(t *testing.T, oldByPath map[string]fixture.ManifestFile, oldDecad string,
+	hasCompat map[string]struct{},
+) []fixture.ManifestFile {
+	t.Helper()
+	data := fixture.AssemblySTEP(t)
+	rel := "current/" + fixture.AssemblyName + ".step"
+	lo, hi := fixture.AssemblyBounds(fixture.AssemblyItems(t))
+	entry := fixture.ManifestFile{
+		Path: rel, Fixture: fixture.AssemblyName, Format: "step", SHA256: sum(data),
+		Min: lo, Max: hi, Sheet: false, Assembly: true,
+	}
+	var kept []fixture.ManifestFile
+	if prev, ok := oldByPath[rel]; ok && prev.SHA256 != entry.SHA256 {
+		if _, has := hasCompat[fixture.AssemblyName+".step"]; !has {
+			moved := "compat/" + oldDecad + "/" + fixture.AssemblyName + ".step"
+			prevBytes, err := os.ReadFile(filepath.Join(corpusDir, rel))
+			require.NoError(t, err)
+			writeCorpusFile(t, moved, prevBytes)
+			prev.Path = moved
+			kept = append(kept, prev)
+		}
+	}
+	writeCorpusFile(t, rel, data)
+	return append(kept, entry)
 }
 
 // producerBytes returns the bytes decad writes for a fixture in a corpus

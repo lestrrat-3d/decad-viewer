@@ -10,10 +10,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/color"
 	"io"
 
 	"github.com/lestrrat-3d/decad"
 	"github.com/lestrrat-3d/decad/bodywire"
+	"github.com/lestrrat-3d/r3"
 	"github.com/lestrrat-3d/units"
 )
 
@@ -99,6 +101,12 @@ type Body struct {
 	ChordMM float64
 	// SenderBound is the sender's claimed boundary bound.
 	SenderBound SenderBound
+	// Name is the occurrence's name for a body of a STEP assembly, and empty
+	// for every other body.
+	Name string
+	// Color is the colour the STEP assembly states for the body's part, or nil
+	// when it states none or the body is not from an assembly. A is always 255.
+	Color *color.RGBA
 }
 
 // Decode reads r and returns the bodies in input order, or no bodies and an
@@ -122,11 +130,7 @@ func Decode(ctx context.Context, r io.Reader, lim Limits) ([]Body, error) {
 		return nil, err
 	}
 	if isSTEP(data) {
-		b, err := decodeSTEP(ctx, data, lim)
-		if err != nil {
-			return nil, err
-		}
-		return []Body{b}, nil
+		return decodeSTEP(ctx, data, lim)
 	}
 	frames, err := splitFrames(data, lim)
 	if err != nil {
@@ -168,23 +172,66 @@ func isSTEP(data []byte) bool {
 	return bytes.HasPrefix(bytes.TrimLeft(data, " \t\r\n"), []byte(stepHeader))
 }
 
-// decodeSTEP hands a STEP file to decad. decad refuses a mesh over the
-// triangle limit before it allocates the triangles, and an assembly or a
-// surface it cannot read is decad.ErrUnsupported.
-func decodeSTEP(ctx context.Context, data []byte, lim Limits) (Body, error) {
-	mesh, err := decad.ReadSTEP(ctx, bytes.NewReader(data),
+// decodeSTEP hands a STEP file to decad's assembly reader. A file without
+// assembly structure is one body, exactly as decad.ReadSTEP reads it. An
+// assembly gives one body per occurrence, named, coloured and placed as the
+// file states; occurrences of one part each get their own placed copy of its
+// mesh. decad refuses a mesh over the triangle limit before it allocates the
+// triangles, and a structure or surface it cannot read is decad.ErrUnsupported.
+func decodeSTEP(ctx context.Context, data []byte, lim Limits) ([]Body, error) {
+	asm, err := decad.ReadSTEPAssembly(ctx, bytes.NewReader(data),
 		decad.WithMaxMeshTriangles(lim.MaxTriangles), decad.WithMaxMeshBytes(lim.MaxInputBytes))
 	if err != nil {
-		return Body{}, err
+		return nil, err
 	}
-	rep := mesh.Report()
-	if rep.Triangles > lim.MaxTriangles {
-		return Body{}, fmt.Errorf("%w: body has %d triangles, limit %d", ErrLimit, rep.Triangles, lim.MaxTriangles)
+	if len(asm.Occurrences) > lim.MaxBodies {
+		return nil, fmt.Errorf("%w: assembly has %d parts, limit %d", ErrLimit, len(asm.Occurrences), lim.MaxBodies)
 	}
-	return Body{
-		Mesh: mesh, Sheet: rep.BoundaryEdges > 0, Magic: "STEP", ChordMM: STEPChordMM,
-		SenderBound: SenderBound{Present: false, MM: 0},
-	}, nil
+	isAssembly := asm.Name != ""
+	var decoded int64
+	bodies := make([]Body, 0, len(asm.Occurrences))
+	for _, occ := range asm.Occurrences {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		mesh := occ.Product.Mesh
+		rep := mesh.Report()
+		if rep.Triangles > lim.MaxTriangles {
+			return nil, fmt.Errorf("%w: body has %d triangles, limit %d", ErrLimit, rep.Triangles, lim.MaxTriangles)
+		}
+		// Each placed copy stays in memory, so it counts against the decoded total.
+		decoded += int64(rep.Vertices+rep.Triangles) * meshEntryBytes
+		if decoded > lim.MaxDecodedBytes {
+			return nil, fmt.Errorf("%w: decoded meshes are larger than %d bytes", ErrLimit, lim.MaxDecodedBytes)
+		}
+		b := Body{
+			Mesh: mesh, Sheet: rep.BoundaryEdges > 0, Magic: "STEP", ChordMM: STEPChordMM,
+			SenderBound: SenderBound{Present: false, MM: 0}, Name: "", Color: nil,
+		}
+		if isAssembly {
+			b.Name, b.Color = occ.Name, occ.Product.Color
+			if !occ.Placement.Equal(r3.Identity(), 0) {
+				if b.Mesh, err = place(ctx, mesh, occ.Placement); err != nil {
+					return nil, err
+				}
+			}
+		}
+		bodies = append(bodies, b)
+	}
+	return bodies, nil
+}
+
+// meshEntryBytes is the size of one vertex or one triangle of a decad.MeshBody:
+// three float64 or three ints.
+const meshEntryBytes = 24
+
+// place returns a copy of mesh moved by the rigid transform t.
+func place(ctx context.Context, mesh *decad.MeshBody, t r3.Transform) (*decad.MeshBody, error) {
+	verts := mesh.Vertices()
+	for i, v := range verts {
+		verts[i] = t.Apply(v)
+	}
+	return decad.NewMeshBody(ctx, verts, mesh.Triangles())
 }
 
 // decodeFrame hands one frame to decad and tessellates the result.
@@ -195,7 +242,7 @@ func decodeFrame(ctx context.Context, frame []byte, lim Limits) (Body, error) {
 	}
 	body := Body{
 		Mesh: nil, Sheet: wire.IsSheet(), Magic: string(frame[:magicLen]), ChordMM: lim.ChordMM,
-		SenderBound: SenderBound{Present: false, MM: 0},
+		SenderBound: SenderBound{Present: false, MM: 0}, Name: "", Color: nil,
 	}
 	if bound, ok := wire.SourceBoundaryBound(); ok {
 		mm, err := bound.In(units.Millimeter)

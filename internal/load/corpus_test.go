@@ -25,6 +25,10 @@ func TestCorpusDecode(t *testing.T) {
 
 	decoded := 0
 	for _, f := range m.Files {
+		// The assembly has four bodies; TestAssembly* read it.
+		if f.Assembly {
+			continue
+		}
 		decoded++
 		t.Run(f.Path, func(t *testing.T) {
 			data, err := fs.ReadFile(corpus, f.Path)

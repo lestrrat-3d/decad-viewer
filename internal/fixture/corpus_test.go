@@ -119,6 +119,9 @@ func TestCorpusManifest(t *testing.T) {
 		}
 	}
 
+	_, ok := current[fixture.AssemblyName+".step"]
+	require.True(t, ok, "no current step file for the assembly fixture")
+
 	err = fs.WalkDir(corpus, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || p == fixture.ManifestName {
 			return err
@@ -142,7 +145,8 @@ func TestCorpusDecodes(t *testing.T) {
 
 	for _, f := range m.Files {
 		// The binary frames are decoded by internal/load's corpus test.
-		if f.Format != "step" {
+		// decad.ReadSTEP refuses an assembly; internal/load's tests read it.
+		if f.Format != "step" || f.Assembly {
 			continue
 		}
 		t.Run(f.Path, func(t *testing.T) {

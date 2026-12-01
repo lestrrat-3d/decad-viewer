@@ -4,15 +4,12 @@ import (
 	"bytes"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lestrrat-3d/decad"
 	"github.com/lestrrat-3d/decad-viewer/internal/fixture"
 	"github.com/lestrrat-3d/decad-viewer/internal/load"
 	"github.com/lestrrat-3d/decad-viewer/internal/vtest"
-	"github.com/lestrrat-3d/decad/export"
 	"github.com/lestrrat-3d/r3"
-	"github.com/lestrrat-3d/units"
 	"github.com/stretchr/testify/require"
 )
 
@@ -84,22 +81,6 @@ func TestSTEPSheet(t *testing.T) {
 	const boundaryMM = 2*5 + 2*30
 	require.InDelta(t, mmSquared(t, want.Value), mmSquared(t, got.Value),
 		sheetAreaTol(mmSquared(t, want.Bound), mmSquared(t, got.Bound), boundaryMM))
-}
-
-// TestSTEPAssembly catches a silent empty scene: an assembly written by
-// export.STEPItems is decad.ErrUnsupported and yields no bodies.
-func TestSTEPAssembly(t *testing.T) {
-	var buf bytes.Buffer
-	items := []export.STEPItem{
-		{Name: "a", Body: fixture.Build(t, "box"), Placement: r3.Identity(), Tolerance: units.Value{}, Color: nil},
-		{Name: "b", Body: fixture.Build(t, "box"), Placement: r3.Identity(), Tolerance: units.Value{}, Color: nil},
-	}
-	require.NoError(t, export.STEPItems(t.Context(), &buf, items, units.Millimeters(fixture.STEPToleranceMM),
-		export.WithSTEPTimestamp(time.Unix(0, 0).UTC()), export.WithSTEPName("assembly"),
-		export.WithSTEPAuthor("decad-viewer"), export.WithSTEPOrganization("decad-viewer")))
-	bodies, err := load.Decode(t.Context(), &buf, testLimits(chordMM))
-	require.ErrorIs(t, err, decad.ErrUnsupported)
-	require.Nil(t, bodies)
 }
 
 // TestSTEPSniffing catches the wrong reader on STEP-looking input: leading

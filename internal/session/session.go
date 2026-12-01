@@ -161,9 +161,10 @@ func (s *Session) Load(ctx context.Context, bodies []load.Body, names []string) 
 
 // Add appends the bodies to the shown scene and fits the camera to the whole.
 // Every body is prepared first and the scene changes only when all succeed; a
-// failure leaves the previous scene and camera untouched. names labels the
-// bodies; a missing name is "body N". New bodies take the next palette colour
-// and are visible.
+// failure leaves the previous scene and camera untouched. A body that carries
+// its own name (a part of a STEP assembly) keeps it; otherwise names labels the
+// body and a missing name is "body N". A body takes the colour it carries, or
+// else the next palette colour, and is visible.
 func (s *Session) Add(ctx context.Context, bodies []load.Body, names []string) error {
 	return s.add(ctx, bodies, names, true)
 }
@@ -183,12 +184,19 @@ func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, k
 			return err
 		}
 		name := fmt.Sprintf("body %d", base+i+1)
-		if i < len(names) && names[i] != "" {
+		switch {
+		case b.Name != "":
+			name = b.Name
+		case i < len(names) && names[i] != "":
 			name = names[i]
+		}
+		col := palette[(base+i)%len(palette)]
+		if b.Color != nil {
+			col = [4]float32{float32(b.Color.R) / 255, float32(b.Color.G) / 255, float32(b.Color.B) / 255, 1}
 		}
 		all = append(all, Body{
 			Name: name, Mesh: mesh, Source: b.Mesh, props: nil, Sheet: b.Sheet, Magic: b.Magic, ChordMM: b.ChordMM, SenderBound: b.SenderBound,
-			Color: palette[(base+i)%len(palette)], Visible: true,
+			Color: col, Visible: true,
 		})
 	}
 	s.bodies = all

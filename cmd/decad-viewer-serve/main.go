@@ -120,6 +120,7 @@ var sampleScenes = []struct {
 	files []string
 }{
 	{"Four parts: box, plate, cylinder, hollow cube", []string{"box.dcs", "plate-hole.dcs", "cylinder-rotated.dcs", "cavity.dcs"}},
+	{"Assembly: plate, two blocks and a cone", []string{"assembly.step"}},
 	{"Plate with a hole", []string{"plate-hole.dcs"}},
 	{"Cone", []string{"cone.dcs"}},
 	{"Open sheet", []string{"sheet-open.dcs"}},
