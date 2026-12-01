@@ -203,8 +203,6 @@ What to try on a SpaceMouse Pro Wireless (Windows, Chrome or Edge, viewer on `lo
 
 ## Known limits
 
-- decad cannot always prove the inertia of a mesh, for example a rotated cylinder tessellated at 0.06 mm or coarser. The
-  readout then keeps the mass of decad's volume and says centre and inertia are unavailable.
 - A STEP assembly's parts carry no face or edge identity, since decad's assembly reader returns meshes only. Their faces
   and edges come from the crease angle and their readings from the mesh.
 - Section readings describe the decoded mesh. Sheets and meshes that are not closed solids have none, and a plane
