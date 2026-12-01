@@ -74,6 +74,17 @@ type Mesh struct {
 // more than opt.MaxTriangles triangles, or one whose coordinates relative to
 // its centre do not fit in float32, is load.ErrLimit.
 func Prepare(ctx context.Context, m *decad.MeshBody, opt Options) (*Mesh, error) {
+	return PrepareIdentity(ctx, m, nil, opt)
+}
+
+// PrepareIdentity is Prepare for a mesh whose faces and edges decad states.
+// With a non-nil id, a face is decad's face and an edge is decad's edge: the
+// triangles of face k carry id k and the segments of edge e carry chain e, so
+// a tangent fillet stays its own face and a small circle stays one edge. A
+// seam edge, whose two uses lie in one face, is not drawn. With a nil id the
+// faces and chains are found from the crease angle, as Prepare does. An id
+// that does not fit the mesh is load.ErrMalformed.
+func PrepareIdentity(ctx context.Context, m *decad.MeshBody, id *load.Identity, opt Options) (*Mesh, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -90,6 +101,11 @@ func Prepare(ctx context.Context, m *decad.MeshBody, opt Options) (*Mesh, error)
 		return nil, err
 	}
 	verts, tris := m.Vertices(), m.Triangles()
+	if id != nil {
+		if err := checkIdentity(id, len(verts), len(tris)); err != nil {
+			return nil, err
+		}
+	}
 
 	faces, err := faceNormals(ctx, verts, tris)
 	if err != nil {
@@ -103,8 +119,63 @@ func Prepare(ctx context.Context, m *decad.MeshBody, opt Options) (*Mesh, error)
 	if err := out.buildSurface(ctx, verts, tris, faces, math.Cos(opt.CreaseAngle)); err != nil {
 		return nil, err
 	}
+	if id != nil {
+		out.applyIdentity(verts, faces, id)
+		return out, nil
+	}
 	out.buildEdges(verts, tris, faces, math.Cos(opt.CreaseAngle))
 	return out, nil
+}
+
+// checkIdentity fails unless id names a face for every one of the nTris
+// triangles and only vertices below nVerts.
+func checkIdentity(id *load.Identity, nVerts, nTris int) error {
+	if len(id.TriFace) != nTris || len(id.EdgeVerts) != len(id.Edges) || len(id.Seam) != len(id.Edges) {
+		return fmt.Errorf("%w: identity has %d triangles, mesh has %d", load.ErrMalformed, len(id.TriFace), nTris)
+	}
+	for _, f := range id.TriFace {
+		if f < 0 || int(f) >= len(id.Faces) {
+			return fmt.Errorf("%w: identity names face %d of %d", load.ErrMalformed, f, len(id.Faces))
+		}
+	}
+	for _, e := range id.EdgeVerts {
+		for _, v := range e {
+			if v < 0 || v >= nVerts {
+				return fmt.Errorf("%w: identity names vertex %d of %d", load.ErrMalformed, v, nVerts)
+			}
+		}
+	}
+	return nil
+}
+
+// applyIdentity fills TriFace, Faces, EdgeSegments, EdgeChain and Chains from
+// decad's faces and edges. Each edge is the run of mesh vertices decad lists
+// along it, one segment per consecutive pair; a pair of equal vertices is
+// skipped.
+func (m *Mesh) applyIdentity(verts []r3.Vec, faces []face, id *load.Identity) {
+	m.TriFace = make([]int32, 0, len(m.Indices)/3)
+	for i := range faces {
+		if faces[i].ok {
+			m.TriFace = append(m.TriFace, id.TriFace[i])
+		}
+	}
+	m.Faces = len(id.Faces)
+	for e, run := range id.EdgeVerts {
+		if id.Seam[e] {
+			continue
+		}
+		for k := 0; k+1 < len(run); k++ {
+			if run[k] == run[k+1] {
+				continue
+			}
+			for _, v := range [2]int{run[k], run[k+1]} {
+				local := verts[v].Sub(m.Origin)
+				m.EdgeSegments = append(m.EdgeSegments, float32(local.X), float32(local.Y), float32(local.Z))
+			}
+			m.EdgeChain = append(m.EdgeChain, int32(e))
+		}
+	}
+	m.Chains = len(id.Edges)
 }
 
 // checkRange fails when a position relative to the origin would overflow

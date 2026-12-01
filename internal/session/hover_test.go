@@ -35,7 +35,7 @@ func TestHoverReadout(t *testing.T) {
 	require.Equal(t, r3.Vec{X: 8, Y: 2, Z: 5}, h.Point)
 	require.True(t, h.HasItem)
 	require.Equal(t, session.Selection{Kind: session.KindFace, Body: 0, Index: face}, h.Item)
-	require.Equal(t, "box: face "+itoa(face+1), h.Label)
+	require.Equal(t, "box: face "+itoa(face+1)+" (plane)", h.Label)
 
 	var j struct {
 		Point *[3]float64 `json:"point"`

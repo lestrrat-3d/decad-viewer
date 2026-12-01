@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 
 	"github.com/chromedp/chromedp"
@@ -75,7 +76,7 @@ func TestViewerDistanceMeasure(t *testing.T) {
 }
 
 // TestViewerSelectionReadouts catches readings that do not reach the page: a click
-// in the top view selects the top face, whose area reads 200 mm² from the mesh,
+// in the top view selects the top face, whose area reads decad's exact 200 mm²,
 // and in body mode the box reads decad's exact 1000 mm³ and 700 mm².
 func TestViewerSelectionReadouts(t *testing.T) {
 	v := openViewer(t)
@@ -91,7 +92,7 @@ func TestViewerSelectionReadouts(t *testing.T) {
 	require.Contains(t, title, "face")
 	area := rowValue(t, rows, "area")
 	require.InDelta(t, 200, area.Value, 1e-9)
-	require.Equal(t, "mesh", area.Source)
+	require.Equal(t, "decad", area.Source)
 
 	require.Empty(t, v.run(t, "pickmode", "body"))
 	v.click(t, 128, 128)
@@ -102,5 +103,50 @@ func TestViewerSelectionReadouts(t *testing.T) {
 	require.InDelta(t, 1000, vol.Value, 1e-9)
 	require.Equal(t, "decad", vol.Source)
 	require.InDelta(t, 700, rowValue(t, rows, "area").Value, 1e-9)
+	v.requireNoPanics(t)
+}
+
+// TestViewerFaceAndEdgeIdentity catches a face or edge taken from the crease
+// angle instead of decad's: the 20 x 10 x 5 box with 2 mm fillets along X, seen
+// from above (8 px per mm, the frame centre at (10, 5)). The pixel of the point
+// (8, 0.5), on the fillet beside the near top edge, selects that fillet alone,
+// named as a cylinder, with decad's closed-form area 20 pi mm². The pixel of
+// (8, 2), on the tangent line where the fillet meets the top plane, selects an
+// edge of exactly 20 mm that the crease angle cannot find. The end arc at
+// (0, 1) is a quarter circle of length pi.
+func TestViewerFaceAndEdgeIdentity(t *testing.T) {
+	v := openViewer(t)
+	msg, n := v.load(t, corpus(t, "rounded-box"))
+	require.Empty(t, msg)
+	require.Equal(t, 1, n)
+	v.draw(t, topDown(5, 5))
+
+	only := func() (string, []readoutRow) {
+		got := v.readouts(t)
+		require.Len(t, got, 1)
+		for k, r := range got {
+			return k, r
+		}
+		return "", nil
+	}
+
+	v.click(t, 112, 164) // (8, 0.5)
+	title, rows := only()
+	require.Contains(t, title, "(cylinder)")
+	area := rowValue(t, rows, "area")
+	require.InDelta(t, 20*math.Pi, area.Value, 1e-9)
+	require.Equal(t, "decad", area.Source)
+
+	v.click(t, 112, 152) // (8, 2)
+	title, rows = only()
+	require.Contains(t, title, "edge")
+	length := rowValue(t, rows, "length")
+	require.Equal(t, 20.0, length.Value)
+	require.Equal(t, "decad", length.Source)
+
+	require.Empty(t, v.run(t, "pickmode", "edge"))
+	v.click(t, 48, 160) // (0, 1)
+	_, rows = only()
+	require.InDelta(t, math.Pi, rowValue(t, rows, "length").Value, 1e-9)
 	v.requireNoPanics(t)
 }

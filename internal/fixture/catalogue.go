@@ -26,6 +26,7 @@ var catalogue = []entry{
 	{"cavity", buildCavity},
 	{"cone", buildCone},
 	{"sheet-open", buildSheetOpen},
+	{"rounded-box", buildRoundedBox},
 }
 
 // The rotated cylinder is turned about an axis that is parallel to no world
@@ -84,6 +85,19 @@ func buildRect(t testing.TB, w, h, depth float64) *decad.Body {
 }
 
 func buildBox(t testing.TB) *decad.Body { return buildRect(t, 20, 10, 5) }
+
+// roundedBoxRadius is the radius in mm of the fillets of `rounded-box`.
+const roundedBoxRadius = 2
+
+// buildRoundedBox is the 20 x 10 x 5 box with the four edges parallel to X
+// rounded: six planes and four quarter cylinders, each tangent to the planes
+// beside it.
+func buildRoundedBox(t testing.TB) *decad.Body {
+	box := buildRect(t, 20, 10, 5)
+	body, err := decad.Fillet(box, decad.Edges(decad.ParallelTo(r3.Vec{X: 1, Y: 0, Z: 0})), mm(roundedBoxRadius)).Do(t.Context())
+	require.NoError(t, err)
+	return body
+}
 
 func buildPlateHole(t testing.TB) *decad.Body {
 	s := newSketch(t)

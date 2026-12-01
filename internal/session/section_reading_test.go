@@ -224,7 +224,7 @@ func sphereBody(t testing.TB, lat, lon int) load.Body {
 	}
 	m, err := decad.NewMeshBody(t.Context(), vs, tr)
 	require.NoError(t, err)
-	return load.Body{Mesh: m, Sheet: false, Magic: "TEST", ChordMM: 0, SenderBound: load.SenderBound{Present: false, MM: 0}, Name: "", Color: nil}
+	return load.Body{Mesh: m, Sheet: false, Magic: "TEST", ChordMM: 0, SenderBound: load.SenderBound{Present: false, MM: 0}, Name: "", Color: nil, Identity: nil}
 }
 
 // TestSectionSettleLargeBody catches a big body that is cut inside State, which

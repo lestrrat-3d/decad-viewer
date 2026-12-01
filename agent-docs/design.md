@@ -37,8 +37,10 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
   length of a selected edge, and a selected body's bounds, area, volume, mass, centre and inertia.
 - Output: a PNG screenshot of the frame, and the view state saved as JSON and restored: camera, display mode,
   background, pick mode, section, and each body's visibility and colour.
-- A mesh has no source faces. A face is a connected set of triangles that meet at less than the crease angle, so a
-  tangent fillet merges with its neighbours; an edge is a chain of feature segments (see `meshprep`).
+- A face and an edge are decad's when decad states them (`load.Identity`): the faces and edges of a `DCS1` frame, a
+  labelled `DCS2` frame, a `DCS4` frame or a single-body STEP file. A body with none (a legacy `DCS3` sheet, an
+  unlabelled `DCS2` frame, the parts of a STEP assembly) has faces that are connected sets of triangles meeting at less
+  than the crease angle and edges that are chains of feature segments (see `meshprep`).
 - Input that starts with neither a frame magic nor the STEP header is `load.ErrMalformed`. A nested STEP assembly or a STEP
   surface decad's reader does not support is `decad.ErrUnsupported`.
 
@@ -92,8 +94,10 @@ A failed load leaves the previous meshes and camera in place.
 
 ### `internal/load`
 
-- `Decode(ctx, io.Reader, Limits) ([]Body, error)`. Input that starts with `ISO-10303-21;` after white space goes to
-  `decad.ReadSTEPAssembly` with the triangle and byte limits. Each body has `Magic` `"STEP"`, `ChordMM`
+- `Decode(ctx, io.Reader, Limits) ([]Body, error)`. Input that starts with `ISO-10303-21;` after white space goes
+  first to `bodywire.ReadSTEP` and `TessellateTopology` at the STEP chord, which give one body with decad's faces and
+  edges. A file that reader refuses (an assembly, a surface or structure it does not read) goes to
+  `decad.ReadSTEPAssembly` with the triangle and byte limits and the chord as an option; its bodies carry no identity. Each body has `Magic` `"STEP"`, `ChordMM`
   `Limits.STEPChord` (decad's 0.01 mm, `load.STEPChordMM`, when that is zero), no sender bound, and `Sheet` set when its mesh has boundary edges.
   A file without assembly structure is one body, with the mesh `decad.ReadSTEP` gives and no name or colour. An
   assembly is one body per occurrence: `Name` is the occurrence's name, `Color` is its part's colour (nil when the file
@@ -105,8 +109,12 @@ A failed load leaves the previous meshes and camera in place.
   `DefaultLimits()` returns the viewer's values. `ChordMM` must lie in `[MinChordMM, MaxChordMM]` (0.0005 to 10 mm),
   else `ErrLimit`. It applies to wire frames only. `STEPChord` is the chord for STEP input, single body or assembly,
   passed as `decad.WithChordTolerance`; zero keeps decad's 0.01 mm and any other value has the same range and error.
-- `Body{Mesh *decad.MeshBody, Sheet bool, Magic string, ChordMM float64, SenderBound, Name string, Color *color.RGBA}`. `SenderBound` records the
+- `Body{Mesh *decad.MeshBody, Sheet bool, Magic string, ChordMM float64, SenderBound, Name string, Color *color.RGBA,
+  Identity *Identity}`. `Identity` is nil when decad states no faces. `SenderBound` records the
   bound a `DCS2`, `DCS3` or `DCS4` sender claims, and is never presented as proven.
+- `Identity{Faces []*bodywire.Face, Edges []*bodywire.Edge, TriFace []int32, EdgeVerts [][]int, Seam []bool}` is decad's
+  face of every mesh triangle (a position in `Faces`) and the mesh vertices along every edge from `Tessellation`, with
+  `Edge.IsSeam`. A wire frame is tessellated with `TessellateTopology`, whose mesh equals `Tessellate`'s.
 - Errors: `ErrMalformed` for framing faults, `ErrLimit` for limits L1 enforces, decad's sentinels unchanged, and the
   context error.
 
@@ -146,8 +154,12 @@ A failed load leaves the previous meshes and camera in place.
   `Centroid` and `Inertia` (tensor about the centroid at unit density, mm^5, mixed entries with the physical sign),
   computed here by signed tetrahedra from the bounds centre. decad has no public mass reading for a mesh body, so
   these two are the mesh's own: they differ from the source solid by the tessellation, by about chord/radius.
-- `FaceArea(mesh, triangles)` and `ChainLength(mesh, segments)` are the tessellation's area and polyline length,
-  under the source's by about chord/radius for curved faces and edges and exact for planar faces and straight edges.
+- `ReceivedFaceArea(ctx, *bodywire.Face)` and `ReceivedEdgeLength(ctx, *bodywire.Edge)` give decad's area and length of a
+  received face or edge with decad's bound; they do not depend on the chord. `SurfaceName` names a surface kind. A face
+  or edge decad does not measure (`decad.ErrUnsupported`) is read from the mesh instead.
+- `FaceArea(mesh, triangles)` and `ChainLength(mesh, segments)` are the tessellation's area and polyline length, the
+  readings of a body without identity: under the source's by about chord/radius for curved faces and edges and exact
+  for planar faces and straight edges.
   `Between(a, b)` is the delta and length of two points, and `MassGrams(volume, density)` at g/cm³.
 - `CutSection(ctx, *decad.MeshBody, axis, offset) (Section, error)` calls `MeshBody.Section` with the plane
   perpendicular to the world axis (`PlaneFrame`: normal +axis, so the cut does not depend on the side a plane keeps).
@@ -190,6 +202,9 @@ A failed load leaves the previous meshes and camera in place.
 - `Key(KeyEvent) bool`: 1 to 7 front, back, left, right, top, bottom, iso; f or Home fit; p toggles the projection;
   arrows orbit 15 degrees, with shift they pan; plus and minus zoom about the centre. Keys held with ctrl, alt or meta
   return false.
+- A face label names its surface kind: `box.dcs: face 3 (cylinder)`. A face's readout is `area` and an edge's is `length`,
+  from decad with its bound and source `decad`; a face or edge without identity, or one decad does not measure, reads
+  from the mesh with source `mesh`. Readings are cached per body and take at most five seconds each.
 - A click is a primary-button press and release (or a one-finger tap) that moves under 4 px and is not part of a
   two-finger gesture. It selects under the pick mode `auto` (the edge within 6 px, else the face), `body`, `face` or
   `edge`; shift, ctrl or meta toggles instead of replacing, and a click on nothing clears. The cursor of a pointer that
@@ -295,14 +310,20 @@ A failed load leaves the previous meshes and camera in place.
   `decadViewer.spacemouse`: `report` decodes, updates the navigator, runs button actions through `Session.Command` and
   moves the camera each animation frame through `Session.Navigate` while an axis is held. `describe` only decodes.
 
-### `internal/meshprep`### `internal/meshprep`
+### `internal/meshprep`
 
 - `Prepare(ctx, *decad.MeshBody, Options) (*Mesh, error)`; `DefaultOptions()` uses a 30 degree crease angle.
+  `PrepareIdentity(ctx, *decad.MeshBody, *load.Identity, Options)` is `Prepare` with decad's faces and edges: `TriFace`
+  holds decad's face index per triangle, `Faces` the face count, each non-seam edge's run of vertices becomes one
+  segment per consecutive pair with `EdgeChain` the edge index, and `Chains` the edge count. An identity that does not
+  fit the mesh is `load.ErrMalformed`. With a nil identity it equals `Prepare`.
 - `Mesh{Origin, Min, Max r3.Vec; Positions, Normals []float32; Indices []uint32; EdgeSegments []float32; Degenerate int}`.
   `Origin` is the bounds centre in float64. `Positions` are `float32(vertex - Origin)`.
 - At each source vertex the incident triangles join the first group whose normal is within the crease angle of
-  theirs. Each group is one output vertex with the area-weighted normal. Edge segments are the boundary edges, the
+  theirs. Each group is one output vertex with the area-weighted normal. Without identity, edge segments are the boundary edges, the
   edges three or more triangles share, and the edges whose two faces differ by at least the crease angle.
+- Without identity, faces and chains are found from the crease angle: a face is a set of triangles joined across
+  smooth edges, a chain a run of feature segments that turn by less than 60 degrees.
 - Zero-area triangles are dropped and counted in `Mesh.Degenerate`. A mesh over `Options.MaxTriangles`, or whose
   extent does not fit in float32, is `load.ErrLimit`.
 

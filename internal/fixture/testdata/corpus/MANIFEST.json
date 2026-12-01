@@ -313,6 +313,40 @@
       "sheet": false
     },
     {
+      "path": "current/rounded-box.dcs",
+      "fixture": "rounded-box",
+      "format": "dcs",
+      "sha256": "d7a4ed63655f3d975a1595adf49366df7a050186139cb8b542c441a581317626",
+      "min": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "max": {
+        "X": 20,
+        "Y": 10,
+        "Z": 5
+      },
+      "sheet": false
+    },
+    {
+      "path": "current/rounded-box.step",
+      "fixture": "rounded-box",
+      "format": "step",
+      "sha256": "36f613930db71730d330092cf527a59ff07277135e5ef4744a86f56d5159162a",
+      "min": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "max": {
+        "X": 20,
+        "Y": 10,
+        "Z": 5
+      },
+      "sheet": false
+    },
+    {
       "path": "current/sheet-open.dcs",
       "fixture": "sheet-open",
       "format": "dcs",

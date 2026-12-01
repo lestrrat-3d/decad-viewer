@@ -38,6 +38,11 @@ type Body struct {
 	Source *decad.MeshBody
 	// props caches the measurement of Source, read on first use.
 	props *measure.Body
+	// Identity is decad's face and edge identity of the body, nil when decad
+	// states none and faces and edges come from the crease angle.
+	Identity *load.Identity
+	// received caches decad's readings of Identity's faces and edges.
+	received *receivedReadings
 	// Color is the base colour of the body's surfaces and Visible is false when
 	// the body is hidden. A hidden body is neither drawn nor picked.
 	Color   [4]float32
@@ -179,7 +184,7 @@ func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, k
 	}
 	base := len(all)
 	for i, b := range bodies {
-		mesh, err := meshprep.Prepare(ctx, b.Mesh, meshprep.DefaultOptions())
+		mesh, err := meshprep.PrepareIdentity(ctx, b.Mesh, b.Identity, meshprep.DefaultOptions())
 		if err != nil {
 			return err
 		}
@@ -195,7 +200,7 @@ func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, k
 			col = [4]float32{float32(b.Color.R) / 255, float32(b.Color.G) / 255, float32(b.Color.B) / 255, 1}
 		}
 		all = append(all, Body{
-			Name: name, Mesh: mesh, Source: b.Mesh, props: nil, Sheet: b.Sheet, Magic: b.Magic, ChordMM: b.ChordMM, SenderBound: b.SenderBound,
+			Name: name, Mesh: mesh, Source: b.Mesh, props: nil, Identity: b.Identity, received: newReceivedReadings(), Sheet: b.Sheet, Magic: b.Magic, ChordMM: b.ChordMM, SenderBound: b.SenderBound,
 			Color: col, Visible: true,
 		})
 	}

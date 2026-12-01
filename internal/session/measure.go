@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/lestrrat-3d/decad"
 	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
 	"github.com/lestrrat-3d/decad-viewer/internal/measure"
 	"github.com/lestrrat-3d/r3"
@@ -238,6 +239,15 @@ func (s *Session) distanceReadout() Readout {
 
 func (s *Session) faceReadout(sel Selection) Readout {
 	b := s.bodies[sel.Body]
+	if q, ok := s.receivedFaceArea(sel.Body, sel.Index); ok {
+		note := "decad's area of the received face"
+		if b.Identity.Faces[sel.Index].Kind() == decad.KindFaceted {
+			note = "decad's sum of the received facets of the face"
+		}
+		return Readout{Title: s.label(sel), Rows: []Row{{
+			Name: "area", Value: q.Value, Unit: "mm²", Bound: q.Bound, Source: srcDecad, Note: note,
+		}}}
+	}
 	area := measure.FaceArea(b.Mesh, s.faceTriangles(sel))
 	return Readout{Title: s.label(sel), Rows: []Row{{
 		Name: "area", Value: area, Unit: "mm²", Bound: 0, Source: "mesh",
@@ -247,6 +257,11 @@ func (s *Session) faceReadout(sel Selection) Readout {
 
 func (s *Session) edgeReadout(sel Selection) Readout {
 	b := s.bodies[sel.Body]
+	if q, ok := s.receivedEdgeLength(sel.Body, sel.Index); ok {
+		return Readout{Title: s.label(sel), Rows: []Row{{
+			Name: "length", Value: q.Value, Unit: "mm", Bound: q.Bound, Source: srcDecad, Note: "decad's length of the received edge",
+		}}}
+	}
 	length := measure.ChainLength(b.Mesh, s.chainSegments(sel))
 	return Readout{Title: s.label(sel), Rows: []Row{{
 		Name: "length", Value: length, Unit: "mm", Bound: 0, Source: "mesh",

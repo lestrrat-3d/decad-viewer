@@ -323,6 +323,26 @@ func TestPhoneMeasureAndTap(t *testing.T) {
 	require.False(t, a.jsBool(t, shownJS("#measure-hint")))
 }
 
+// TestPhoneFaceIdentity catches a face label or reading that does not fit a
+// phone: a tap on the rounded box in face mode names a face and its surface kind
+// in the status line with decad's area, the readings page lists it, and the page
+// is no wider than the viewport.
+func TestPhoneFaceIdentity(t *testing.T) {
+	a := openPhone(t, phoneW, phoneH, nil, "rounded-box")
+	a.eval(t, `decadViewer.run("pickmode", "face")`, nil)
+	x, y := a.canvasCentre(t)
+	a.touch(t, input.TouchStart, [2]float64{x, y})
+	a.touch(t, input.TouchEnd)
+	a.waitJS(t, `document.getElementById("sel-info").textContent !== ""`)
+	info := a.text(t, "#sel-info")
+	require.Regexp(t, `rounded-box\.dcs: face [0-9]+ \((plane|cylinder)\)`, info)
+	require.True(t, a.jsBool(t, shownJS("#sel-info")))
+	require.True(t, a.jsBool(t, `document.documentElement.scrollWidth <= window.innerWidth`))
+	require.True(t, a.jsBool(t, `(() => { const e = document.getElementById("sel-info");
+		const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth; })()`))
+	require.Contains(t, a.state(t).Selection[0].Label, "(")
+}
+
 // TestPhoneExplode catches an exploded view a phone cannot find or leave: the
 // Explode tool opens the factor slider and the direction, a drag on the slider
 // explodes the scene and shows the banner, a direction tap sets the axis, and
