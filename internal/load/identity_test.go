@@ -181,7 +181,7 @@ func TestSTEPInputLimitDoesNotLimitMesh(t *testing.T) {
 	plate := fixture.Build(t, "plate-hole")
 	var assembly bytes.Buffer
 	require.NoError(t, export.STEPItems(t.Context(), &assembly, []export.STEPItem{
-		{Name: "plate", Body: plate, Placement: r3.Identity()},
+		{Name: "plate", Body: plate, Placement: r3.Identity(), Tolerance: units.Value{}, Color: nil},
 	}, units.Millimeters(fixture.STEPToleranceMM), export.WithSTEPName("assembly"),
 		export.WithSTEPAuthor("test"), export.WithSTEPOrganization("test")))
 	for name, data := range map[string][]byte{
