@@ -97,7 +97,7 @@ type Body struct {
 	// Mesh is the tessellation, in mm.
 	Mesh *decad.MeshBody
 	// Sheet reports whether the sender's body was a sheet. For STEP input it is
-	// true when the mesh has boundary edges.
+	// true when the received STEP product is a sheet.
 	Sheet bool
 	// Magic is the frame magic: "DCS1", "DCS2", "DCS3" or "DCS4", or "STEP" for a STEP file.
 	Magic string
@@ -195,13 +195,7 @@ func decodeSTEP(ctx context.Context, data []byte, lim Limits) ([]Body, error) {
 	if lim.STEPChord != 0 {
 		chord = lim.STEPChord
 	}
-	if bodies, ok, err := decodeSTEPBody(ctx, data, lim, chord, opts); err != nil || ok {
-		return bodies, err
-	}
-	if lim.STEPChord != 0 {
-		opts = append(opts, decad.WithChordTolerance(units.Millimeters(chord)))
-	}
-	asm, err := decad.ReadSTEPAssembly(ctx, bytes.NewReader(data), opts...)
+	asm, err := bodywire.ReadSTEPAssembly(ctx, bytes.NewReader(data), opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -209,13 +203,33 @@ func decodeSTEP(ctx context.Context, data []byte, lim Limits) ([]Body, error) {
 		return nil, fmt.Errorf("%w: assembly has %d parts, limit %d", ErrLimit, len(asm.Occurrences), lim.MaxBodies)
 	}
 	isAssembly := asm.Name != ""
+	type productMesh struct {
+		mesh     *decad.MeshBody
+		identity *Identity
+	}
+	products := make(map[*bodywire.STEPProduct]productMesh, len(asm.Products))
+	remaining := lim.MaxTriangles
+	for _, product := range asm.Products {
+		if remaining <= 0 {
+			return nil, fmt.Errorf("%w: assembly exceeds triangle limit", decad.ErrMeshTooLarge)
+		}
+		tess, err := product.Body.TessellateTopology(ctx, units.Millimeters(chord),
+			decad.WithMaxMeshTriangles(remaining), decad.WithMaxMeshBytes(lim.MaxInputBytes))
+		if err != nil {
+			return nil, fmt.Errorf("STEP product %q: %w", product.Name, err)
+		}
+		mesh := tess.Mesh()
+		remaining -= mesh.Report().Triangles
+		products[product] = productMesh{mesh: mesh, identity: newIdentity(product.Body, tess)}
+	}
 	var decoded int64
 	bodies := make([]Body, 0, len(asm.Occurrences))
 	for _, occ := range asm.Occurrences {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		mesh := occ.Product.Mesh
+		product := products[occ.Product]
+		mesh := product.mesh
 		rep := mesh.Report()
 		if rep.Triangles > lim.MaxTriangles {
 			return nil, fmt.Errorf("%w: body has %d triangles, limit %d", ErrLimit, rep.Triangles, lim.MaxTriangles)
@@ -226,8 +240,8 @@ func decodeSTEP(ctx context.Context, data []byte, lim Limits) ([]Body, error) {
 			return nil, fmt.Errorf("%w: decoded meshes are larger than %d bytes", ErrLimit, lim.MaxDecodedBytes)
 		}
 		b := Body{
-			Mesh: mesh, Sheet: rep.BoundaryEdges > 0, Magic: "STEP", ChordMM: chord,
-			SenderBound: SenderBound{Present: false, MM: 0}, Name: "", Color: nil, Identity: nil,
+			Mesh: mesh, Sheet: occ.Product.Body.IsSheet(), Magic: "STEP", ChordMM: chord,
+			SenderBound: SenderBound{Present: false, MM: 0}, Name: "", Color: nil, Identity: product.identity,
 		}
 		if isAssembly {
 			b.Name, b.Color = occ.Name, occ.Product.Color
@@ -285,33 +299,4 @@ func decodeFrame(ctx context.Context, frame []byte, lim Limits) (Body, error) {
 	}
 	body.Mesh = mesh
 	return body, nil
-}
-
-// decodeSTEPBody reads data as one body through decad's received-body reader,
-// which states the faces and edges of the file. It reports false, with no
-// error, when the file is not one the reader takes: an assembly, a structure or
-// surface it does not read, or a body it cannot tessellate. The caller then
-// reads it as an assembly, which gives the canonical error. A cancelled context
-// and a limit exceeded by a body the reader did take are errors.
-func decodeSTEPBody(ctx context.Context, data []byte, lim Limits, chord float64, opts []decad.MeshImportOption) ([]Body, bool, error) {
-	wire, err := bodywire.ReadSTEP(ctx, bytes.NewReader(data), opts...)
-	if err != nil {
-		return nil, false, ctx.Err()
-	}
-	tess, err := wire.TessellateTopology(ctx, units.Millimeters(chord), opts...)
-	if err != nil {
-		return nil, false, ctx.Err()
-	}
-	mesh := tess.Mesh()
-	rep := mesh.Report()
-	if rep.Triangles > lim.MaxTriangles {
-		return nil, false, fmt.Errorf("%w: body has %d triangles, limit %d", ErrLimit, rep.Triangles, lim.MaxTriangles)
-	}
-	if int64(rep.Vertices+rep.Triangles)*meshEntryBytes > lim.MaxDecodedBytes {
-		return nil, false, fmt.Errorf("%w: decoded meshes are larger than %d bytes", ErrLimit, lim.MaxDecodedBytes)
-	}
-	return []Body{{
-		Mesh: mesh, Sheet: rep.BoundaryEdges > 0, Magic: "STEP", ChordMM: chord,
-		SenderBound: SenderBound{Present: false, MM: 0}, Name: "", Color: nil, Identity: newIdentity(wire, tess),
-	}}, true, nil
 }

@@ -80,10 +80,10 @@ Selection
 - The cursor highlights what a click would select. A click selects the edge within 6 px, else the face under the
   cursor. The Pick menu limits it to faces, edges or bodies. Shift or Ctrl adds to the selection, a click on nothing
   clears it. The panel lists the selection.
-- A face and an edge are decad's own: the faces and edges a frame or a single-body STEP file states. A tangent fillet is
+- A face and an edge are decad's own: the faces and edges a frame or STEP product states. A tangent fillet is
   its own face, a circle is one edge, and the label of a face names its surface (plane, cylinder, cone, sphere, torus or
-  faceted). A body decad states no faces for (a legacy `DCS3` sheet, a faceted frame without labels, or a part of a STEP
-  assembly) falls back to patches of triangles that meet at less than 30 degrees and runs of feature segments, and its
+  faceted). A body decad states no faces for (a legacy `DCS3` sheet or a faceted product without labels) falls back to
+  patches of triangles that meet at less than 30 degrees and runs of feature segments, and its
   readings say they come from the mesh.
 
 Appearance
@@ -203,8 +203,6 @@ What to try on a SpaceMouse Pro Wireless (Windows, Chrome or Edge, viewer on `lo
 
 ## Known limits
 
-- A STEP assembly's parts carry no face or edge identity, since decad's assembly reader returns meshes only. Their faces
-  and edges come from the crease angle and their readings from the mesh.
 - Section readings describe the decoded mesh. Sheets and meshes that are not closed solids have none, and a plane
   through a vertex where loops touch reads area and perimeter but not the region count.
 - A nested STEP assembly is refused.

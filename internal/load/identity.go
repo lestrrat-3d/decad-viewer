@@ -7,7 +7,7 @@ import (
 // Identity is the face and edge identity decad states for a received body:
 // the faces and edges as handles, the face of every mesh triangle and the mesh
 // vertices along every edge. A body decad gives no identity for, such as a
-// legacy sheet frame or a STEP assembly part, has none.
+// legacy sheet frame or an unlabelled faceted STEP product, has none.
 type Identity struct {
 	// Faces and Edges are decad's handles. A face or edge is named by its
 	// position in these slices.
