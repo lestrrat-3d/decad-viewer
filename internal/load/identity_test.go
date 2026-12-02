@@ -13,6 +13,8 @@ import (
 	"github.com/lestrrat-3d/decad-viewer/internal/load"
 	"github.com/lestrrat-3d/decad-viewer/internal/vtest"
 	"github.com/lestrrat-3d/decad/bodywire"
+	"github.com/lestrrat-3d/decad/export"
+	"github.com/lestrrat-3d/r3"
 	"github.com/lestrrat-3d/units"
 	"github.com/stretchr/testify/require"
 )
@@ -169,6 +171,30 @@ func TestSTEPIdentityRefusal(t *testing.T) {
 			bodies, err := load.Decode(t.Context(), strings.NewReader(data), testLimits(chordMM))
 			require.ErrorIs(t, err, decad.ErrMalformedMesh)
 			require.Nil(t, bodies)
+		})
+	}
+}
+
+// TestSTEPInputLimitDoesNotLimitMesh checks that the input byte ceiling does
+// not reject a finer mesh whose decoded size remains within its own limit.
+func TestSTEPInputLimitDoesNotLimitMesh(t *testing.T) {
+	plate := fixture.Build(t, "plate-hole")
+	var assembly bytes.Buffer
+	require.NoError(t, export.STEPItems(t.Context(), &assembly, []export.STEPItem{
+		{Name: "plate", Body: plate, Placement: r3.Identity()},
+	}, units.Millimeters(fixture.STEPToleranceMM), export.WithSTEPName("assembly"),
+		export.WithSTEPAuthor("test"), export.WithSTEPOrganization("test")))
+	for name, data := range map[string][]byte{
+		"single": fixture.STEP(t, "plate-hole"), "assembly": assembly.Bytes(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			lim := load.DefaultLimits()
+			lim.MaxInputBytes = int64(len(data))
+			lim.STEPChord = load.MinChordMM
+			bodies, err := load.Decode(t.Context(), bytes.NewReader(data), lim)
+			require.NoError(t, err)
+			require.NotEmpty(t, bodies)
+			require.Greater(t, bodies[0].Mesh.Report().Triangles*48, len(data))
 		})
 	}
 }

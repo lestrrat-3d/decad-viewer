@@ -214,7 +214,7 @@ func decodeSTEP(ctx context.Context, data []byte, lim Limits) ([]Body, error) {
 			return nil, fmt.Errorf("%w: assembly exceeds triangle limit", decad.ErrMeshTooLarge)
 		}
 		tess, err := product.Body.TessellateTopology(ctx, units.Millimeters(chord),
-			decad.WithMaxMeshTriangles(remaining), decad.WithMaxMeshBytes(lim.MaxInputBytes))
+			decad.WithMaxMeshTriangles(remaining))
 		if err != nil {
 			return nil, fmt.Errorf("STEP product %q: %w", product.Name, err)
 		}
