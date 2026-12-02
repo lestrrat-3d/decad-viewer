@@ -38,8 +38,8 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 - Output: a PNG screenshot of the frame, and the view state saved as JSON and restored: camera, display mode,
   background, pick mode, section, and each body's visibility and colour.
 - A face and an edge are decad's when decad states them (`load.Identity`): the faces and edges of a `DCS1` frame, a
-  labelled `DCS2` frame, a `DCS4` frame or a single-body STEP file. A body with none (a legacy `DCS3` sheet, an
-  unlabelled `DCS2` frame, the parts of a STEP assembly) has faces that are connected sets of triangles meeting at less
+  labelled `DCS2` frame, a `DCS4` frame or a STEP product. A body with none (a legacy `DCS3` sheet or an
+  unlabelled faceted record) has faces that are connected sets of triangles meeting at less
   than the crease angle and edges that are chains of feature segments (see `meshprep`).
 - Input that starts with neither a frame magic nor the STEP header is `load.ErrMalformed`. A nested STEP assembly or a STEP
   surface decad's reader does not support is `decad.ErrUnsupported`.
@@ -95,10 +95,10 @@ A failed load leaves the previous meshes and camera in place.
 ### `internal/load`
 
 - `Decode(ctx, io.Reader, Limits) ([]Body, error)`. Input that starts with `ISO-10303-21;` after white space goes
-  first to `bodywire.ReadSTEP` and `TessellateTopology` at the STEP chord, which give one body with decad's faces and
-  edges. A file that reader refuses (an assembly, a surface or structure it does not read) goes to
-  `decad.ReadSTEPAssembly` with the triangle and byte limits and the chord as an option; its bodies carry no identity. Each body has `Magic` `"STEP"`, `ChordMM`
-  `Limits.STEPChord` (decad's 0.01 mm, `load.STEPChordMM`, when that is zero), no sender bound, and `Sheet` set when its mesh has boundary edges.
+  to `bodywire.ReadSTEPAssembly`. Each distinct product is tessellated once with `TessellateTopology` at the STEP
+  chord, giving its mesh and received faces and edges. The reader's errors are returned without a mesh fallback.
+  Each body has `Magic` `"STEP"`, `ChordMM` `Limits.STEPChord` (0.01 mm, `load.STEPChordMM`, when that is zero),
+  no sender bound, and the received product's `Sheet` flag.
   A file without assembly structure is one body, with the mesh `decad.ReadSTEP` gives and no name or colour. An
   assembly is one body per occurrence: `Name` is the occurrence's name, `Color` is its part's colour (nil when the file
   states none), and the mesh is the part's mesh moved by the occurrence's placement into a new `decad.MeshBody`, so
@@ -108,7 +108,7 @@ A failed load leaves the previous meshes and camera in place.
 - `Limits{MaxInputBytes, MaxDecodedBytes, MaxTriangles, MaxBodies, ChordMM, STEPChord}` is a value the caller passes.
   `DefaultLimits()` returns the viewer's values. `ChordMM` must lie in `[MinChordMM, MaxChordMM]` (0.0005 to 10 mm),
   else `ErrLimit`. It applies to wire frames only. `STEPChord` is the chord for STEP input, single body or assembly,
-  passed as `decad.WithChordTolerance`; zero keeps decad's 0.01 mm and any other value has the same range and error.
+  passed to `TessellateTopology`; zero keeps 0.01 mm and any other value has the same range and error.
 - `Body{Mesh *decad.MeshBody, Sheet bool, Magic string, ChordMM float64, SenderBound, Name string, Color *color.RGBA,
   Identity *Identity}`. `Identity` is nil when decad states no faces. `SenderBound` records the
   bound a `DCS2`, `DCS3` or `DCS4` sender claims, and is never presented as proven.

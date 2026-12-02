@@ -3,12 +3,18 @@ package load_test
 import (
 	"bytes"
 	"io/fs"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lestrrat-3d/decad"
 	"github.com/lestrrat-3d/decad-viewer/internal/fixture"
+	"github.com/lestrrat-3d/decad-viewer/internal/load"
 	"github.com/lestrrat-3d/decad-viewer/internal/vtest"
 	"github.com/lestrrat-3d/decad/bodywire"
+	"github.com/lestrrat-3d/decad/export"
+	"github.com/lestrrat-3d/r3"
 	"github.com/lestrrat-3d/units"
 	"github.com/stretchr/testify/require"
 )
@@ -91,15 +97,104 @@ func TestIdentitySheet(t *testing.T) {
 	require.Nil(t, old.Identity, "a legacy sheet frame carries no faces")
 }
 
-// TestIdentityAssemblyFallback catches an assembly read as one body or given
-// identity decad does not state: the four parts of the assembly file arrive as
-// four bodies with no identity.
-func TestIdentityAssemblyFallback(t *testing.T) {
-	data, err := fs.ReadFile(fixture.Corpus(), "current/assembly.step")
-	require.NoError(t, err)
+// TestAssemblyIdentity checks identities and placed geometry through the real
+// STEP assembly writer and viewer load path.
+func TestAssemblyIdentity(t *testing.T) {
+	data := fixture.AssemblySTEP(t)
 	bodies := decodeAssembly(t, data)
 	require.Len(t, bodies, 4)
 	for _, b := range bodies {
-		require.Nil(t, b.Identity)
+		require.NotNil(t, b.Identity, b.Name)
+		require.Len(t, b.Identity.TriFace, b.Mesh.Report().Triangles)
+	}
+	for _, b := range bodies[1:3] {
+		require.Len(t, b.Identity.Faces, 6)
+		require.Len(t, b.Identity.Edges, 12)
+		var areas []float64
+		for _, face := range b.Identity.Faces {
+			require.Equal(t, decad.KindPlane, face.Kind())
+			a, err := face.Area(t.Context())
+			require.NoError(t, err)
+			areas = append(areas, mmSquared(t, a.Value))
+		}
+		slices.Sort(areas)
+		require.Equal(t, []float64{50, 50, 100, 100, 200, 200}, areas)
+	}
+	for _, chain := range bodies[2].Identity.EdgeVerts {
+		require.GreaterOrEqual(t, len(chain), 2)
+		for _, index := range chain {
+			v := bodies[2].Mesh.Vertices()[index]
+			require.GreaterOrEqual(t, v.X, 20.0)
+			require.LessOrEqual(t, v.X, 40.0)
+			require.GreaterOrEqual(t, v.Y, 20.0)
+			require.LessOrEqual(t, v.Y, 30.0)
+			require.GreaterOrEqual(t, v.Z, 4.0)
+			require.LessOrEqual(t, v.Z, 9.0)
+			fixed := 0
+			for _, onBoundary := range []bool{v.X == 20 || v.X == 40, v.Y == 20 || v.Y == 30, v.Z == 4 || v.Z == 9} {
+				if onBoundary {
+					fixed++
+				}
+			}
+			require.GreaterOrEqual(t, fixed, 2)
+		}
+	}
+	want, err := decad.ReadSTEPAssembly(t.Context(), bytes.NewReader(data))
+	require.NoError(t, err)
+	for i, occurrence := range want.Occurrences {
+		vertices := occurrence.Product.Mesh.Vertices()
+		for j, v := range vertices {
+			vertices[j] = occurrence.Placement.Apply(v)
+		}
+		vtest.RequireSameVertices(t, vertices, bodies[i].Mesh.Vertices())
+		vtest.RequireSameTriangles(t, occurrence.Product.Mesh.Triangles(), bodies[i].Mesh.Triangles())
+	}
+}
+
+// TestSTEPIdentityRefusal checks that an invalid LINE entity the mesh reader
+// does not inspect is refused by the received-identity path without fallback.
+func TestSTEPIdentityRefusal(t *testing.T) {
+	for name, source := range map[string][]byte{
+		"single": fixture.STEP(t, "box"), "assembly": fixture.AssemblySTEP(t),
+	} {
+		t.Run(name, func(t *testing.T) {
+			line := regexp.MustCompile(`(?m)(#\d+=)LINE\([^;]*\);`)
+			data := line.ReplaceAllStringFunc(string(source), func(s string) string {
+				return line.ReplaceAllString(s, `${1}LINE();`)
+			})
+			require.NotEqual(t, string(source), data)
+			mesh, err := decad.ReadSTEPAssembly(t.Context(), strings.NewReader(data))
+			require.NoError(t, err)
+			require.NotEmpty(t, mesh.Occurrences)
+			_, err = bodywire.ReadSTEPAssembly(t.Context(), strings.NewReader(data))
+			require.ErrorIs(t, err, decad.ErrMalformedMesh)
+			bodies, err := load.Decode(t.Context(), strings.NewReader(data), testLimits(chordMM))
+			require.ErrorIs(t, err, decad.ErrMalformedMesh)
+			require.Nil(t, bodies)
+		})
+	}
+}
+
+// TestSTEPInputLimitDoesNotLimitMesh checks that the input byte ceiling does
+// not reject a finer mesh whose decoded size remains within its own limit.
+func TestSTEPInputLimitDoesNotLimitMesh(t *testing.T) {
+	plate := fixture.Build(t, "plate-hole")
+	var assembly bytes.Buffer
+	require.NoError(t, export.STEPItems(t.Context(), &assembly, []export.STEPItem{
+		{Name: "plate", Body: plate, Placement: r3.Identity(), Tolerance: units.Value{}, Color: nil},
+	}, units.Millimeters(fixture.STEPToleranceMM), export.WithSTEPName("assembly"),
+		export.WithSTEPAuthor("test"), export.WithSTEPOrganization("test")))
+	for name, data := range map[string][]byte{
+		"single": fixture.STEP(t, "plate-hole"), "assembly": assembly.Bytes(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			lim := load.DefaultLimits()
+			lim.MaxInputBytes = int64(len(data))
+			lim.STEPChord = load.MinChordMM
+			bodies, err := load.Decode(t.Context(), bytes.NewReader(data), lim)
+			require.NoError(t, err)
+			require.NotEmpty(t, bodies)
+			require.Greater(t, bodies[0].Mesh.Report().Triangles*48, len(data))
+		})
 	}
 }

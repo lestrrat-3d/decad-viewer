@@ -99,8 +99,8 @@ The viewer loads binary frames and decad-written STEP files (see `agent-docs/des
 
 Lands in the same PR as `internal/load`. Inputs come from `internal/fixture` (live) and the corpus (committed).
 The Input column says which reader a row exercises. Wire input (`.dcs`) is tessellated at a tolerance L1 chooses.
-STEP input goes through `decad.ReadSTEPAssembly`, which cuts circular edges at `Limits.STEPChord`, or at decad's 0.01 mm when that is zero. A file
-without assembly structure reads as `decad.ReadSTEP` reads it.
+STEP input goes through `bodywire.ReadSTEPAssembly` and `TessellateTopology`, which cuts circular edges at
+`Limits.STEPChord`, or at 0.01 mm when zero. A file without assembly structure gives one received body.
 
 | Test class | Input | Oracle | Catches |
 |---|---|---|---|
@@ -117,7 +117,8 @@ without assembly structure reads as `decad.ReadSTEP` reads it.
 | Sheet frame, legacy (`compat/.../sheet-open.dcs`) | wire | the committed `DCS3` frame decodes with magic `DCS3`, the sheet flag and boundary edges | a receiver that refuses `DCS3` once `DCS4` is accepted |
 | Identity counts (`rounded-box`) | both | ten faces (six planes, four cylinders) and 24 edges; every triangle names a face; every edge lists mesh vertices | identity lost between decad and the body |
 | Identity mesh | wire | the body's triangle multiset equals `bodywire.Body.Tessellate` at the same chord | identity changing the mesh |
-| Identity sheet and fallback | wire, STEP | the `DCS4` sheet has two faceted faces of 100 and 50 mm²; the legacy `DCS3` frame and the four parts of the assembly have none | groups merged; identity invented |
+| Identity sheet and fallback | wire, STEP | the `DCS4` sheet has two faceted faces of 100 and 50 mm²; the legacy `DCS3` frame has none | groups merged; identity invented |
+| Assembly identity | STEP | all four occurrences have identity; both boxes have six faces and twelve edges, exact face areas and placed edge chains | identity lost or assigned to the wrong placement |
 | Sheet STEP (`sheet-open`) | STEP | `Report.BoundaryEdges` > 0; mesh not closed; `MeshBody.Area` within source `Body.Area` ± its bound ± 0.01 mm × boundary length | open shells refused or closed |
 | Multi-frame file | wire | 3 concatenated frames → 3 bodies in order; truncated 3rd frame → `load.ErrMalformed`, no bodies | frames after the first ignored; partial scene on error |
 | STEP assembly: placements (`assembly.step`) | STEP | four bodies in file order named `base-plate`, `block-left`, `block-right`, `cone-standing`; each body's bounds equal the hand-computed box of its part under its placement (exact for planar parts; the cone inside by up to `fixture.STEPToleranceMM`, outside by rounding); every placed mesh is closed, and the cone's volume equals the unplaced cone's | placement dropped, applied twice or to the wrong part; reflection or scale |
@@ -126,7 +127,7 @@ without assembly structure reads as `decad.ReadSTEP` reads it.
 | STEP assembly: limits | STEP | `MaxBodies` 3 → `ErrLimit`; `MaxDecodedBytes` 4096 → `ErrLimit`; `MaxTriangles` 8 → `decad.ErrMeshTooLarge`; no bodies each time | limits skipped for assemblies |
 | Corpus decode | both | every corpus file decodes; decoded mesh bounds may sit inside the manifest (source) bounds by up to `fixture.STEPToleranceMM` (0.1 mm, the STEP writer tolerance for faceted bodies) and never outside them by more than the reader chord plus rounding; `IsSheet` matches manifest | decad bump breaking files written by older decad |
 | Chord limits | wire, STEP | `MinChordMM` and `MaxChordMM` decode at exactly that chord; below, above, NaN and Inf are `load.ErrLimit`, for `ChordMM` and for a non-zero `STEPChord` (negative too); `STEPChord` zero reports `STEPChordMM`, and `ChordMM` never changes a STEP body | silent clamping; the wire chord leaking into STEP |
-| STEP chord | STEP | `plate-hole` at chords 10, 2, 0.5, 0.05, 0.01 and 0.0005 has `4n+16` triangles, n = max(ceil(2 pi / (2 acos(1 - chord/5))), 3), and reports that chord; the assembly's plate has the same count; volume within both bounds and area × chord | chord not reaching decad's STEP reader; assembly parts read at another chord |
+| STEP chord | STEP | `plate-hole` at chords 10, 2, 0.5, 0.05, 0.01 and 0.0005 has `4n+16` triangles, n = max(ceil(2 pi / (2 acos(1 - chord/5))), 3), and reports that chord; the assembly's plate has the same count; volume within both bounds and area × chord | chord not reaching received-body tessellation; assembly parts read at another chord |
 | Cancellation | both | already-cancelled context derived from `t.Context()` → context error, decad never called | work continuing after the user cancels |
 | Hostile regression set | both | see "Hostile input and fuzzing" | panics, unbounded allocation |
 
