@@ -83,6 +83,35 @@ func TestSpaceMouseNavigation(t *testing.T) {
 	a.send(t, 1, zero6...)
 }
 
+// TestSpaceMousePolarOrbit catches the first rotation step snapping the
+// screen-right direction away from the heading set by Top or Bottom.
+func TestSpaceMousePolarOrbit(t *testing.T) {
+	a := openApp(t, "box")
+	var ok bool
+	a.eval(t, `globalThis.fakeHIDCombined = true; `+fakeHID+`; true`, &ok)
+	a.click(t, "#sm-connect")
+	a.waitText(t, "#sm-state", "Connected")
+	for _, preset := range []string{"top", "bottom"} {
+		t.Run(preset, func(t *testing.T) {
+			a.click(t, fmt.Sprintf(`button[data-arg="%s"]`, preset))
+			var angle float64
+			a.eval(t, `new Promise(resolve => {
+			  fakeHIDSend(1, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x5e, 0x01]);
+			  requestAnimationFrame(() => {
+			    const { eye, target } = JSON.parse(decadViewer.run("save-view", "").result).camera;
+			    fakeHIDSend(1, Array(12).fill(0));
+			    // The XY direction of screen right is forward × world +Z.
+			    const angle = Math.atan2(eye[0] - target[0], target[1] - eye[1]);
+			    requestAnimationFrame(() => resolve(angle));
+			  });
+			})`, &angle)
+			// Both presets start with +X on the right. One nominal 60 Hz
+			// step at full deflection rotates that direction by -2/60 rad.
+			require.InDelta(t, -2.0/60, angle, 1e-10)
+		})
+	}
+}
+
 // TestSpaceMouseLocksAndSettings catches a locked motion still moving the camera
 // and settings that are not kept: with Pan unchecked a full push right leaves
 // the target where it was, and the unchecked state is in local storage.

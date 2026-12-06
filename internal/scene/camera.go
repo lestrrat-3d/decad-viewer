@@ -134,6 +134,11 @@ func (c *Camera) Orbit(dAz, dEl float64) {
 		return
 	}
 	az := math.Atan2(offset.Y, offset.X)
+	if offset.X == 0 && offset.Y == 0 {
+		// At the pole, Up carries the heading of the preset.
+		pole := math.Copysign(1, offset.Z)
+		az = math.Atan2(-pole*c.Up.Y, -pole*c.Up.X)
+	}
 	el := math.Asin(max(-1, min(1, offset.Z/d)))
 	az += dAz
 	el = max(-maxElevation, min(maxElevation, el+dEl))
