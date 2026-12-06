@@ -92,6 +92,7 @@ func makePage(page, js, wasm string) (string, error) {
 `
 	page = page[:i] + loader + page[j:]
 	for _, marker := range []string{
+		" With nothing open, Load sample opens a sample scene.",
 		"await Promise.all([loadStartupBodies(), initSamples()]);",
 		`void initRemote().catch((e) => say("Remote control: " + e.message, true));`,
 	} {
