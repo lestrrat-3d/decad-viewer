@@ -139,6 +139,9 @@ func TestRemoteViewer(t *testing.T) {
 	}
 	require.Greater(t, probes, 20, "orbit did not change the rendered model region")
 
+	generation := state().Generation
+	key := fmt.Sprintf("%s.%012x%020x", generation, time.Now().UnixMilli(), 1)
+
 	// The corpus supplies real bodywire frames. Repeating them isolates the
 	// body-count limit from the triangle and upload limits.
 	box := corpus(t, "box")
@@ -183,8 +186,6 @@ func TestRemoteViewer(t *testing.T) {
 	require.Contains(t, string(output), "body limit")
 	require.Equal(t, 128, state().State.BodyCount)
 
-	generation := state().Generation
-	key := fmt.Sprintf("%s.%012x%020x", generation, time.Now().UnixMilli(), 1)
 	ctl("-id", key, "scene.clear")
 	require.Empty(t, state().State.Bodies)
 	standby, closeStandby := chromedp.NewContext(owner)
