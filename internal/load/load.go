@@ -102,10 +102,10 @@ type Body struct {
 	// Sheet reports whether the sender's body was a sheet. For STEP input it is
 	// true when the received STEP product is a sheet.
 	Sheet bool
-	// Magic is the frame magic: "DCS1", "DCS2", "DCS3" or "DCS4", or "STEP" for a STEP file.
+	// Magic is the frame magic (DCS1 through DCS5), or "STEP" for a STEP file.
 	Magic string
-	// ChordMM is the chord tolerance the body was tessellated at: for STEP input
-	// Limits.STEPChord, or STEPChordMM when that is zero.
+	// ChordMM is the tessellation chord, or zero for a display mesh with held facets.
+	// For STEP input it is Limits.STEPChord, or STEPChordMM when that is zero.
 	ChordMM float64
 	// SenderBound is the sender's claimed boundary bound.
 	SenderBound SenderBound
@@ -321,5 +321,8 @@ func decodeFrame(ctx context.Context, frame []byte, lim Limits) (Body, error) {
 		return Body{}, fmt.Errorf("%w: body has %d triangles, limit %d", ErrLimit, mesh.Report().Triangles, lim.MaxTriangles)
 	}
 	body.Mesh = mesh
+	if body.Magic == DisplayMeshMagic {
+		body.ChordMM = 0
+	}
 	return body, nil
 }

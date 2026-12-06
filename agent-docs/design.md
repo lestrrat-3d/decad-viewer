@@ -21,10 +21,10 @@ Navigation only. Sections below own the rules.
 
 The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 
-- Input: files of one or more concatenated `DCS1`, `DCS2`, `DCS3` or `DCS4` frames, where a frame holds one body, or one STEP
+- Input: files of one or more concatenated `DCS1` through `DCS5` frames, where a frame holds one body, or one STEP
   file that decad wrote, which holds one body or a single-level assembly of named, placed and coloured parts, each
   shown as a body. `load.DefaultLimits()` caps a file at 128 MiB, the decoded payload at
-  256 MiB, a file at 64 bodies and a body at 2 million triangles.
+  256 MiB, a file at 128 bodies and a body at 2 million triangles.
 - Output: an interactive WebGL2 view with orbit, pan, zoom to the cursor, standard views, fit, keyboard shortcuts,
   and touch and trackpad gestures; picking of bodies, faces and feature edges with hover, selection, highlight and
   a selection list; display modes (shaded, shaded with edges, wireframe, hidden line), a colour and visibility per
@@ -38,7 +38,7 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 - Output: a PNG screenshot of the frame, and the view state saved as JSON and restored: camera, display mode,
   background, pick mode, section, and each body's visibility and colour.
 - A face and an edge are decad's when decad states them (`load.Identity`): the faces and edges of a `DCS1` frame, a
-  labelled `DCS2` frame, a `DCS4` frame or a STEP product. A body with none (a legacy `DCS3` sheet or an
+  labelled `DCS2` frame, a `DCS4` frame or a STEP product. A body with none (a `DCS5` display mesh, legacy `DCS3` sheet or an
   unlabelled faceted record) has faces that are connected sets of triangles meeting at less
   than the crease angle and edges that are chains of feature segments (see `meshprep`).
 - Input that starts with neither a frame magic nor the STEP header is `load.ErrMalformed`. A nested STEP assembly or a STEP
@@ -112,7 +112,8 @@ A failed load leaves the previous meshes and camera in place.
   passed to `TessellateTopology`; zero keeps 0.01 mm and any other value has the same range and error.
 - `Body{Mesh *decad.MeshBody, Sheet bool, Magic string, ChordMM float64, SenderBound, Name string, Color *color.RGBA,
   Identity *Identity}`. `Identity` is nil when decad states no faces. `SenderBound` records the
-  bound a `DCS2`, `DCS3` or `DCS4` sender claims, and is never presented as proven.
+  bound a `DCS2` through `DCS5` sender claims. For a `DCS5` display mesh, `ChordMM` is zero and measurements
+  describe the held mesh. The viewer labels the boundary bound as the sender's claim.
 - `Identity{Faces []*bodywire.Face, Edges []*bodywire.Edge, TriFace []int32, EdgeVerts [][]int, Seam []bool}` is decad's
   face of every mesh triangle (a position in `Faces`) and the mesh vertices along every edge from `Tessellation`, with
   `Edge.IsSeam`. A wire frame is tessellated with `TessellateTopology`, whose mesh equals `Tessellate`'s.
