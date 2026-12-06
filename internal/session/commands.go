@@ -277,7 +277,7 @@ func (s *Session) BodyInfo(limit int) []BodyInfo {
 	bodies := make([]BodyInfo, 0, min(limit, len(s.bodies)))
 	for _, b := range s.bodies[:cap(bodies)] {
 		var senderBound *float64
-		if b.Magic == load.DisplayMeshMagic && b.SenderBound.Present {
+		if load.IsDisplayMesh(b.Magic) && b.SenderBound.Present {
 			senderBound = new(b.SenderBound.MM)
 		}
 		bodies = append(bodies, BodyInfo{

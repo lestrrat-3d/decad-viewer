@@ -8,6 +8,8 @@ import (
 const (
 	// DisplayMeshMagic identifies a solid display mesh with held facets.
 	DisplayMeshMagic = "DCS5"
+	// UnverifiedDisplayMagic identifies a display mesh sent without verification.
+	UnverifiedDisplayMagic = "DCS6"
 
 	magicLen = 4
 	// analyticHeaderLen is the DCS1 header: magic, compressed length,
@@ -24,10 +26,15 @@ func headerLen(magic string) (int, bool) {
 	switch magic {
 	case "DCS1":
 		return analyticHeaderLen, true
-	case "DCS2", "DCS3", "DCS4", DisplayMeshMagic:
+	case "DCS2", "DCS3", "DCS4", DisplayMeshMagic, UnverifiedDisplayMagic:
 		return facetedHeaderLen, true
 	}
 	return 0, false
+}
+
+// IsDisplayMesh reports whether magic identifies a held display mesh.
+func IsDisplayMesh(magic string) bool {
+	return magic == DisplayMeshMagic || magic == UnverifiedDisplayMagic
 }
 
 // splitFrames cuts data into frames by their headers and checks the limits

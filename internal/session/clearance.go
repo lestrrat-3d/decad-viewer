@@ -82,7 +82,7 @@ func (s *Session) clearanceReadout() (Readout, bool) {
 	if !ok {
 		return Readout{Title: "", Rows: nil}, false
 	}
-	title := fmt.Sprintf("clearance: %s ↔ %s", s.bodies[a].Name, s.bodies[b].Name)
+	title := fmt.Sprintf("clearance: %s ↔ %s", s.label(Selection{Kind: KindBody, Body: a, Index: 0}), s.label(Selection{Kind: KindBody, Body: b, Index: 0}))
 	c, err := s.clearanceOf(a, b)
 	if err != nil {
 		return Readout{Title: title, Rows: []Row{{

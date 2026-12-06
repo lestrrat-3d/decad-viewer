@@ -8,6 +8,7 @@ import (
 
 	"github.com/lestrrat-3d/decad"
 	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
+	"github.com/lestrrat-3d/decad-viewer/internal/load"
 	"github.com/lestrrat-3d/decad-viewer/internal/measure"
 )
 
@@ -205,7 +206,7 @@ func (s *Session) sectionReadings() []SectionReading {
 	for _, j := range jobs {
 		p := s.section.planes[j.plane]
 		r := SectionReading{
-			Plane: j.plane, Label: planeLabel(j.plane, p), Body: j.body, Name: s.bodies[j.body].Name,
+			Plane: j.plane, Label: planeLabel(j.plane, p), Body: j.body, Name: s.label(Selection{Kind: KindBody, Body: j.body, Index: 0}),
 			Status: "", Note: "", Rows: []Row{}, Loops: 0, Regions: 0, Holes: 0,
 		}
 		e := s.readSection(j)
@@ -217,11 +218,15 @@ func (s *Session) sectionReadings() []SectionReading {
 		case e.err != nil:
 			r.Status, r.Note = "error", e.err.Error()
 		default:
-			r.Status, r.Note = "ready", sectionNote
+			note := sectionNote
+			if load.IsDisplayMesh(s.bodies[j.body].Magic) {
+				note = "section of the display mesh (decad), with decad's bound"
+			}
+			r.Status, r.Note = "ready", note
 			r.Loops, r.Regions, r.Holes = e.cut.Loops, e.cut.Regions, e.cut.Holes
 			r.Rows = []Row{
-				{Name: "section area", Value: e.cut.Area.Value, Unit: "mm²", Bound: e.cut.Area.Bound, Source: srcDecad, Note: sectionNote},
-				{Name: "section perimeter", Value: e.cut.Perimeter.Value, Unit: "mm", Bound: e.cut.Perimeter.Bound, Source: srcDecad, Note: sectionNote},
+				{Name: "section area", Value: e.cut.Area.Value, Unit: "mm²", Bound: e.cut.Area.Bound, Source: srcDecad, Note: note},
+				{Name: "section perimeter", Value: e.cut.Perimeter.Value, Unit: "mm", Bound: e.cut.Perimeter.Bound, Source: srcDecad, Note: note},
 			}
 			if e.cut.RegionsErr != nil {
 				r.Note = "loops touch at a vertex, so regions are not counted; move the plane off it"
