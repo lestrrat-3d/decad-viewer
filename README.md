@@ -114,7 +114,9 @@ Selection
   clears it. The panel lists the selection.
 - A face and an edge are decad's own: the faces and edges a frame or STEP product states. A tangent fillet is
   its own face, a circle is one edge, and the label of a face names its surface (plane, cylinder, cone, sphere, torus or
-  faceted). Display meshes (`DCS5`) have fixed facets and a sender's claimed boundary bound.
+  faceted). Display meshes (`DCS5` and `DCS6`) have fixed facets and a sender's claimed boundary bound.
+  `DCS6` means the sender skipped verification: the viewer labels solids "unverified" and sheets "sheet".
+  Measurements, clearance and sections use the displayed mesh; sheets have no volume or mass. Older viewers reject `DCS6`.
   A body decad states no faces for, such as a display mesh, a legacy `DCS3` sheet or a faceted product without labels, falls back to
   patches of triangles that meet at less than 30 degrees and runs of feature segments, and its
   readings say they come from the mesh.

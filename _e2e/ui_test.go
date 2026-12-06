@@ -207,6 +207,30 @@ func TestAppStartup(t *testing.T) {
 	require.Equal(t, clearRGB, pixelOf(img, 4, 4))
 }
 
+// TestAppUnverifiedLabels catches missing DCS6 body labels and sender-bound tooltips.
+func TestAppUnverifiedLabels(t *testing.T) {
+	a := openApp(t)
+	var rows []struct {
+		Meta  string `json:"meta"`
+		Title string `json:"title"`
+	}
+	a.eval(t, `(() => {
+  const body = {format: "DCS6", triangles: 12, senderBoundMM: 0.1, chordMM: 0,
+    visible: true, color: "#ffffff"};
+  renderBodies([{...body, name: "solid", sheet: false}, {...body, name: "surface", sheet: true}]);
+  return Array.from(document.querySelectorAll("#bodies .row"), row => ({
+    meta: row.querySelector(".meta").textContent, title: row.querySelector(".name").title
+  }));
+})()`, &rows)
+	require.Len(t, rows, 2)
+	require.Contains(t, rows[0].Meta, "display mesh")
+	require.Contains(t, rows[0].Meta, "unverified")
+	require.Contains(t, rows[0].Title, "sender's boundary bound 0.1 mm")
+	require.Contains(t, rows[1].Meta, "sheet")
+	require.NotContains(t, rows[1].Meta, "unverified")
+	require.Contains(t, rows[1].Title, "sheet")
+}
+
 // TestAppEmptyStart catches a page that fails or shows stale text with nothing to
 // open: it starts with no bodies and says how to open one.
 func TestAppEmptyStart(t *testing.T) {

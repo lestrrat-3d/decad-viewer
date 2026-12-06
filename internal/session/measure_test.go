@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
+	"github.com/lestrrat-3d/decad-viewer/internal/load"
 	"github.com/lestrrat-3d/decad-viewer/internal/session"
 	"github.com/lestrrat-3d/decad-viewer/internal/vtest"
 	"github.com/lestrrat-3d/r3"
@@ -23,6 +24,34 @@ func distanceSession(t testing.TB) *session.Session {
 	require.True(t, s.Key(session.KeyEvent{Key: "d", Mods: noMods}))
 	require.Equal(t, "distance", s.State().Measure.Tool)
 	return s
+}
+
+// TestUnverifiedReadoutLabelsAndSheetVolume catches closed sheets shown with volume.
+func TestUnverifiedReadoutLabelsAndSheetVolume(t *testing.T) {
+	for _, sheet := range []bool{false, true} {
+		bodies := decodeFixture(t, "box")
+		bodies[0].Magic = load.UnverifiedDisplayMagic
+		bodies[0].Sheet = sheet
+		s := session.New()
+		s.SetViewport(boxTopDown(t).Viewport())
+		require.NoError(t, s.Load(t.Context(), bodies, []string{"sample"}))
+		s.SetPickMode(session.PickBody)
+		clickAt(t, s, r3.Vec{X: 5, Y: 0, Z: 5}, noMods)
+		require.Len(t, s.State().Readouts, 1)
+		r := s.State().Readouts[0]
+		if sheet {
+			require.Contains(t, r.Title, "sheet")
+		} else {
+			require.Contains(t, r.Title, "unverified")
+		}
+		hasVolume := false
+		for _, row := range r.Rows {
+			if row.Name == "volume" || row.Name == "mass" {
+				hasVolume = true
+			}
+		}
+		require.Equal(t, !sheet, hasVolume)
+	}
 }
 
 func readout(t testing.TB, s *session.Session, title string) session.Readout {

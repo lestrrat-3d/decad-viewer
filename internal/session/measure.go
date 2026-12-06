@@ -226,9 +226,12 @@ func (s *Session) distanceReadout() Readout {
 	d := measure.Between(a.p, b.p)
 	bound := a.chordMM + b.chordMM
 	note := fmt.Sprintf("points lie on the tessellation, within %.3g mm of the source surface each", max(a.chordMM, b.chordMM))
-	if s.bodies[a.body].Magic == load.DisplayMeshMagic || s.bodies[b.body].Magic == load.DisplayMeshMagic {
+	if load.IsDisplayMesh(s.bodies[a.body].Magic) || load.IsDisplayMesh(s.bodies[b.body].Magic) {
 		bound = 0
 		note = "distance between points on the displayed geometry"
+	}
+	if s.bodies[a.body].Magic == load.UnverifiedDisplayMagic || s.bodies[b.body].Magic == load.UnverifiedDisplayMagic {
+		note += "; a display mesh was sent without verification"
 	}
 	// Points found by casting rays carry rounding noise of about 1e-14 mm, which
 	// would show as 1.4e-14 for a component that is really 0. Components far below
@@ -260,7 +263,7 @@ func (s *Session) faceReadout(sel Selection) Readout {
 	}
 	area := measure.FaceArea(b.Mesh, s.faceTriangles(sel))
 	note := fmt.Sprintf("area of the tessellation at %.3g mm chord; a curved face is under its true area by about chord/radius", b.ChordMM)
-	if b.Magic == load.DisplayMeshMagic {
+	if load.IsDisplayMesh(b.Magic) {
 		note = "area of the triangles in the selected mesh region"
 	}
 	return Readout{Title: s.label(sel), Rows: []Row{{
@@ -277,7 +280,7 @@ func (s *Session) edgeReadout(sel Selection) Readout {
 	}
 	length := measure.ChainLength(b.Mesh, s.chainSegments(sel))
 	note := fmt.Sprintf("length of the polyline at %.3g mm chord; a curved edge is under its true length by about chord/radius", b.ChordMM)
-	if b.Magic == load.DisplayMeshMagic {
+	if load.IsDisplayMesh(b.Magic) {
 		note = "length of the selected mesh edge chain"
 	}
 	return Readout{Title: s.label(sel), Rows: []Row{{
@@ -343,10 +346,10 @@ func (s *Session) bodyReadout(sel Selection) Readout {
 		boundRow("size x", props.Max.X-props.Min.X), boundRow("size y", props.Max.Y-props.Min.Y),
 		boundRow("size z", props.Max.Z-props.Min.Z),
 		decadRow("area", props.Area, "mm²"))
-	if props.HasVolume {
+	if props.HasVolume && !b.Sheet {
 		rows = append(rows, decadRow("volume", props.Volume, "mm³"))
 	}
-	if props.HasVolume {
+	if props.HasVolume && !b.Sheet {
 		d := s.measure.density
 		mass, err := s.massOf(sel.Body, d)
 		if err != nil {

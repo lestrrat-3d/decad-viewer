@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
+	"github.com/lestrrat-3d/decad-viewer/internal/load"
 	"github.com/lestrrat-3d/decad-viewer/internal/measure"
 	"github.com/lestrrat-3d/decad-viewer/internal/pick"
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
@@ -228,6 +229,13 @@ func (s *Session) label(sel Selection) string {
 	name := fmt.Sprintf("body %d", sel.Body+1)
 	if sel.Body >= 0 && sel.Body < len(s.bodies) {
 		name = s.bodies[sel.Body].Name
+		if s.bodies[sel.Body].Magic == load.UnverifiedDisplayMagic {
+			label := "unverified"
+			if s.bodies[sel.Body].Sheet {
+				label = "sheet"
+			}
+			name += " (" + label + ")"
+		}
 	}
 	if sel.Kind == KindBody {
 		return name
