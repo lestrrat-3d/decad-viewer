@@ -17,16 +17,17 @@ import (
 )
 
 const (
-	Prefix          = "/api/v1/"
-	MaxCommandBytes = 32 << 10
-	MaxAssetBytes   = 32 << 20
-	MaxPNGBytes     = 8 << 20
-	MaxPixels       = 4_000_000
-	MaxBodies       = 128
-	MaxTriangles    = 200_000
-	RetryWindow     = 15 * time.Minute
-	KeyHeader       = "Idempotency-Key"
-	TabHeader       = "X-Viewer-Tab"
+	Prefix            = "/api/v1/"
+	MaxCommandBytes   = 32 << 10
+	MaxAssetBytes     = 32 << 20
+	MaxPNGBytes       = 8 << 20
+	MaxPixels         = 4_000_000
+	MaxBodies         = 128
+	MaxTriangles      = 200_000
+	MaxSceneTriangles = 2_000_000
+	RetryWindow       = 15 * time.Minute
+	KeyHeader         = "Idempotency-Key"
+	TabHeader         = "X-Viewer-Tab"
 )
 
 type Command struct {

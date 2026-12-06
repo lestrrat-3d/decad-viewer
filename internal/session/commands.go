@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/drawlist"
+	"github.com/lestrrat-3d/decad-viewer/internal/load"
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
 )
 
@@ -215,13 +216,14 @@ func (s *Session) command(name, arg string) (string, error) {
 
 // BodyInfo describes one body in State.
 type BodyInfo struct {
-	Name      string  `json:"name"`
-	Sheet     bool    `json:"sheet"`
-	Format    string  `json:"format"`
-	ChordMM   float64 `json:"chordMM"`
-	Triangles int     `json:"triangles"`
-	Color     string  `json:"color"`
-	Visible   bool    `json:"visible"`
+	Name          string   `json:"name"`
+	Sheet         bool     `json:"sheet"`
+	Format        string   `json:"format"`
+	ChordMM       float64  `json:"chordMM"`
+	SenderBoundMM *float64 `json:"senderBoundMM,omitempty"`
+	Triangles     int      `json:"triangles"`
+	Color         string   `json:"color"`
+	Visible       bool     `json:"visible"`
 }
 
 // SelectionInfo describes one selected item in State.
@@ -274,9 +276,13 @@ func (s *Session) State() State {
 func (s *Session) BodyInfo(limit int) []BodyInfo {
 	bodies := make([]BodyInfo, 0, min(limit, len(s.bodies)))
 	for _, b := range s.bodies[:cap(bodies)] {
+		var senderBound *float64
+		if b.Magic == load.DisplayMeshMagic && b.SenderBound.Present {
+			senderBound = new(b.SenderBound.MM)
+		}
 		bodies = append(bodies, BodyInfo{
 			Name: b.Name, Sheet: b.Sheet, Format: b.Magic, ChordMM: b.ChordMM, Triangles: len(b.Mesh.Indices) / 3,
-			Color: HexColor(b.Color), Visible: b.Visible,
+			SenderBoundMM: senderBound, Color: HexColor(b.Color), Visible: b.Visible,
 		})
 	}
 	return bodies

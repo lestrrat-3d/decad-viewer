@@ -176,7 +176,7 @@ func (a *app) loadBytes(data []byte, name string, add bool, chordMM float64, net
 		lim.MaxInputBytes = remote.MaxAssetBytes
 		lim.MaxDecodedBytes = 128 << 20
 		lim.MaxTriangles = remote.MaxTriangles
-		lim.MaxTotalTriangles = remote.MaxTriangles
+		lim.MaxTotalTriangles = remote.MaxSceneTriangles
 		lim.MaxBodies = remote.MaxBodies
 	}
 	if chordMM != 0 {
@@ -226,8 +226,8 @@ func (a *app) installBodies(ctx context.Context, bodies []load.Body, names []str
 		for _, body := range bodies {
 			triangles += body.Mesh.Report().Triangles
 		}
-		if triangles > remote.MaxTriangles {
-			return "", false, fmt.Errorf("%w: remote scene exceeds the %d triangle limit", load.ErrLimit, remote.MaxTriangles)
+		if triangles > remote.MaxSceneTriangles {
+			return "", false, fmt.Errorf("%w: remote scene exceeds the %d triangle limit", load.ErrLimit, remote.MaxSceneTriangles)
 		}
 	}
 	if add {

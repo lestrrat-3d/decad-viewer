@@ -1623,10 +1623,12 @@ function renderBodies(bodies) {
   bodies.forEach((b, i) => {
     const row = host.children[i];
     row.querySelector(".name").firstChild.textContent = b.name;
-    row.querySelector(".meta").textContent = b.format + " · " + b.triangles.toLocaleString("en") + " triangles" +
+    const format = b.format === "DCS5" ? "display mesh" : b.format;
+    const detail = b.format === "DCS5" ? ", sender's boundary bound " + fmt(b.senderBoundMM) + " mm" :
+      ", chord " + fmt(b.chordMM) + " mm";
+    row.querySelector(".meta").textContent = format + " · " + b.triangles.toLocaleString("en") + " triangles" +
       (b.sheet ? " · sheet" : "");
-    row.querySelector(".name").title = b.name + ": " + b.format + ", " + b.triangles + " triangles, chord " + fmt(b.chordMM) +
-      " mm" + (b.sheet ? ", sheet" : "");
+    row.querySelector(".name").title = b.name + ": " + format + ", " + b.triangles + " triangles" + detail + (b.sheet ? ", sheet" : "");
     row.querySelector("input[type=checkbox]").checked = b.visible;
     row.classList.toggle("off", !b.visible);
     const color = row.querySelector("input[type=color]");

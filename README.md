@@ -58,7 +58,8 @@ and lets anyone who can reach the server use its control API. Startup and sample
 The local file routes are `/bodies.json`, `/bodies/*`, `/samples.json` and `/samples/*`. Keep them private.
 
 Remote loads allow 32 MiB of input and 128 MiB of decoded data per upload. The resulting scene
-may have up to 128 bodies and 200,000 triangles. Use the browser's Open and Add actions for
+may have up to 128 bodies and 2,000,000 triangles. Each body may have up to 200,000 triangles.
+Use the browser's Open and Add actions for
 larger local files.
 
 ## What it does
@@ -114,7 +115,8 @@ Selection
   clears it. The panel lists the selection.
 - A face and an edge are decad's own: the faces and edges a frame or STEP product states. A tangent fillet is
   its own face, a circle is one edge, and the label of a face names its surface (plane, cylinder, cone, sphere, torus or
-  faceted). A body decad states no faces for (a legacy `DCS3` sheet or a faceted product without labels) falls back to
+  faceted). Display meshes (`DCS5`) have fixed facets and a sender's claimed boundary bound.
+  A body decad states no faces for, such as a display mesh, a legacy `DCS3` sheet or a faceted product without labels, falls back to
   patches of triangles that meet at less than 30 degrees and runs of feature segments, and its
   readings say they come from the mesh.
 
