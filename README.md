@@ -19,8 +19,8 @@ go run ./cmd/decad-viewer-serve \
 
 The command builds the browser program, serves the page and prints its address. Open it in a recent Chrome. Three
 bodies make every tool useful at once, the exploded view among them, which needs two or more. To try it on a phone,
-serve on your network address (`-addr 0.0.0.0:8080`) and open that address on the phone; a phone has no WebHID, so the
-SpaceMouse group says it is unavailable there.
+set `DECAD_VIEWER_TOKEN`, bind to the server's network address with `-addr`, and open that address on the phone.
+A phone has no WebHID, so the SpaceMouse group says it is unavailable there.
 `-body` takes a `.dcs` or `.step` file and may be given any number of times, and not at all: the page then starts
 empty, and its Load sample button offers scenes from the committed corpus, among them one of four bodies (`-samples`
 names the corpus directory; `-samples ""` offers none). `-addr` sets the listen address (default `127.0.0.1:8080`). The command compiles `./cmd/decad-viewer`, so it
@@ -28,6 +28,34 @@ must run from inside the module.
 
 The committed corpus under `internal/fixture/testdata/corpus/current/` holds a `.dcs` and a `.step` file for each
 test body: `box`, `plate-hole`, `cylinder-rotated`, `cavity`, `cone` and the open sheet `sheet-open`.
+
+## Remote control
+
+Run `go run ./cmd/decad-viewer-serve -remote` and open its address in a WebGL2 browser. The first connected
+tab owns the scene until it closes or disconnects. The Go CLI loads DCS or STEP, reads state, moves the
+camera, clears the scene, and returns the tab's canvas as a PNG.
+
+```sh
+go run ./cmd/decad-viewer-ctl load part.dcs
+go run ./cmd/decad-viewer-ctl camera.preset '{"name":"iso"}'
+go run ./cmd/decad-viewer-ctl camera.orbit '{"azimuth":0.5,"elevation":0.2}'
+go run ./cmd/decad-viewer-ctl screenshot.capture > view.png
+go run ./cmd/decad-viewer-ctl state
+go run ./cmd/decad-viewer-ctl scene.clear
+```
+
+Load replaces the scene. Orbit takes radians. The server accepts one command at a time and returns
+HTTP 409 when busy. Each request waits for the active tab to reply.
+
+The default listen address is `127.0.0.1:8080`. For a different address, use `-addr host:port`. On a
+non-loopback address, set `DECAD_VIEWER_TOKEN` or pass `-remote-token` to the server. Enter the token in the
+browser and set the same environment variable or pass `-token` to the CLI. For Tailscale, bind directly to the
+server's private Tailscale address. An explicit `-remote-no-token` prints a warning
+and lets anyone who can reach the server use its control API. Startup and sample files are loopback-only.
+The local file routes are `/bodies.json`, `/bodies/*`, `/samples.json` and `/samples/*`. Keep them private.
+
+Remote loads allow 32 MiB of input, 128 MiB of decoded data, 64 bodies and 200,000 triangles. Use the
+browser's Open action to load larger local files.
 
 ## What it does
 

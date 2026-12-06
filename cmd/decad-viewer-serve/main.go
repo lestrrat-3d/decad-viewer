@@ -18,12 +18,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
 
+	"github.com/lestrrat-3d/decad-viewer/internal/remote"
 	"github.com/lestrrat-3d/decad-viewer/internal/serve"
 	"github.com/lestrrat-3d/decad-viewer/web"
 )
@@ -37,6 +39,9 @@ func main() {
 
 func run() error {
 	addr := flag.String("addr", "127.0.0.1:8080", "listen address")
+	online := flag.Bool("remote", false, "enable the remote control API")
+	flag.String("remote-token", "", "remote control bearer token")
+	noToken := flag.Bool("remote-no-token", false, "allow remote control without a token")
 	var paths []string
 	flag.Func("body", "a .dcs or .step file the page opens at start; may be repeated", func(v string) error {
 		paths = append(paths, v)
@@ -44,6 +49,10 @@ func run() error {
 	})
 	sampleDir := flag.String("samples", defaultSampleDir, "directory of the corpus files the sample scenes use; empty for none")
 	flag.Parse()
+	opts, err := remoteOptions(*addr, *online, remote.Token(flag.CommandLine, "remote-token"), *noToken)
+	if err != nil {
+		return err
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -71,7 +80,7 @@ func run() error {
 		return err
 	}
 
-	srv, err := serve.New(*addr, os.DirFS(dir), bodies, samples)
+	srv, err := serve.New(*addr, os.DirFS(dir), bodies, samples, opts...)
 	if err != nil {
 		return err
 	}
@@ -84,6 +93,28 @@ func run() error {
 		return err
 	}
 	return nil
+}
+
+func remoteOptions(addr string, enabled bool, token string, noToken bool) ([]func(*serve.Server), error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	loopback := strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
+	if token != "" && !noToken && strings.ContainsAny(token, " \t\r\n") {
+		return nil, errors.New("the viewer bearer token cannot contain whitespace")
+	}
+	if token == "" && !loopback && !noToken {
+		return nil, errors.New("a non-loopback listen address requires -remote-token, DECAD_VIEWER_TOKEN, or -remote-no-token")
+	}
+	if noToken {
+		fmt.Fprintln(os.Stderr, "WARNING: viewer remote control is open to anyone who can reach the server")
+		token = ""
+	}
+	if enabled || token != "" || noToken {
+		return []func(*serve.Server){serve.WithRemote(token)}, nil
+	}
+	return nil, nil
 }
 
 // buildSite compiles the wasm program into dir and writes the page and

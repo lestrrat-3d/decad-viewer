@@ -72,7 +72,7 @@ func (a *app) getView() string {
 // return the error text, or "" on success.
 func registerTestHook(a *app) {
 	hook := js.Global().Get("Object").New()
-	hook.Set("load", a.callbackValue(func(_ js.Value, args []js.Value) any { return a.loadPromise(args) }))
+	hook.Set("load", a.callbackValue(func(_ js.Value, args []js.Value) any { return a.loadPromise(args, false) }))
 	hook.Set("setView", a.callbackValue(func(_ js.Value, args []js.Value) any {
 		if err := a.setView(args[0].String()); err != nil {
 			return err.Error()

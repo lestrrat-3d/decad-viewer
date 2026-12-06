@@ -15,6 +15,7 @@ import (
 	"github.com/lestrrat-3d/decad-viewer/internal/output"
 	"github.com/lestrrat-3d/decad-viewer/internal/present/guard"
 	"github.com/lestrrat-3d/decad-viewer/internal/present/webgl"
+	"github.com/lestrrat-3d/decad-viewer/internal/remote"
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
 	"github.com/lestrrat-3d/decad-viewer/internal/session"
 )
@@ -158,9 +159,14 @@ func (a *app) schedule() {
 // and camera untouched. name labels the bodies. chordMM is the tessellation chord
 // for wire frames and the chord STEP edges are cut at; zero keeps the defaults
 // (0.1 mm for frames, decad's 0.01 mm for STEP).
-func (a *app) loadBytes(data []byte, name string, add bool, chordMM float64) (int, error) {
+func (a *app) loadBytes(data []byte, name string, add bool, chordMM float64, network bool) (int, error) {
 	ctx := context.Background()
 	lim := load.DefaultLimits()
+	if network {
+		lim.MaxInputBytes = remote.MaxAssetBytes
+		lim.MaxDecodedBytes = 128 << 20
+		lim.MaxTriangles = remote.MaxTriangles
+	}
 	if chordMM != 0 {
 		lim.ChordMM, lim.STEPChord = chordMM, chordMM
 	}
@@ -176,6 +182,16 @@ func (a *app) loadBytes(data []byte, name string, add bool, chordMM float64) (in
 		}
 	}
 	a.mu.Lock()
+	if network {
+		triangles := 0
+		for _, body := range bodies {
+			triangles += body.Mesh.Report().Triangles
+		}
+		if triangles > remote.MaxTriangles {
+			a.mu.Unlock()
+			return 0, fmt.Errorf("%w: remote scene exceeds the body or triangle limit", load.ErrLimit)
+		}
+	}
 	a.s.SetViewport(a.viewport())
 	if add {
 		err = a.s.Add(ctx, bodies, names)
@@ -245,12 +261,16 @@ func (a *app) promise(fn func() (js.Value, error)) js.Value {
 }
 
 // loadPromise is the JS-facing load: Uint8Array in, {bodies} out.
-func (a *app) loadPromise(args []js.Value) js.Value {
+func (a *app) loadPromise(args []js.Value, network bool) js.Value {
 	return a.promise(func() (js.Value, error) {
 		if len(args) < 1 || len(args) > 4 {
 			return js.Undefined(), fmt.Errorf("load takes bytes, an optional name, an optional add flag and an optional chord in mm")
 		}
-		data, err := bytesFromJS(args[0], load.DefaultLimits().MaxInputBytes)
+		limit := load.DefaultLimits().MaxInputBytes
+		if network {
+			limit = remote.MaxAssetBytes
+		}
+		data, err := bytesFromJS(args[0], limit)
 		if err != nil {
 			return js.Undefined(), err
 		}
@@ -258,7 +278,7 @@ func (a *app) loadPromise(args []js.Value) js.Value {
 		if len(args) > 1 && args[1].Type() == js.TypeString {
 			name = args[1].String()
 		}
-		add := len(args) > 2 && args[2].Type() == js.TypeBoolean && args[2].Bool()
+		add := !network && len(args) > 2 && args[2].Type() == js.TypeBoolean && args[2].Bool()
 		chord := 0.0
 		if len(args) > 3 && args[3].Type() == js.TypeNumber {
 			chord = args[3].Float()
@@ -267,7 +287,7 @@ func (a *app) loadPromise(args []js.Value) js.Value {
 					load.ErrLimit, load.MinChordMM, load.MaxChordMM)
 			}
 		}
-		n, err := a.loadBytes(data, name, add, chord)
+		n, err := a.loadBytes(data, name, add, chord, network)
 		if err != nil {
 			return js.Undefined(), err
 		}
@@ -280,9 +300,13 @@ func (a *app) loadPromise(args []js.Value) js.Value {
 // install registers the page API and the DOM handlers.
 func (a *app) install() {
 	api := js.Global().Get("Object").New()
-	api.Set("load", a.callbackValue(func(_ js.Value, args []js.Value) any { return a.loadPromise(args) }))
+	api.Set("load", a.callbackValue(func(_ js.Value, args []js.Value) any { return a.loadPromise(args, false) }))
+	api.Set("remoteLoad", a.callbackValue(func(_ js.Value, args []js.Value) any { return a.loadPromise(args, true) }))
+	api.Set("remoteState", a.callbackValue(func(js.Value, []js.Value) any { return a.remoteState() }))
+	api.Set("remoteCommand", a.callbackValue(func(_ js.Value, args []js.Value) any { return a.remoteCommand(args) }))
 	api.Set("run", a.callbackValue(func(_ js.Value, args []js.Value) any { return a.run(args) }))
-	api.Set("screenshot", a.callbackValue(func(js.Value, []js.Value) any { return a.screenshot() }))
+	api.Set("screenshot", a.callbackValue(func(js.Value, []js.Value) any { return a.screenshot(false) }))
+	api.Set("remoteScreenshot", a.callbackValue(func(js.Value, []js.Value) any { return a.screenshot(true) }))
 	api.Set("settleSection", a.callbackValue(func(js.Value, []js.Value) any { return a.settleSection() }))
 	api.Set("state", a.callbackValue(func(js.Value, []js.Value) any { return a.stateJSON() }))
 	api.Set("spacemouse", spacemouseAPI(a))
@@ -350,9 +374,16 @@ func (a *app) run(args []js.Value) js.Value {
 // screenshot draws one frame and returns it as {width, height, png} with png a
 // Uint8Array, or {error}. The frame is read in the same task it is drawn in, so
 // the browser has not yet cleared it.
-func (a *app) screenshot() js.Value {
+func (a *app) screenshot(network bool) js.Value {
 	out := js.Global().Get("Object").New()
 	a.resize()
+	if network {
+		w, h := a.r.Size()
+		if h <= 0 || w <= 0 || w > remote.MaxPixels/h {
+			out.Set("error", "remote screenshot exceeds the pixel limit")
+			return out
+		}
+	}
 	a.mu.Lock()
 	a.s.SetViewport(a.viewport())
 	err := a.r.Draw(a.s.Frame())
@@ -365,6 +396,10 @@ func (a *app) screenshot() js.Value {
 	data, err := output.PNG(w, h, rgba)
 	if err != nil {
 		out.Set("error", err.Error())
+		return out
+	}
+	if network && len(data) > remote.MaxPNGBytes {
+		out.Set("error", "remote screenshot exceeds the byte limit")
 		return out
 	}
 	arr := js.Global().Get("Uint8Array").New(len(data))

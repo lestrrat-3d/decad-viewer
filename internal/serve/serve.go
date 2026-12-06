@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"sync/atomic"
 	"time"
+
+	"github.com/lestrrat-3d/decad-viewer/internal/remote"
 )
 
 // ErrServerClosed is the terminal error of a server stopped by its context.
@@ -42,10 +44,11 @@ type Sample struct {
 // Server is a validated configuration. It holds no run state, so one Server
 // may be run any number of times.
 type Server struct {
-	addr    string
-	site    fs.FS
-	bodies  []Body
-	samples []Sample
+	addr        string
+	site        fs.FS
+	bodies      []Body
+	samples     []Sample
+	remoteToken *string
 }
 
 // bodyEntry is one item of /bodies.json and of a sample's bodies.
@@ -66,7 +69,7 @@ type sampleEntry struct {
 // when there are none. It serves body j of sample i at /samples/i/j and lists
 // the samples at /samples.json, an array of {title, bodies: [{name, url}]},
 // also an empty array when there are none. site must hold index.html.
-func New(addr string, site fs.FS, bodies []Body, samples []Sample) (*Server, error) {
+func New(addr string, site fs.FS, bodies []Body, samples []Sample, opts ...func(*Server)) (*Server, error) {
 	if _, err := fs.Stat(site, "index.html"); err != nil {
 		return nil, err
 	}
@@ -74,7 +77,16 @@ func New(addr string, site fs.FS, bodies []Body, samples []Sample) (*Server, err
 	for i, sm := range samples {
 		own[i] = Sample{Title: sm.Title, Bodies: slices.Clone(sm.Bodies)}
 	}
-	return &Server{addr: addr, site: site, bodies: slices.Clone(bodies), samples: own}, nil
+	s := &Server{addr: addr, site: site, bodies: slices.Clone(bodies), samples: own, remoteToken: nil}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s, nil
+}
+
+// WithRemote enables the control API.
+func WithRemote(token string) func(*Server) {
+	return func(s *Server) { s.remoteToken = &token }
 }
 
 // serveBody serves one body file at path.
@@ -137,20 +149,38 @@ func (s *Server) Run(ctx context.Context) (*Controller, error) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServerFS(s.site))
+	var token string
+	bound, _ := ln.Addr().(*net.TCPAddr)
+	loopback := bound != nil && bound.IP.IsLoopback()
+	if !loopback && len(s.bodies) != 0 {
+		_ = ln.Close()
+		return nil, errors.New("startup body files require a loopback listener")
+	}
+	if s.remoteToken != nil {
+		token = *s.remoteToken
+		mux.Handle(remote.Prefix, remote.Handler(ctx, token, loopback))
+	}
 	list := make([]bodyEntry, len(s.bodies))
 	for i, b := range s.bodies {
 		list[i] = bodyEntry{Name: b.Name, URL: "bodies/" + strconv.Itoa(i)}
 		serveBody(mux, "/"+list[i].URL, b)
 	}
-	samples := make([]sampleEntry, len(s.samples))
-	for i, sm := range s.samples {
+	localSamples := s.samples
+	if !loopback {
+		localSamples = nil
+	}
+	samples := make([]sampleEntry, len(localSamples))
+	for i, sm := range localSamples {
 		samples[i] = sampleEntry{Title: sm.Title, Bodies: make([]bodyEntry, len(sm.Bodies))}
 		for j, b := range sm.Bodies {
 			samples[i].Bodies[j] = bodyEntry{Name: b.Name, URL: "samples/" + strconv.Itoa(i) + "/" + strconv.Itoa(j)}
 			serveBody(mux, "/"+samples[i].Bodies[j].URL, b)
 		}
 	}
-	if err := errors.Join(serveJSON(mux, "/bodies.json", list), serveJSON(mux, "/samples.json", samples)); err != nil {
+	if err := errors.Join(
+		serveJSON(mux, "/bodies.json", list), serveJSON(mux, "/samples.json", samples),
+		serveJSON(mux, "/remote-config.json", map[string]bool{"enabled": s.remoteToken != nil, "tokenRequired": token != ""}),
+	); err != nil {
 		_ = ln.Close()
 		return nil, err
 	}

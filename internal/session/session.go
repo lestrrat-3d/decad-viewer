@@ -159,6 +159,15 @@ func (s *Session) NumBodies() int { return len(s.bodies) }
 // not change it.
 func (s *Session) Bodies() []Body { return s.bodies }
 
+// Clear drops the scene and its history while keeping display preferences.
+func (s *Session) Clear() {
+	projection := s.sc.Camera.Projection
+	viewport, display, background, density, mode := s.vp, s.display, s.background, s.measure.density, s.mode
+	*s = *New()
+	s.vp, s.display, s.background, s.measure.density, s.mode = viewport, display, background, density, mode
+	s.sc = scene.Fit(unitBounds(), viewport.Aspect(), projection)
+}
+
 // ErrNoBodies is returned by Load for an empty body list.
 var ErrNoBodies = errors.New("session: no bodies to load")
 
