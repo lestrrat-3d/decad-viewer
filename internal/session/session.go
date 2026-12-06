@@ -192,8 +192,13 @@ func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, k
 		return ErrNoBodies
 	}
 	var all []Body
+	var usedNames map[string]struct{}
 	if keep {
 		all = slices.Clone(s.bodies)
+		usedNames = make(map[string]struct{}, len(all)+len(bodies))
+		for _, body := range all {
+			usedNames[body.Name] = struct{}{}
+		}
 	}
 	base := len(all)
 	for i, b := range bodies {
@@ -207,6 +212,16 @@ func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, k
 			name = b.Name
 		case i < len(names) && names[i] != "":
 			name = names[i]
+		}
+		if keep {
+			baseName := name
+			for suffix := 2; ; suffix++ {
+				if _, taken := usedNames[name]; !taken {
+					break
+				}
+				name = fmt.Sprintf("%s #%d", baseName, suffix)
+			}
+			usedNames[name] = struct{}{}
 		}
 		col := palette[(base+i)%len(palette)]
 		if b.Color != nil {

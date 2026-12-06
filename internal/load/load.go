@@ -38,8 +38,8 @@ const (
 	MaxChordMM = 10.0
 )
 
-// Limits bounds what Decode accepts. Every field must be positive and
-// ChordMM within [MinChordMM, MaxChordMM]; any other value is ErrLimit.
+// Limits bounds what Decode accepts. Byte, body and per-body triangle limits
+// must be positive. The aggregate triangle limit may be zero.
 type Limits struct {
 	// MaxInputBytes is the most bytes Decode reads from the reader.
 	MaxInputBytes int64
@@ -48,7 +48,9 @@ type Limits struct {
 	MaxDecodedBytes int64
 	// MaxTriangles is the most triangles one body may tessellate to.
 	MaxTriangles int
-	// MaxBodies is the most frames one input may hold. A STEP file is one body.
+	// MaxTotalTriangles bounds all decoded bodies. Zero disables this limit.
+	MaxTotalTriangles int
+	// MaxBodies is the most frames or STEP assembly occurrences one input may hold.
 	MaxBodies int
 	// ChordMM is the chord tolerance in mm that curved faces are tessellated
 	// at. A faceted frame whose sender claims a larger bound is tessellated at
@@ -63,17 +65,18 @@ type Limits struct {
 // DefaultLimits returns the limits the viewer uses.
 func DefaultLimits() Limits {
 	return Limits{
-		MaxInputBytes:   128 << 20,
-		MaxDecodedBytes: 256 << 20,
-		MaxTriangles:    2_000_000,
-		MaxBodies:       64,
-		ChordMM:         0.1,
-		STEPChord:       0,
+		MaxInputBytes:     128 << 20,
+		MaxDecodedBytes:   256 << 20,
+		MaxTriangles:      2_000_000,
+		MaxTotalTriangles: 0,
+		MaxBodies:         128,
+		ChordMM:           0.1,
+		STEPChord:         0,
 	}
 }
 
 func (l Limits) validate() error {
-	if l.MaxInputBytes <= 0 || l.MaxDecodedBytes <= 0 || l.MaxTriangles <= 0 || l.MaxBodies <= 0 ||
+	if l.MaxInputBytes <= 0 || l.MaxDecodedBytes <= 0 || l.MaxTriangles <= 0 || l.MaxTotalTriangles < 0 || l.MaxBodies <= 0 ||
 		!(l.ChordMM >= MinChordMM && l.ChordMM <= MaxChordMM) ||
 		(l.STEPChord != 0 && !(l.STEPChord >= MinChordMM && l.STEPChord <= MaxChordMM)) {
 		return fmt.Errorf("%w: every limit must be positive and the chord between %g and %g mm",
@@ -146,15 +149,25 @@ func Decode(ctx context.Context, r io.Reader, lim Limits) ([]Body, error) {
 	}
 
 	bodies := make([]Body, 0, len(frames))
+	frameLimits, remaining := lim, lim.MaxTotalTriangles
 	for _, f := range frames {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		b, err := decodeFrame(ctx, f, lim)
+		if lim.MaxTotalTriangles != 0 {
+			if remaining == 0 {
+				return nil, fmt.Errorf("%w: input exceeds the aggregate triangle limit", ErrLimit)
+			}
+			frameLimits.MaxTriangles = min(lim.MaxTriangles, remaining)
+		}
+		b, err := decodeFrame(ctx, f, frameLimits)
 		if err != nil {
 			return nil, err
 		}
 		bodies = append(bodies, b)
+		if lim.MaxTotalTriangles != 0 {
+			remaining -= b.Mesh.Report().Triangles
+		}
 	}
 	return bodies, nil
 }
@@ -209,6 +222,9 @@ func decodeSTEP(ctx context.Context, data []byte, lim Limits) ([]Body, error) {
 	}
 	products := make(map[*bodywire.STEPProduct]productMesh, len(asm.Products))
 	remaining := lim.MaxTriangles
+	if lim.MaxTotalTriangles != 0 {
+		remaining = min(remaining, lim.MaxTotalTriangles)
+	}
 	for _, product := range asm.Products {
 		if remaining <= 0 {
 			return nil, fmt.Errorf("%w: assembly exceeds triangle limit", decad.ErrMeshTooLarge)
@@ -223,6 +239,7 @@ func decodeSTEP(ctx context.Context, data []byte, lim Limits) ([]Body, error) {
 		products[product] = productMesh{mesh: mesh, identity: newIdentity(product.Body, tess)}
 	}
 	var decoded int64
+	remaining = lim.MaxTotalTriangles
 	bodies := make([]Body, 0, len(asm.Occurrences))
 	for _, occ := range asm.Occurrences {
 		if err := ctx.Err(); err != nil {
@@ -233,6 +250,12 @@ func decodeSTEP(ctx context.Context, data []byte, lim Limits) ([]Body, error) {
 		rep := mesh.Report()
 		if rep.Triangles > lim.MaxTriangles {
 			return nil, fmt.Errorf("%w: body has %d triangles, limit %d", ErrLimit, rep.Triangles, lim.MaxTriangles)
+		}
+		if lim.MaxTotalTriangles != 0 {
+			if rep.Triangles > remaining {
+				return nil, fmt.Errorf("%w: assembly exceeds the aggregate triangle limit", ErrLimit)
+			}
+			remaining -= rep.Triangles
 		}
 		// Each placed copy stays in memory, so it counts against the decoded total.
 		decoded += int64(rep.Vertices+rep.Triangles) * meshEntryBytes

@@ -44,7 +44,8 @@ go run ./cmd/decad-viewer-ctl state
 go run ./cmd/decad-viewer-ctl scene.clear
 ```
 
-Load replaces the scene. Orbit takes radians. The server accepts one command at a time and returns
+Load replaces the scene by default. Use `load --append part.dcs` to add to the current scene,
+or `scene.clear` to empty it. Orbit takes radians. The server accepts one command at a time and returns
 HTTP 409 when busy. Each request waits for the active tab to reply.
 
 The default listen address is `127.0.0.1:8080`. For a different address, use `-addr host:port`. On a
@@ -54,8 +55,9 @@ server's private Tailscale address. An explicit `-remote-no-token` prints a warn
 and lets anyone who can reach the server use its control API. Startup and sample files are loopback-only.
 The local file routes are `/bodies.json`, `/bodies/*`, `/samples.json` and `/samples/*`. Keep them private.
 
-Remote loads allow 32 MiB of input, 128 MiB of decoded data, 64 bodies and 200,000 triangles. Use the
-browser's Open action to load larger local files.
+Remote loads allow 32 MiB of input and 128 MiB of decoded data per upload. The resulting scene
+may have up to 128 bodies and 200,000 triangles. Use the browser's Open and Add actions for
+larger local files.
 
 ## What it does
 
@@ -89,7 +91,7 @@ Input
   part of an assembly is one body with its own name, placement and colour, so the Scene panel lists the parts and
   Explode has parts to move apart. Nested assemblies are refused.
 - Open replaces the scene, Add appends. Drag files onto the page to open them, hold Shift to add. Several bodies can be
-  open together. A file over 128 MiB, a file with more than 64 bodies, a body over 2 million triangles, or frames
+  open together. A file over 128 MiB, a file with more than 128 bodies, a body over 2 million triangles, or frames
   that decompress to more than 256 MiB in total are refused, and the scene stays as it was.
 
 Camera

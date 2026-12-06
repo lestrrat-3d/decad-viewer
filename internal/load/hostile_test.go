@@ -212,6 +212,21 @@ func TestHostileBodyCount(t *testing.T) {
 	require.ErrorIs(t, err, load.ErrLimit)
 }
 
+// TestInputTriangleBudget catches multi-frame inputs that fit each body limit
+// but exhaust the cumulative triangle budget.
+func TestInputTriangleBudget(t *testing.T) {
+	data := bytes.Repeat(fixture.Wire(t, "box"), 2)
+	lim := testLimits(chordMM)
+	lim.MaxTotalTriangles = 24
+	bodies, err := load.Decode(t.Context(), bytes.NewReader(data), lim)
+	require.NoError(t, err)
+	require.Equal(t, 2, len(bodies))
+	lim.MaxTotalTriangles--
+	bodies, err = load.Decode(t.Context(), bytes.NewReader(data), lim)
+	require.ErrorIs(t, err, decad.ErrMeshTooLarge)
+	require.Nil(t, bodies)
+}
+
 // countingZeros yields zero bytes forever and counts them.
 type countingZeros struct{ n int }
 

@@ -166,6 +166,8 @@ func (a *app) loadBytes(data []byte, name string, add bool, chordMM float64, net
 		lim.MaxInputBytes = remote.MaxAssetBytes
 		lim.MaxDecodedBytes = 128 << 20
 		lim.MaxTriangles = remote.MaxTriangles
+		lim.MaxTotalTriangles = remote.MaxTriangles
+		lim.MaxBodies = remote.MaxBodies
 	}
 	if chordMM != 0 {
 		lim.ChordMM, lim.STEPChord = chordMM, chordMM
@@ -183,13 +185,24 @@ func (a *app) loadBytes(data []byte, name string, add bool, chordMM float64, net
 	}
 	a.mu.Lock()
 	if network {
+		count := len(bodies)
 		triangles := 0
+		if add {
+			count += a.s.NumBodies()
+			for _, body := range a.s.Bodies() {
+				triangles += body.Source.Report().Triangles
+			}
+		}
+		if count > remote.MaxBodies {
+			a.mu.Unlock()
+			return 0, fmt.Errorf("%w: remote scene exceeds the %d body limit", load.ErrLimit, remote.MaxBodies)
+		}
 		for _, body := range bodies {
 			triangles += body.Mesh.Report().Triangles
 		}
 		if triangles > remote.MaxTriangles {
 			a.mu.Unlock()
-			return 0, fmt.Errorf("%w: remote scene exceeds the body or triangle limit", load.ErrLimit)
+			return 0, fmt.Errorf("%w: remote scene exceeds the %d triangle limit", load.ErrLimit, remote.MaxTriangles)
 		}
 	}
 	a.s.SetViewport(a.viewport())
@@ -278,7 +291,7 @@ func (a *app) loadPromise(args []js.Value, network bool) js.Value {
 		if len(args) > 1 && args[1].Type() == js.TypeString {
 			name = args[1].String()
 		}
-		add := !network && len(args) > 2 && args[2].Type() == js.TypeBoolean && args[2].Bool()
+		add := len(args) > 2 && args[2].Type() == js.TypeBoolean && args[2].Bool()
 		chord := 0.0
 		if len(args) > 3 && args[3].Type() == js.TypeNumber {
 			chord = args[3].Float()
