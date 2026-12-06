@@ -10,7 +10,6 @@ import (
 
 	"github.com/lestrrat-3d/decad-viewer/internal/remote"
 	"github.com/lestrrat-3d/decad-viewer/internal/scene"
-	"github.com/lestrrat-3d/r3"
 )
 
 func (a *app) remoteState() string {
@@ -21,14 +20,18 @@ func (a *app) remoteState() string {
 	if c.Projection == scene.Orthographic {
 		projection = "orthographic"
 	}
-	bodies, _ := json.Marshal(a.s.BodyInfo())
+	info := a.s.BodyInfo(64)
+	for i := range info {
+		info[i].Name = info[i].Name[:min(48, len(info[i].Name))]
+	}
+	bodies, _ := json.Marshal(info)
 	state, _ := json.Marshal(remote.State{
 		Camera: remote.Camera{
 			Projection: projection, Eye: []float64{c.Eye.X, c.Eye.Y, c.Eye.Z},
 			Target: []float64{c.Target.X, c.Target.Y, c.Target.Z}, Up: []float64{c.Up.X, c.Up.Y, c.Up.Z},
 			HalfHeightMM: c.HalfHeight, FovY: c.FovY,
 		},
-		Bodies: bodies,
+		Bodies: bodies, BodyCount: a.s.NumBodies(),
 	})
 	return string(state)
 }
@@ -43,7 +46,24 @@ func (a *app) remoteCommand(args []js.Value) string {
 	}
 	a.mu.Lock()
 	a.s.SetViewport(a.viewport())
-	err = a.applyRemote(cmd)
+	switch cmd.Op {
+	case "scene.clear":
+		a.s.Clear()
+	case "camera.fit":
+		_, err = a.s.Command("fit", "")
+	case "camera.preset":
+		var args remote.PresetArgs
+		_ = json.Unmarshal(cmd.Args, &args)
+		_, err = a.s.Command("view", args.Name)
+	case "camera.orbit":
+		var args remote.OrbitArgs
+		_ = json.Unmarshal(cmd.Args, &args)
+		camera := a.s.Camera()
+		camera.Orbit(args.Azimuth, args.Elevation)
+		a.s.SetCamera(camera)
+	default:
+		err = errors.New("command requires the page transport")
+	}
 	a.mu.Unlock()
 	if err != nil {
 		return err.Error()
@@ -51,43 +71,4 @@ func (a *app) remoteCommand(args []js.Value) string {
 	a.schedule()
 	a.notify()
 	return ""
-}
-
-func (a *app) applyRemote(cmd remote.Command) error {
-	switch cmd.Op {
-	case "scene.clear":
-		a.s.Clear()
-	case "camera.fit":
-		_, err := a.s.Command("fit", "")
-		return err
-	case "camera.preset":
-		var args remote.PresetArgs
-		_ = json.Unmarshal(cmd.Args, &args)
-		_, err := a.s.Command("view", args.Name)
-		return err
-	case "camera.orbit":
-		var args remote.OrbitArgs
-		_ = json.Unmarshal(cmd.Args, &args)
-		camera := a.s.Camera()
-		camera.Orbit(args.Azimuth, args.Elevation)
-		a.s.SetCamera(camera)
-	case "camera.set":
-		var args remote.Camera
-		_ = json.Unmarshal(cmd.Args, &args)
-		vec := func(v []float64) r3.Vec { return r3.Vec{X: v[0], Y: v[1], Z: v[2]} }
-		camera := a.s.Camera()
-		camera.Eye, camera.Target, camera.Up = vec(args.Eye), vec(args.Target), vec(args.Up)
-		if _, _, _, ok := camera.Basis(); !ok {
-			return errors.New("camera eye, target and up do not define a view")
-		}
-		if args.Projection == "orthographic" {
-			camera.Projection, camera.HalfHeight = scene.Orthographic, args.HalfHeightMM
-		} else {
-			camera.Projection, camera.FovY = scene.Perspective, args.FovY
-		}
-		a.s.SetCamera(camera)
-	default:
-		return errors.New("command requires the page transport")
-	}
-	return nil
 }

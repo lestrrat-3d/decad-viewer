@@ -3,10 +3,12 @@ package remote_test
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/remote"
@@ -14,6 +16,21 @@ import (
 )
 
 const token = "test-token"
+
+func TestTokenFlagPrecedence(t *testing.T) {
+	t.Setenv("DECAD_VIEWER_TOKEN", token)
+	for _, tc := range []struct {
+		flags []string
+		want  string
+	}{
+		{nil, token}, {[]string{"-token=explicit"}, "explicit"}, {[]string{"-token="}, ""},
+	} {
+		flags := flag.NewFlagSet("test", flag.ContinueOnError)
+		flags.String("token", "", "")
+		require.NoError(t, flags.Parse(tc.flags))
+		require.Equal(t, tc.want, remote.Token(flags, "token"))
+	}
+}
 
 func TestParseCommand(t *testing.T) {
 	for _, tc := range []struct {
@@ -25,11 +42,8 @@ func TestParseCommand(t *testing.T) {
 		{"unexpected field", "scene.clear", `{"file":"foo.dcs"}`, false},
 		{"unknown op", "unknown", `{}`, false},
 		{"preset", "camera.preset", `{"name":"iso"}`, true},
-		{"bad preset", "camera.preset", `{"name":"arbitrary"}`, false},
 		{"orbit", "camera.orbit", `{"azimuth":0.5,"elevation":0}`, true},
 		{"orbit limit", "camera.orbit", `{"azimuth":99,"elevation":0}`, false},
-		{"camera", "camera.set", `{"projection":"perspective","eye":[0,0,5],"target":[0,0,0],"up":[0,1,0],"fovY":1}`, true},
-		{"camera short vector", "camera.set", `{"projection":"perspective","eye":[0,5],"target":[0,0,0],"up":[0,1,0],"fovY":1}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data, err := json.Marshal(remote.Command{Op: tc.op, Args: json.RawMessage(tc.args)})
@@ -58,7 +72,6 @@ func request(t *testing.T, handler http.Handler, method, path string, body io.Re
 }
 
 func TestRemoteAuthAndLimits(t *testing.T) {
-	handler := remote.Handler(t.Context(), token, true)
 	for _, tc := range []struct {
 		name, method, path, auth, origin string
 		body                             io.Reader
@@ -73,7 +86,12 @@ func TestRemoteAuthAndLimits(t *testing.T) {
 		{"network path", "POST", "command?name=%2Fmodel.step", "Bearer " + token, "", strings.NewReader("data"), http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			headers := map[string]string{"Authorization": tc.auth, "Origin": tc.origin, remote.KeyHeader: remote.NewRequestID()}
+			handler := remote.Handler(t.Context(), token, true)
+			headers := map[string]string{"Authorization": tc.auth, "Origin": tc.origin}
+			if tc.method == http.MethodPost {
+				request(t, handler, "POST", "tab", strings.NewReader(tabState), headers)
+				headers[remote.KeyHeader] = commandKey(t, handler, headers)
+			}
 			if strings.Contains(tc.path, "?") {
 				headers["Content-Type"] = "application/octet-stream"
 			}
@@ -96,20 +114,42 @@ func testReader(n int64) io.Reader {
 	return io.LimitReader(blankReader{}, n)
 }
 
+const tabState = `{"camera":{},"bodies":[]}`
+
+func commandKey(t *testing.T, handler http.Handler, headers map[string]string) string {
+	t.Helper()
+	state := request(t, handler, "GET", "state", nil, headers)
+	var response struct {
+		Generation string `json:"generation"`
+	}
+	require.NoError(t, json.Unmarshal(state.Body.Bytes(), &response))
+	require.NotEmpty(t, response.Generation)
+	return response.Generation + "." + remote.NewRequestID()
+}
+
+type trackedReader struct {
+	io.Reader
+	start func()
+}
+
+func (r trackedReader) Read(p []byte) (int, error) {
+	r.start()
+	return r.Reader.Read(p)
+}
+
 func TestRemoteCommandResultAndDeduplication(t *testing.T) {
 	handler := remote.Handler(t.Context(), "", true)
-	const state = `{"camera":{},"bodies":[]}`
-	claim := request(t, handler, "POST", "tab", strings.NewReader(state), nil)
+	claim := request(t, handler, "POST", "tab", strings.NewReader(tabState), nil)
 	require.Equal(t, http.StatusOK, claim.Code)
 	var owner struct {
 		Lease string `json:"lease"`
 	}
 	require.NoError(t, json.Unmarshal(claim.Body.Bytes(), &owner))
-	second := request(t, handler, "POST", "tab", strings.NewReader(state), nil)
+	second := request(t, handler, "POST", "tab", strings.NewReader(tabState), nil)
 	require.Equal(t, http.StatusConflict, second.Code)
 	withoutLease := request(t, handler, "GET", "tab/next", nil, nil)
 	require.Equal(t, http.StatusConflict, withoutLease.Code)
-	id := remote.NewRequestID()
+	id := commandKey(t, handler, nil)
 	data := `{"op":"camera.orbit","args":{"azimuth":0.25,"elevation":0}}`
 	submit := func(id, data string) *httptest.ResponseRecorder {
 		return request(t, handler, "POST", "command", strings.NewReader(data), map[string]string{remote.KeyHeader: id})
@@ -120,9 +160,24 @@ func TestRemoteCommandResultAndDeduplication(t *testing.T) {
 	next := request(t, handler, "GET", "tab/next", nil, tab)
 	require.Equal(t, http.StatusOK, next.Code)
 	require.Equal(t, id, next.Header().Get(remote.KeyHeader))
-	busy := submit(remote.NewRequestID(), data)
+	busy := submit(commandKey(t, handler, nil), data)
 	require.Equal(t, http.StatusConflict, busy.Code)
-	complete := request(t, handler, "PUT", "tab/result", strings.NewReader(`{"state":`+state+`}`), tab)
+	in, out := io.Pipe()
+	defer in.Close()
+	defer out.Close()
+	start := make(chan struct{})
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- request(t, handler, "PUT", "tab/result", trackedReader{Reader: in, start: sync.OnceFunc(func() { close(start) })}, tab)
+	}()
+	<-start
+	duplicate := request(t, handler, "PUT", "tab/result", trackedReader{Reader: nil,
+		start: func() { panic("duplicate result body was read") }}, tab)
+	require.Equal(t, http.StatusConflict, duplicate.Code)
+	_, err := io.WriteString(out, `{"state":`+tabState+`}`)
+	require.NoError(t, err)
+	require.NoError(t, out.Close())
+	complete := <-done
 	require.Equal(t, http.StatusNoContent, complete.Code)
 	first := <-result
 	require.Equal(t, http.StatusOK, first.Code)
@@ -130,4 +185,9 @@ func TestRemoteCommandResultAndDeduplication(t *testing.T) {
 	require.Equal(t, first.Code, retry.Code)
 	require.Equal(t, first.Body.String(), retry.Body.String())
 	require.Equal(t, http.StatusConflict, submit(id, strings.Replace(data, "0.25", "0.5", 1)).Code)
+	request(t, handler, "DELETE", "tab", nil, tab)
+	request(t, handler, "POST", "tab", strings.NewReader(tabState), nil)
+	stale := submit(id, data)
+	require.Equal(t, http.StatusConflict, stale.Code)
+	require.Contains(t, stale.Body.String(), "generation is stale")
 }

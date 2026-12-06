@@ -1317,7 +1317,9 @@ function run(name, arg) {
   return r.result;
 }
 
+let postRemoteState = () => {};
 function refresh() {
+  postRemoteState();
   if (!api()) return;
   const text = api().state();
   if (text === lastState) return;
@@ -2224,8 +2226,7 @@ async function connectRemote() {
   if (!config.enabled) return;
   const token = config.tokenRequired ? window.prompt("Viewer access token") : "";
   if (config.tokenRequired && !token) return;
-  let lease, posting, busy, timer;
-  let last = api().remoteState();
+  let lease, posting, busy, timer, stopped, last;
   const request = async (path, options = {}) => {
     const headers = new Headers(options.headers);
     if (token) headers.set("Authorization", "Bearer " + token);
@@ -2234,48 +2235,64 @@ async function connectRemote() {
     if (!response.ok) throw new Error((await response.json()).error || "HTTP " + response.status);
     return response;
   };
-  const release = () => { if (lease) void request("", { method: "DELETE", keepalive: true }).catch(() => {}); };
-  try {
-    lease = (await (await request("", { method: "POST", body: last })).json()).lease;
-    window.addEventListener("pagehide", release, { once: true });
-    timer = setInterval(() => {
-      if (busy || posting) return;
+  const release = () => {
+    if (lease) void request("", { method: "DELETE", keepalive: true }).catch(() => {});
+    lease = "";
+  };
+  window.addEventListener("pagehide", () => { stopped = true; release(); }, { once: true });
+  document.addEventListener("wheel", () => postRemoteState(), { passive: true });
+  postRemoteState = () => {
+    if (busy || posting || timer || !lease) return;
+    timer = setTimeout(() => {
+      timer = 0;
+      if (busy || !lease) return;
       const state = api().remoteState();
       if (state === last) return;
-      posting = request("/state", { method: "PUT", body: state }).then(() => { last = state; })
-        .catch(() => {}).finally(() => { posting = null; });
+      posting = request("", { method: "PUT", body: state }).then(() => { last = state; })
+        .catch(() => {}).finally(() => { posting = null; postRemoteState(); });
     }, 200);
-    for (;;) {
-      const incoming = await request("/next");
-      if (incoming.status === 204) continue;
-      busy = true;
+  };
+  for (let delay = 250; !stopped; delay = Math.min(delay * 2, 5000)) {
+    try {
+      last = api().remoteState();
+      lease = (await (await request("", { method: "POST", body: last })).json()).lease;
+      while (!stopped) {
+        const incoming = await request("/next");
+        if (stopped) break;
+        delay = 250;
+        if (incoming.status === 204) continue;
+        busy = true;
+        await posting;
+        const cmd = JSON.parse(decodeURIComponent(incoming.headers.get("X-Viewer-Command").replace(/\+/g, " ")));
+        const headers = { "Idempotency-Key": incoming.headers.get("Idempotency-Key") };
+        let png, error;
+        try {
+          if (cmd.op === "body.load") {
+            await api().remoteLoad(new Uint8Array(await incoming.arrayBuffer()), cmd.args.name);
+            noteFramed();
+          } else if (cmd.op === "screenshot.capture") {
+            const shot = api().remoteScreenshot();
+            if (shot.error) throw new Error(shot.error);
+            png = shot.png;
+          } else {
+            const error = api().remoteCommand(JSON.stringify(cmd));
+            if (error !== "") throw new Error(error || "viewer command failed");
+            if (cmd.op === "camera.fit" || cmd.op === "camera.preset") noteFramed();
+          }
+        } catch (e) { error = String(e).slice(0, 1024); }
+        if (png) headers["Content-Type"] = "image/png";
+        const state = api().remoteState();
+        await request("/result", { method: "PUT", headers, body: png ?? JSON.stringify({ state: JSON.parse(state), error }) });
+        if (!png) last = state;
+        busy = false;
+        postRemoteState();
+      }
+    } catch (e) {
+      release();
       await posting;
-      const cmd = JSON.parse(decodeURIComponent(incoming.headers.get("X-Viewer-Command").replace(/\+/g, " ")));
-      const headers = { "Idempotency-Key": incoming.headers.get("Idempotency-Key") };
-      let png, error;
-      try {
-        if (cmd.op === "body.load") {
-          await api().remoteLoad(new Uint8Array(await incoming.arrayBuffer()), cmd.args.name);
-          noteFramed();
-        } else if (cmd.op === "screenshot.capture") {
-          const shot = api().remoteScreenshot();
-          if (shot.error) throw new Error(shot.error);
-          png = shot.png;
-        } else {
-          const error = api().remoteCommand(JSON.stringify(cmd));
-          if (error !== "") throw new Error(error || "viewer command failed");
-          if (cmd.op === "camera.fit" || cmd.op === "camera.preset") noteFramed();
-        }
-      } catch (e) { error = String(e).slice(0, 1024); }
-      if (png) headers["Content-Type"] = "image/png";
-      const state = api().remoteState();
-      await request("/result", { method: "PUT", headers, body: png ?? JSON.stringify({ state: JSON.parse(state), error }) });
-      if (!png) last = state;
       busy = false;
+      if (!stopped) await new Promise((resolve) => setTimeout(resolve, delay));
     }
-  } finally {
-    clearInterval(timer);
-    release();
   }
 }
 

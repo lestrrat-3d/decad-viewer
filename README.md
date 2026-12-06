@@ -52,6 +52,8 @@ non-loopback address, set `DECAD_VIEWER_TOKEN` or pass `-remote-token` to the se
 browser and set the same environment variable or pass `-token` to the CLI. Use a private Tailscale
 address or a trusted HTTPS proxy for network access. An explicit `-remote-no-token` prints a warning
 and lets anyone who can reach the server use its control API. Startup and sample files are loopback-only.
+If a proxy forwards to a loopback listener, keep `/bodies.json`, `/bodies/*`, `/samples.json` and
+`/samples/*` private at the proxy.
 
 Remote loads allow 32 MiB of input, 128 MiB of decoded data, 64 bodies and 200,000 triangles. Use the
 browser's Open action to load larger local files.

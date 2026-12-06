@@ -5,22 +5,27 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image/png"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
 type remoteState struct {
-	Online bool `json:"online"`
-	State  struct {
+	Online     bool   `json:"online"`
+	Generation string `json:"generation"`
+	State      struct {
 		Camera struct {
 			Eye [3]float64 `json:"eye"`
 		} `json:"camera"`
@@ -44,29 +49,41 @@ func TestRemoteViewer(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		suffix = ".exe"
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	server := exec.CommandContext(ctx, filepath.Join(dir, "decad-viewer-serve"+suffix), "-remote-token", "",
-		"-addr", "127.0.0.1:0", "-remote", "-samples", "")
-	server.Dir = root
-	server.Stderr = os.Stderr
-	pipe, err := server.StdoutPipe()
-	require.NoError(t, err)
-	require.NoError(t, server.Start())
-	t.Cleanup(func() {
-		cancel()
-		_ = server.Wait()
-	})
-	scan := bufio.NewScanner(pipe)
-	require.True(t, scan.Scan(), "server did not report a listen address: %v", scan.Err())
-	address, ok := strings.CutPrefix(scan.Text(), "serving ")
-	require.True(t, ok, "unexpected server startup message %q", scan.Text())
-	openURL(t, address, "globalThis.decadViewerStarted === true")
-
-	ctl := func(args ...string) []byte {
+	for _, name := range []string{"decad-viewer-ctl", "decad-viewer-serve"} {
+		help := exec.CommandContext(t.Context(), filepath.Join(dir, name+suffix), "-help")
+		help.Env = append(os.Environ(), "DECAD_VIEWER_TOKEN=dummy-not-for-help")
+		output, err := help.CombinedOutput()
+		require.NoError(t, err)
+		require.NotContains(t, string(output), "dummy-not-for-help")
+	}
+	start := func(addr string) (string, func()) {
 		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		server := exec.CommandContext(ctx, filepath.Join(dir, "decad-viewer-serve"+suffix), "-remote-token", "",
+			"-addr", addr, "-remote", "-samples", "")
+		server.Dir = root
+		server.Stderr = os.Stderr
+		pipe, err := server.StdoutPipe()
+		require.NoError(t, err)
+		require.NoError(t, server.Start())
+		stop := sync.OnceFunc(func() { cancel(); _ = server.Wait() })
+		t.Cleanup(stop)
+		scan := bufio.NewScanner(pipe)
+		require.True(t, scan.Scan(), "server did not report a listen address: %v", scan.Err())
+		address, ok := strings.CutPrefix(scan.Text(), "serving ")
+		require.True(t, ok, "unexpected server startup message %q", scan.Text())
+		return address, stop
+	}
+	address, stop := start("127.0.0.1:0")
+	owner := openURL(t, address, "globalThis.decadViewerStarted === true")
+	invoke := func(args ...string) ([]byte, error) {
 		command := exec.CommandContext(t.Context(), filepath.Join(dir, "decad-viewer-ctl"+suffix),
 			append([]string{"-url", address, "-token", ""}, args...)...)
-		output, err := command.CombinedOutput()
+		return command.CombinedOutput()
+	}
+	ctl := func(args ...string) []byte {
+		t.Helper()
+		output, err := invoke(args...)
 		require.NoError(t, err, "%s", output)
 		return output
 	}
@@ -93,17 +110,60 @@ func TestRemoteViewer(t *testing.T) {
 
 	ctl("camera.preset", `{"name":"front"}`)
 	front := state().State.Camera.Eye
-	a := ctl("screenshot.capture")
+	capture := func() []byte {
+		t.Helper()
+		var data []byte
+		require.Eventually(t, func() bool {
+			var err error
+			data, err = invoke("screenshot.capture")
+			return err == nil
+		}, 5*time.Second, 200*time.Millisecond)
+		return data
+	}
+	a, err := png.Decode(bytes.NewReader(capture()))
+	require.NoError(t, err)
 	ctl("camera.orbit", `{"azimuth":0.5,"elevation":0.3}`)
 	require.NotEqual(t, front, state().State.Camera.Eye)
-	b := ctl("screenshot.capture")
-	cfg, err := png.DecodeConfig(bytes.NewReader(b))
+	b, err := png.Decode(bytes.NewReader(capture()))
 	require.NoError(t, err)
-	require.Positive(t, cfg.Width)
-	require.Positive(t, cfg.Height)
-	require.False(t, bytes.Equal(a, b), "orbit did not change the captured frame")
-	ctl("camera.set", `{"projection":"perspective","eye":[80,-120,90],"target":[0,0,0],"up":[0,0,1],"fovY":0.8}`)
-	require.Equal(t, [3]float64{80, -120, 90}, state().State.Camera.Eye)
-	ctl("scene.clear")
+	bounds := a.Bounds()
+	require.Equal(t, bounds, b.Bounds())
+	probes := 0
+	for y := bounds.Dy() / 3; y < bounds.Dy()*2/3; y += 5 {
+		for x := bounds.Dx() / 3; x < bounds.Dx()*2/3; x += 5 {
+			if a.At(x, y) != b.At(x, y) {
+				probes++
+			}
+		}
+	}
+	require.Greater(t, probes, 20, "orbit did not change the rendered model region")
+
+	generation := state().Generation
+	key := fmt.Sprintf("%s.%012x%020x", generation, time.Now().UnixMilli(), 1)
+	ctl("-id", key, "scene.clear")
 	require.Empty(t, state().State.Bodies)
+	standby, closeStandby := chromedp.NewContext(owner)
+	t.Cleanup(closeStandby)
+	require.NoError(t, chromedp.Run(standby, chromedp.Navigate(address), chromedp.Poll("globalThis.decadViewerStarted === true", nil)))
+	require.Equal(t, generation, state().Generation)
+	require.NoError(t, chromedp.Run(owner, chromedp.Navigate("about:blank")))
+	require.Eventually(t, func() bool { s := state(); return s.Online && s.Generation != generation },
+		10*time.Second, 200*time.Millisecond)
+	output, err = invoke("-id", key, "scene.clear")
+	require.Error(t, err)
+	require.Contains(t, string(output), "generation is stale")
+
+	generation = state().Generation
+	key = fmt.Sprintf("%s.%012x%020x", generation, time.Now().UnixMilli(), 1)
+	ctl("-id", key, "scene.clear")
+	target, err := url.Parse(address)
+	require.NoError(t, err)
+	stop()
+	start(target.Host)
+	require.Eventually(t, func() bool { s := state(); return s.Online && s.Generation != generation },
+		10*time.Second, 200*time.Millisecond)
+	output, err = invoke("-id", key, "scene.clear")
+	require.Error(t, err)
+	require.Contains(t, string(output), "generation is stale")
+	ctl("camera.fit")
 }

@@ -465,22 +465,24 @@ All controller routes use `/api/v1/`. If configured, send `Authorization: Bearer
 - `POST command` takes `{"op":"camera.fit","args":{}}` or other command JSON. To load a model, send
   `application/octet-stream` with the bytes and set the `name` query parameter to a display name.
 - Send an `Idempotency-Key` with the current Unix millisecond timestamp as 12 hex digits, followed
-  by 20 random hex digits. The CLI generates it and accepts `-id` for retries. Repeated mutating
+  by 20 random hex digits. Prefix it with the `generation` from `GET state` and a dot.
+  The CLI generates it and accepts `-id` for retries. Repeated mutating
   commands return the same result within the 15-minute window. A changed payload for an accepted
   key returns HTTP 409. PNG bytes leave in the original response. A repeated screenshot key returns
   HTTP 409 and does not capture again. Use a fresh key to take another screenshot.
-- `GET state` reports the camera, body list and whether a renderer is connected. `GET events` sends
-  updates over SSE. A reconnect starts with the current snapshot.
+- `GET state` reports the camera, total body count, a bounded body list and whether a renderer is
+  connected. `GET events` sends coalesced snapshots over SSE. A reconnect starts with the current
+  snapshot. Mutations from a previous renderer generation are refused.
 - The command request returns JSON for successful changes or an `image/png` response for a capture.
   A busy renderer returns HTTP 409. A timeout can leave the outcome unknown. Use the original
-  idempotency key when checking a mutation after a lost response.
+  idempotency key when checking a mutation after a lost response. Upload and capture requests share
+  a one-per-second limit. The renderer retries its connection with a backoff from 250 ms to 5 s.
 
 | Command | Arguments |
 |---|---|
 | `scene.clear`, `camera.fit`, `screenshot.capture` | Empty object |
 | `camera.preset` | `name` is front, back, left, right, top, bottom or iso |
 | `camera.orbit` | `azimuth` and `elevation` in radians |
-| `camera.set` | `projection`, three-element `eye`, `target` and `up` vectors, and `fovY` in radians for perspective or `halfHeightMM` for orthographic |
 
 Layouts. The page has three, named in `data-layout` on `<html>`, which the page sets after it has laid itself out:
 

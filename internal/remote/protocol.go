@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -52,8 +54,20 @@ type Camera struct {
 }
 
 type State struct {
-	Camera Camera          `json:"camera"`
-	Bodies json.RawMessage `json:"bodies"`
+	Camera    Camera          `json:"camera"`
+	Bodies    json.RawMessage `json:"bodies"`
+	BodyCount int             `json:"bodyCount"`
+}
+
+// Token reads the environment only when the flag was left unset.
+func Token(flags *flag.FlagSet, name string) string {
+	token := os.Getenv("DECAD_VIEWER_TOKEN")
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			token = f.Value.String()
+		}
+	})
+	return token
 }
 
 // NewRequestID combines the issue time and 80 random bits.
@@ -102,8 +116,6 @@ func Parse(r io.Reader) (Command, error) {
 	switch cmd.Op {
 	case "camera.preset":
 		args = new(PresetArgs)
-	case "camera.set":
-		args = new(Camera)
 	case "camera.orbit":
 		args = new(OrbitArgs)
 	case "scene.clear", "camera.fit", "screenshot.capture":
@@ -114,27 +126,8 @@ func Parse(r io.Reader) (Command, error) {
 	if err := Decode(strings.NewReader(string(cmd.Args)), args); err != nil {
 		return cmd, err
 	}
-	switch a := args.(type) {
-	case *PresetArgs:
-		switch a.Name {
-		case "front", "back", "left", "right", "top", "bottom", "iso":
-		default:
-			return cmd, errors.New("unknown camera preset")
-		}
-	case *OrbitArgs:
-		if math.Abs(a.Azimuth) > 2*math.Pi || math.Abs(a.Elevation) > math.Pi {
-			return cmd, errors.New("orbit delta out of range")
-		}
-	case *Camera:
-		for _, v := range [][]float64{a.Eye, a.Target, a.Up} {
-			if len(v) != 3 || math.Abs(v[0]) > 1e9 || math.Abs(v[1]) > 1e9 || math.Abs(v[2]) > 1e9 {
-				return cmd, errors.New("expected three bounded camera vectors")
-			}
-		}
-		if !(a.Projection == "perspective" && a.FovY > 0.01 && a.FovY < math.Pi-0.01 ||
-			a.Projection == "orthographic" && a.HalfHeightMM > 0 && a.HalfHeightMM <= 1e9) {
-			return cmd, errors.New("invalid camera projection or scale")
-		}
+	if a, ok := args.(*OrbitArgs); ok && (math.Abs(a.Azimuth) > 2*math.Pi || math.Abs(a.Elevation) > math.Pi) {
+		return cmd, errors.New("orbit delta out of range")
 	}
 	var err error
 	cmd.Args, err = json.Marshal(args)

@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image/png"
 	"io"
 	"net"
 	"net/http"
@@ -46,15 +44,17 @@ type receipt struct {
 }
 
 type broker struct {
-	mu, reading sync.Mutex
-	lease       string
-	until       time.Time
-	claimed     time.Time
-	state       *State
-	pending     *call
-	receipts    map[string]receipt
-	wake        chan struct{}
-	streams     map[chan string]struct{}
+	mu, reading, resultReading sync.Mutex
+	lease                      string
+	generation                 string
+	until                      time.Time
+	nextHeavy                  time.Time
+	state                      *State
+	pending                    *call
+	receipts                   map[string]receipt
+	wake                       chan struct{}
+	event                      string
+	streams                    int
 }
 
 // Handler creates one broker for the lifetime of a server run.
@@ -62,15 +62,14 @@ func Handler(ctx context.Context, token string, loopback bool) http.Handler {
 	b := new(broker)
 	b.wake = make(chan struct{})
 	b.receipts = make(map[string]receipt)
-	b.streams = make(map[chan string]struct{})
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+Prefix+"command", func(w http.ResponseWriter, r *http.Request) { b.command(ctx, w, r) })
 	mux.HandleFunc("GET "+Prefix+"state", b.snapshot)
 	mux.HandleFunc("GET "+Prefix+"events", func(w http.ResponseWriter, r *http.Request) { b.events(ctx, w, r) })
-	mux.HandleFunc("POST "+Prefix+"tab", b.claim)
+	mux.HandleFunc("POST "+Prefix+"tab", b.setState)
+	mux.HandleFunc("PUT "+Prefix+"tab", b.setState)
 	mux.HandleFunc("DELETE "+Prefix+"tab", b.release)
 	mux.HandleFunc("GET "+Prefix+"tab/next", func(w http.ResponseWriter, r *http.Request) { b.next(ctx, w, r) })
-	mux.HandleFunc("PUT "+Prefix+"tab/state", b.update)
 	mux.HandleFunc("PUT "+Prefix+"tab/result", b.complete)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -163,24 +162,35 @@ func (b *broker) command(ctx context.Context, w http.ResponseWriter, r *http.Req
 }
 
 func (b *broker) admit(w http.ResponseWriter, r *http.Request) *call {
-	id := strings.ToLower(r.Header.Get(KeyHeader))
-	if !freshID(id, time.Now()) {
+	id := r.Header.Get(KeyHeader)
+	generation, stamp, _ := strings.Cut(id, ".")
+	now := time.Now()
+	if !freshID(stamp, now) {
 		problem(w, http.StatusBadRequest, "expected a fresh Idempotency-Key")
 		return nil
 	}
 	b.mu.Lock()
-	b.expire(time.Now())
-	busy := b.pending != nil
+	b.expire(now)
+	current := b.lease != "" && generation == b.generation
+	load := r.Header.Get("Content-Type") == "application/octet-stream"
+	busy, limited := b.pending != nil, load && now.Before(b.nextHeavy)
+	if current && load && !busy && !limited {
+		b.nextHeavy = now.Add(time.Second)
+	}
 	b.mu.Unlock()
-	if busy {
-		problem(w, http.StatusConflict, "viewer is busy")
+	switch {
+	case !current || busy:
+		problem(w, http.StatusConflict, "viewer is busy or renderer generation is stale")
+		return nil
+	case limited:
+		problem(w, http.StatusTooManyRequests, "wait before uploading")
 		return nil
 	}
 	c := new(call)
 	c.id, c.done = id, make(chan struct{})
 	var cmd Command
 	var err error
-	if r.Header.Get("Content-Type") == "application/octet-stream" {
+	if load {
 		name := r.URL.Query().Get("name")
 		if name == "" || len(name) > 200 || strings.ContainsAny(name, "/\\\r\n") {
 			problem(w, http.StatusBadRequest, "expected a display name without path separators")
@@ -211,8 +221,12 @@ func (b *broker) admit(w http.ResponseWriter, r *http.Request) *call {
 	c.hash = sha256.Sum256(append(meta, digest[:]...))
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	now := time.Now()
+	now = time.Now()
 	b.expire(now)
+	if b.lease == "" || generation != b.generation {
+		problem(w, http.StatusConflict, "renderer generation is stale")
+		return nil
+	}
 	if previous, ok := b.receipts[id]; ok {
 		if previous.hash != c.hash {
 			problem(w, http.StatusConflict, "request ID already used for a different command")
@@ -221,22 +235,25 @@ func (b *broker) admit(w http.ResponseWriter, r *http.Request) *call {
 		}
 		return nil
 	}
-	if b.lease == "" || b.pending != nil || len(b.receipts) >= maxReceipts {
-		problem(w, http.StatusConflict, "viewer is busy or has no connected tab")
+	if len(b.receipts) >= maxReceipts || c.op == "screenshot.capture" && now.Before(b.nextHeavy) {
+		problem(w, http.StatusTooManyRequests, "command capacity reached; try again later")
 		return nil
 	}
+	if c.op == "screenshot.capture" {
+		b.nextHeavy = now.Add(time.Second)
+	}
 	b.pending = c
-	close(b.wake)
-	b.wake = make(chan struct{})
+	b.publish("command.pending")
 	return c
 }
 
 func (b *broker) expire(now time.Time) {
-	if b.lease != "" && (now.After(b.until) || b.pending != nil && b.pending.sent && now.Sub(b.claimed) > leaseTime) {
+	if b.lease != "" && now.After(b.until) {
 		b.disconnect()
 	}
 	for id := range b.receipts {
-		if !freshID(id, now) {
+		_, stamp, _ := strings.Cut(id, ".")
+		if !freshID(stamp, now) {
 			delete(b.receipts, id)
 		}
 	}
@@ -276,19 +293,31 @@ func (b *broker) tab(r *http.Request) bool {
 	return b.lease != "" && subtle.ConstantTimeCompare([]byte(b.lease), []byte(r.Header.Get(TabHeader))) == 1
 }
 
-func (b *broker) claim(w http.ResponseWriter, r *http.Request) {
+func (b *broker) setState(w http.ResponseWriter, r *http.Request) {
 	var state State
 	if readError(w, Decode(http.MaxBytesReader(w, r.Body, MaxCommandBytes), &state)) {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if r.Method == http.MethodPut {
+		if !b.tab(r) {
+			problem(w, http.StatusConflict, "renderer lease expired")
+			return
+		}
+		b.state = &state
+		b.publish("state")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	b.expire(time.Now())
 	if b.lease != "" {
 		problem(w, http.StatusConflict, "another viewer tab is connected")
 		return
 	}
 	b.lease, b.until = rand.Text(), time.Now().Add(leaseTime)
+	b.generation = rand.Text()
+	clear(b.receipts)
 	b.state = &state
 	b.publish("renderer.changed")
 	jsonReply(http.StatusOK, map[string]string{"lease": b.lease}).write(w)
@@ -315,7 +344,7 @@ func (b *broker) next(ctx context.Context, w http.ResponseWriter, r *http.Reques
 		}
 		b.until = time.Now().Add(leaseTime)
 		if c := b.pending; c != nil && !c.sent {
-			c.sent, b.claimed = true, time.Now()
+			c.sent = true
 			payload := c.body
 			c.body = nil
 			b.mu.Unlock()
@@ -340,23 +369,23 @@ func (b *broker) next(ctx context.Context, w http.ResponseWriter, r *http.Reques
 	}
 }
 
-func (b *broker) update(w http.ResponseWriter, r *http.Request) {
-	var state State
-	if readError(w, Decode(http.MaxBytesReader(w, r.Body, MaxCommandBytes), &state)) {
-		return
+func (b *broker) resultCall(r *http.Request) *call {
+	if b.tab(r) && b.pending != nil && b.pending.sent && b.pending.id == r.Header.Get(KeyHeader) {
+		return b.pending
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.tab(r) {
-		problem(w, http.StatusConflict, "renderer lease expired")
-		return
-	}
-	b.state = &state
-	b.publish("state")
-	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (b *broker) complete(w http.ResponseWriter, r *http.Request) {
+	b.mu.Lock()
+	c := b.resultCall(r)
+	reserved := c != nil && b.resultReading.TryLock()
+	b.mu.Unlock()
+	if !reserved {
+		problem(w, http.StatusConflict, "no pending result or another result is being read")
+		return
+	}
+	defer b.resultReading.Unlock()
 	answer := reply{code: http.StatusOK, body: nil, png: r.Header.Get("Content-Type") == "image/png"}
 	var meta struct {
 		State *State `json:"state"`
@@ -365,11 +394,8 @@ func (b *broker) complete(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if answer.png {
 		answer.body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, MaxPNGBytes))
-		if err == nil {
-			cfg, decodeErr := png.DecodeConfig(bytes.NewReader(answer.body))
-			if decodeErr != nil || cfg.Height <= 0 || cfg.Width <= 0 || cfg.Width > MaxPixels/cfg.Height {
-				answer = trouble(http.StatusBadGateway, "invalid or oversized screenshot")
-			}
+		if err == nil && len(answer.body) == 0 {
+			answer = trouble(http.StatusBadGateway, "empty screenshot")
 		}
 	} else {
 		err = Decode(http.MaxBytesReader(w, r.Body, MaxCommandBytes), &meta)
@@ -383,7 +409,7 @@ func (b *broker) complete(w http.ResponseWriter, r *http.Request) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.tab(r) || b.pending == nil || !b.pending.sent || b.pending.id != r.Header.Get(KeyHeader) {
+	if b.resultCall(r) != c {
 		problem(w, http.StatusConflict, "command is no longer running")
 		return
 	}
@@ -399,9 +425,10 @@ func (b *broker) complete(w http.ResponseWriter, r *http.Request) {
 
 func (b *broker) stateReply() reply {
 	return jsonReply(http.StatusOK, struct {
-		Online bool   `json:"online"`
-		State  *State `json:"state,omitempty"`
-	}{Online: b.lease != "", State: b.state})
+		Online     bool   `json:"online"`
+		State      *State `json:"state,omitempty"`
+		Generation string `json:"generation,omitempty"`
+	}{Online: b.lease != "", State: b.state, Generation: b.generation})
 }
 
 func (b *broker) snapshot(w http.ResponseWriter, _ *http.Request) {
@@ -413,54 +440,46 @@ func (b *broker) snapshot(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (b *broker) publish(event string) {
-	data := fmt.Sprintf("event: %s\ndata: %s\n\n", event, b.stateReply().body)
-	for ch := range b.streams {
-		select {
-		case ch <- data:
-		default:
-			delete(b.streams, ch)
-			close(ch)
-		}
-	}
+	b.event = event
+	close(b.wake)
+	b.wake = make(chan struct{})
 }
 
 func (b *broker) events(ctx context.Context, w http.ResponseWriter, r *http.Request) {
 	b.mu.Lock()
-	b.expire(time.Now())
-	if len(b.streams) >= 8 {
+	if b.streams == 8 {
 		b.mu.Unlock()
 		problem(w, http.StatusTooManyRequests, "too many event streams")
 		return
 	}
-	ch := make(chan string, 8)
-	ch <- fmt.Sprintf("event: state\ndata: %s\n\n", b.stateReply().body)
-	b.streams[ch] = struct{}{}
+	b.streams++
 	b.mu.Unlock()
-	defer func() { b.mu.Lock(); delete(b.streams, ch); b.mu.Unlock() }()
+	defer func() { b.mu.Lock(); b.streams--; b.mu.Unlock() }()
 	w.Header().Set("Content-Type", "text/event-stream")
 	controller := http.NewResponseController(w)
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
-	for {
-		data := ": keepalive\n\n"
+	for kind := "state"; ; {
+		b.mu.Lock()
+		b.expire(time.Now())
+		if kind == "" {
+			kind = b.event
+		}
+		data, wake := b.stateReply().body, b.wake
+		b.mu.Unlock()
+		_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, data); err != nil || controller.Flush() != nil {
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-r.Context().Done():
 			return
-		case event, ok := <-ch:
-			if !ok {
-				return
-			}
-			data = event
+		case <-wake:
+			kind = ""
 		case <-tick.C:
-			b.mu.Lock()
-			b.expire(time.Now())
-			b.mu.Unlock()
-		}
-		_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		if _, err := io.WriteString(w, data); err != nil || controller.Flush() != nil {
-			return
+			kind = "state"
 		}
 	}
 }

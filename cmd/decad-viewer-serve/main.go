@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lestrrat-3d/decad-viewer/internal/remote"
 	"github.com/lestrrat-3d/decad-viewer/internal/serve"
 	"github.com/lestrrat-3d/decad-viewer/web"
 )
@@ -39,7 +40,7 @@ func main() {
 func run() error {
 	addr := flag.String("addr", "127.0.0.1:8080", "listen address")
 	online := flag.Bool("remote", false, "enable the remote control API")
-	token := flag.String("remote-token", os.Getenv("DECAD_VIEWER_TOKEN"), "remote control bearer token")
+	flag.String("remote-token", "", "remote control bearer token")
 	noToken := flag.Bool("remote-no-token", false, "allow remote control without a token")
 	var paths []string
 	flag.Func("body", "a .dcs or .step file the page opens at start; may be repeated", func(v string) error {
@@ -48,7 +49,7 @@ func run() error {
 	})
 	sampleDir := flag.String("samples", defaultSampleDir, "directory of the corpus files the sample scenes use; empty for none")
 	flag.Parse()
-	opts, err := remoteOptions(*addr, *online, *token, *noToken)
+	opts, err := remoteOptions(*addr, *online, remote.Token(flag.CommandLine, "remote-token"), *noToken)
 	if err != nil {
 		return err
 	}

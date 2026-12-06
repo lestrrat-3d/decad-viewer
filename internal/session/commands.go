@@ -266,14 +266,14 @@ func (s *Session) State() State {
 	if s.sc.Camera.Projection == scene.Orthographic {
 		st.Projection = "ortho"
 	}
-	st.Bodies = s.BodyInfo()
+	st.Bodies = s.BodyInfo(len(s.bodies))
 	return st
 }
 
 // BodyInfo returns display information without computing selection or section readings.
-func (s *Session) BodyInfo() []BodyInfo {
-	bodies := make([]BodyInfo, 0, len(s.bodies))
-	for _, b := range s.bodies {
+func (s *Session) BodyInfo(limit int) []BodyInfo {
+	bodies := make([]BodyInfo, 0, min(limit, len(s.bodies)))
+	for _, b := range s.bodies[:cap(bodies)] {
 		bodies = append(bodies, BodyInfo{
 			Name: b.Name, Sheet: b.Sheet, Format: b.Magic, ChordMM: b.ChordMM, Triangles: len(b.Mesh.Indices) / 3,
 			Color: HexColor(b.Color), Visible: b.Visible,

@@ -39,3 +39,33 @@ func TestRemoteEventsStartWithStateAndPublishRendererChange(t *testing.T) {
 	}
 	require.Fail(t, "renderer.changed was not delivered", "scanner error: %v", stream.Err())
 }
+
+func TestEventSlotReleasedOnCancel(t *testing.T) {
+	broker := remote.Handler(t.Context(), "", true)
+	server := httptest.NewServer(broker)
+	t.Cleanup(server.Close)
+	open := func(ctx context.Context) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+remote.Prefix+"events", http.NoBody)
+		require.NoError(t, err)
+		res, err := server.Client().Do(req)
+		require.NoError(t, err)
+		return res
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	for range 8 {
+		res := open(ctx)
+		defer res.Body.Close()
+		require.Equal(t, http.StatusOK, res.StatusCode)
+	}
+	full := open(t.Context())
+	require.NoError(t, full.Body.Close())
+	require.Equal(t, http.StatusTooManyRequests, full.StatusCode)
+	cancel()
+	require.Eventually(t, func() bool {
+		next := open(t.Context())
+		_ = next.Body.Close()
+		return next.StatusCode == http.StatusOK
+	}, time.Second, 20*time.Millisecond)
+}

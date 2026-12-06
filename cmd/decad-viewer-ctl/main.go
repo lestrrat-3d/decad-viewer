@@ -21,31 +21,22 @@ import (
 
 func main() {
 	base := flag.String("url", "http://127.0.0.1:8080", "viewer URL")
-	token := flag.String("token", os.Getenv("DECAD_VIEWER_TOKEN"), "viewer bearer token")
-	id := flag.String("id", remote.NewRequestID(), "idempotency key to reuse after an uncertain result")
-	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "Usage: decad-viewer-ctl [flags] state | load FILE | OP [JSON]")
-		fmt.Fprintln(flag.CommandLine.Output(), "screenshot.capture writes PNG to stdout")
-		flag.PrintDefaults()
-	}
+	flag.String("token", "", "viewer bearer token")
+	id := flag.String("id", "", "idempotency key to reuse after an uncertain result")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, 110*time.Second)
 	defer cancel()
-	if err := run(ctx, *base, *token, *id, flag.Args()); err != nil {
+	if err := run(ctx, *base, remote.Token(flag.CommandLine, "token"), *id, flag.Args()); err != nil {
 		fmt.Fprintln(os.Stderr, "decad-viewer-ctl:", err)
 		os.Exit(1)
 	}
 }
 
 func run(ctx context.Context, base, token, id string, args []string) error {
-	u, err := url.Parse(base)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-		(u.Scheme != "http" && u.Scheme != "https") {
-		return errors.New("invalid viewer URL")
-	}
-	endpoint := strings.TrimRight(base, "/") + remote.Prefix
+	prefix := strings.TrimRight(base, "/") + remote.Prefix
+	endpoint := prefix
 	method, contentType := http.MethodPost, "application/json"
 	var body io.Reader
 	switch {
@@ -77,20 +68,37 @@ func run(ctx context.Context, base, token, id string, args []string) error {
 		}
 		endpoint, body = endpoint+"command", strings.NewReader(string(data))
 	default:
-		return errors.New("run with -help for usage")
-	}
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", contentType)
-	req.Header.Set(remote.KeyHeader, id)
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		return errors.New("expected state, load FILE, or OP [JSON]")
 	}
 	client := new(http.Client)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	res, err := client.Do(req)
+	send := func(method, endpoint string, body io.Reader) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", contentType)
+		req.Header.Set(remote.KeyHeader, id)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		return client.Do(req)
+	}
+	if method == http.MethodPost && id == "" {
+		res, err := send(http.MethodGet, prefix+"state", nil)
+		if err != nil {
+			return err
+		}
+		defer res.Body.Close()
+		var state struct {
+			Generation string `json:"generation"`
+		}
+		if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, remote.MaxCommandBytes)).Decode(&state) != nil || state.Generation == "" {
+			return fmt.Errorf("viewer state: %s; a connected tab and valid credentials are required", res.Status)
+		}
+		id = state.Generation + "." + remote.NewRequestID()
+	}
+	res, err := send(method, endpoint, body)
 	if err != nil {
 		return fmt.Errorf("request %s: %w", id, err)
 	}
