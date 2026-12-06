@@ -48,8 +48,10 @@ Load replaces the scene. Orbit takes radians. The server accepts one command at 
 HTTP 409 when busy. Each request waits for the active tab to reply.
 
 The default listen address is `127.0.0.1:8080`. For a different address, use `-addr host:port`. On a
-non-loopback address, set `DECAD_VIEWER_TOKEN` or pass `-remote-token` to the server. Enter the token in the
-browser and set the same environment variable or pass `-token` to the CLI. For Tailscale, bind directly to the
+non-loopback address, set `DECAD_VIEWER_TOKEN` or pass `-remote-token` to the server. The browser saves an
+accepted token in localStorage for the viewer origin and connects automatically on later visits. Choose
+**Settings → Remote access → Forget** to clear the saved token and disconnect the current tab. Set the same
+environment variable or pass `-token` to the CLI. For Tailscale, bind directly to the
 server's private Tailscale address. An explicit `-remote-no-token` prints a warning
 and lets anyone who can reach the server use its control API. Startup and sample files are loopback-only.
 The local file routes are `/bodies.json`, `/bodies/*`, `/samples.json` and `/samples/*`. Keep them private.
