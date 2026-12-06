@@ -2441,7 +2441,7 @@ start().catch((e) => {
   const q = (id) => document.getElementById(id);
   const sm = {
     device: null, opened: 0, count: 0, ids: new Map(), lines: [], dirty: false, timer: 0,
-    descriptor: "", info: "", combined: false,
+    descriptor: "", info: "", combined: false, paired: [],
   };
   const UNSUPPORTED = "This browser has no WebHID, so it cannot read a SpaceMouse. Phones and tablets never do. " +
     "Use Chrome or Edge on a desktop computer, on https or localhost.";
@@ -2449,6 +2449,7 @@ start().catch((e) => {
   const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, "0")).join(" ");
   const h4 = (n) => "0x" + n.toString(16).padStart(4, "0");
   const goApi = () => (globalThis.decadViewer && globalThis.decadViewer.spacemouse) || null;
+  const isMultiAxis = (c) => c.usagePage === 1 && c.usage === 8;
 
   function hasCombinedMotion(dev) {
     // The top-level items are in wire order, including nested collection fields.
@@ -2466,7 +2467,7 @@ start().catch((e) => {
       }
       return usage === 0x00010036;
     };
-    return dev.collections.some((c) => c.usagePage === 1 && c.usage === 8 &&
+    return dev.collections.some((c) => isMultiAxis(c) &&
       c.inputReports.some((r) => r.reportId === 1 && axes(r)));
   }
 
@@ -2507,6 +2508,14 @@ start().catch((e) => {
       "  " + (dev.opened ? "open" : "closed") + "  model table: " + model;
   }
 
+  function describeInterface(dev) {
+    const collections = dev.collections.map((c) => {
+      const ids = c.inputReports.map((r) => r.reportId).join(", ");
+      return h4(c.usagePage) + ":" + h4(c.usage) + " input IDs " + (ids || "none");
+    });
+    return describeDevice(dev) + "  " + (collections.join("; ") || "No collections");
+  }
+
   function renderDevices(devs) {
     const host = q("sm-devices");
     if (devs.length === 0) {
@@ -2516,7 +2525,7 @@ start().catch((e) => {
       return;
     }
     host.replaceChildren(...devs.map((d) => Object.assign(document.createElement("div"), {
-      className: "dev", textContent: describeDevice(d),
+      className: "dev", textContent: describeInterface(d),
     })));
   }
 
@@ -2524,6 +2533,7 @@ start().catch((e) => {
     if (!navigator.hid) return [];
     try {
       const devs = await navigator.hid.getDevices();
+      sm.paired = devs;
       renderDevices(devs);
       return devs;
     } catch (e) {
@@ -2601,7 +2611,18 @@ start().catch((e) => {
       setState("denied", "No device was chosen. Click Connect and pick the SpaceMouse.");
       return;
     }
-    await open(picked[0]);
+    // The chooser may return several interfaces for one physical device.
+    const motion = picked.find((dev) => dev.collections.some((c) => isMultiAxis(c) &&
+      c.inputReports.some((r) => r.reportId === 1)));
+    const device = motion || (picked.length === 1 ? picked[0] : null);
+    if (!device) {
+      const message = "The selected device has no multi-axis HID interface with input report 1.";
+      if (sm.device) setState("connected", message);
+      else setState("error", message);
+      await listPaired();
+      return;
+    }
+    await open(device);
   }
 
   async function open(dev) {
@@ -2655,6 +2676,8 @@ start().catch((e) => {
       "device: " + (dev ? describeDevice(dev) : "none open"),
       "state: " + q("sm-state").textContent,
       "summary: " + summary(),
+      "paired interfaces:",
+      ...sm.paired.map((d) => describeInterface(d) + (d === dev ? "  " + summary() : "")),
       "descriptor: " + (dev ? collectionsText(dev) : ""),
       "last reports:", ...sm.lines,
     ].join("\n");

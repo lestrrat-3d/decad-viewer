@@ -18,7 +18,8 @@ const fakeHID = `(() => {
   Object.assign(dev, {
     vendorId: 0x256f, productId: combined ? 0xc652 : 0xc632,
     productName: combined ? "3Dconnexion Universal Receiver" : "SpaceMouse Pro Wireless", opened: false,
-    collections: [{ usagePage: 1, usage: 8, type: 1, children: [], outputReports: [], featureReports: [],
+    collections: [{ usagePage: 1, usage: globalThis.fakeHIDUsage ?? 8,
+      type: 1, children: [], outputReports: [], featureReports: [],
       inputReports: [{ reportId: 1, items: [{ usagePage: 1, reportSize: 16, reportCount: combined ? 6 : 3,
         usages: (combined ? [48, 49, 50, 51, 52, 53] : [48, 49, 50]).map(u => 0x10000 + u),
         logicalMinimum: -350, logicalMaximum: 350, isRelative: true, isArray: false, hasNull: false }] }] }],
@@ -92,13 +93,46 @@ func TestSpaceMouseCombinedMotion(t *testing.T) {
 	a.send(t, 1, make([]int, 12)...)
 }
 
-// TestSpaceMouseNoData catches a silent failure: a device that opens and sends
-// nothing leaves the driver hint visible, and the hint goes away with the first
-// report.
+// TestSpaceMouseChoosesMotionInterface covers a receiver whose auxiliary
+// interface comes before its multi-axis interface in the chooser result.
+func TestSpaceMouseChoosesMotionInterface(t *testing.T) {
+	a := openApp(t)
+	var ok bool
+	a.eval(t, `globalThis.fakeHIDCombined = true; `+fakeHID+`;
+	  const request = navigator.hid.requestDevice;
+	  const paired = navigator.hid.getDevices;
+	  const auxiliary = new EventTarget();
+	  Object.assign(auxiliary, {
+	    vendorId: 0x256f, productId: 0xc652, productName: "3Dconnexion Universal Receiver",
+	    opened: false, collections: [{ usagePage: 0xff00, usage: 1, inputReports: [{ reportId: 16 }] }],
+	    open: async () => { auxiliary.opened = true; },
+	  });
+	  navigator.hid.requestDevice = async () => [auxiliary, ...(await request())];
+	  navigator.hid.getDevices = async () => [auxiliary, ...(await paired())];
+	  Object.defineProperty(navigator, "clipboard", {
+	    value: { writeText: async (text) => { globalThis.copiedDiagnostics = text; } },
+	  });
+	  true`, &ok)
+	a.click(t, "#sm-connect")
+	a.waitText(t, "#sm-state", "Connected, waiting for data")
+	a.send(t, 1, 0x5e, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	a.waitText(t, "#sm-summary", "1 reports  (id 1: 1)")
+	a.waitText(t, "#sm-devices", "0xff00:0x0001 input IDs 16")
+	a.waitText(t, "#sm-devices", "0x0001:0x0008 input IDs 1")
+	a.click(t, "#sm-copy")
+	a.waitText(t, "#sm-hint", "Diagnostics copied.")
+	var copied string
+	a.eval(t, `globalThis.copiedDiagnostics`, &copied)
+	require.Contains(t, copied, "closed  model table: 3Dconnexion Universal Receiver  0xff00:0x0001 input IDs 16")
+	require.Contains(t, copied, "open  model table: 3Dconnexion Universal Receiver  0x0001:0x0008 input IDs 1  1 reports")
+}
+
+// TestSpaceMouseNoData checks that a lone interface with a different usage
+// can still connect. The no-data hint goes away with the first report.
 func TestSpaceMouseNoData(t *testing.T) {
 	a := openApp(t)
 	var ok bool
-	a.eval(t, fakeHID+`; true`, &ok)
+	a.eval(t, `globalThis.fakeHIDUsage = 0; `+fakeHID+`; true`, &ok)
 	a.click(t, "#sm-connect")
 	a.waitText(t, "#sm-hint", "Is 3DxWare running?")
 	a.eval(t, `fakeHIDSend(2, [0, 0, 0, 0, 0, 0]); true`, &ok)
