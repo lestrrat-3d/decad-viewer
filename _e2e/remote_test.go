@@ -180,10 +180,12 @@ func TestRemoteViewer(t *testing.T) {
 	ctl("-id", key, "scene.clear")
 	target, err := url.Parse(address)
 	require.NoError(t, err)
+	require.NoError(t, chromedp.Run(standby, chromedp.Evaluate(`globalThis.remoteRestartProbe = true`, nil)))
 	stop()
 	start(target.Host)
 	require.Eventually(t, func() bool { s := state(); return s.Online && s.Generation != generation },
 		10*time.Second, 200*time.Millisecond)
+	require.NoError(t, chromedp.Run(standby, chromedp.Poll(`globalThis.remoteRestartProbe === true`, nil)))
 	output, err = invoke("-id", key, "scene.clear")
 	require.Error(t, err)
 	require.Contains(t, string(output), "generation is stale")

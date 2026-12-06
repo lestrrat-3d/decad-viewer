@@ -2247,17 +2247,17 @@ async function initRemote() {
   if (!config.enabled) return;
   let token = config.tokenRequired ? store.get(REMOTE_TOKEN) || "" : "";
   const dialog = $("remote-dialog"), field = $("remote-password"), error = $("remote-error");
-  const forget = () => {
+  const forget = (rejected = false) => {
     stopRemote?.();
+    if (!rejected || store.get(REMOTE_TOKEN) === token) store.remove(REMOTE_TOKEN);
     token = field.value = "";
-    store.remove(REMOTE_TOKEN);
     error.hidden = true;
   };
-  const connect = () => {
+  const connect = (remember = false) => {
     stopRemote?.();
     if (config.tokenRequired && !token) return;
-    void connectRemote(token, () => {
-      forget();
+    void connectRemote(token, remember, () => {
+      forget(true);
       error.textContent = "The server refused the token. Enter the current token.";
       error.hidden = false;
       if (!dialog.open) dialog.showModal();
@@ -2268,14 +2268,14 @@ async function initRemote() {
     $("remote-access").hidden = false;
     $("remote-access").onclick = () => dialog.showModal();
     $("remote-close").onclick = () => dialog.close();
-    $("remote-forget").onclick = forget;
+    $("remote-forget").onclick = () => forget();
     $("remote-form").onsubmit = (event) => {
       event.preventDefault();
       token = field.value.trim();
       if (!token) return;
       error.hidden = true;
       dialog.close();
-      connect();
+      connect(true);
     };
     if (!token) dialog.showModal();
   }
@@ -2283,7 +2283,7 @@ async function initRemote() {
   connect();
 }
 
-async function connectRemote(token, refused) {
+async function connectRemote(token, remember, refused) {
   let lease, posting, busy, timer, stopped, last;
   const request = async (path, options = {}) => {
     const headers = new Headers(options.headers);
@@ -2321,7 +2321,10 @@ async function connectRemote(token, refused) {
       last = api().remoteState();
       lease = (await (await request("", { method: "POST", body: last })).json()).lease;
       if (stopped) { release(); return; }
-      if (token) store.set(REMOTE_TOKEN, token);
+      if (remember) {
+        store.set(REMOTE_TOKEN, token);
+        remember = false;
+      }
       while (!stopped) {
         const incoming = await request("/next");
         if (stopped) break;
