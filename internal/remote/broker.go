@@ -194,13 +194,19 @@ func (b *broker) admit(w http.ResponseWriter, r *http.Request) (*call, *reply) {
 	var cmd Command
 	var err error
 	if load {
-		name := r.URL.Query().Get("name")
+		query := r.URL.Query()
+		name := query.Get("name")
 		if name == "" || len(name) > 200 || strings.ContainsAny(name, "/\\\r\n") {
 			problem(w, http.StatusBadRequest, "expected a display name without path separators")
 			return nil, nil
 		}
+		appendMode := query.Get("append")
+		if appendMode != "" && appendMode != "true" && appendMode != "false" {
+			problem(w, http.StatusBadRequest, "append must be true or false")
+			return nil, nil
+		}
 		var args []byte
-		args, err = json.Marshal(LoadArgs{Name: name})
+		args, err = json.Marshal(LoadArgs{Name: name, Append: appendMode == "true"})
 		if readError(w, err) {
 			return nil, nil
 		}

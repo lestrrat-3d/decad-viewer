@@ -7,6 +7,7 @@ package webgl
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"syscall/js"
@@ -230,10 +231,15 @@ func (r *Renderer) Info() string {
 	return gl.Call("getParameter", ext.Get("UNMASKED_RENDERER_WEBGL")).String()
 }
 
-// Draw executes list on the whole framebuffer. It returns an error when WebGL
-// reports one while drawing.
+var errContextLost = errors.New("webgl: context lost")
+
+// Draw executes list on the whole framebuffer. It returns an error if the
+// context is lost or WebGL reports another draw error.
 func (r *Renderer) Draw(list drawlist.DrawList) error {
 	gl := r.gl
+	if gl.Call("isContextLost").Bool() {
+		return errContextLost
+	}
 	w, h := r.Size()
 	gl.Call("viewport", 0, 0, w, h)
 	gl.Call("clearColor", list.ClearColor[0], list.ClearColor[1], list.ClearColor[2], list.ClearColor[3])
@@ -251,6 +257,9 @@ func (r *Renderer) Draw(list drawlist.DrawList) error {
 	}
 	if code := gl.Call("getError").Int(); code != 0 {
 		return fmt.Errorf("webgl: error 0x%x while drawing", code)
+	}
+	if gl.Call("isContextLost").Bool() {
+		return errContextLost
 	}
 	return nil
 }

@@ -39,11 +39,13 @@ func run(ctx context.Context, base, token, id string, args []string) error {
 	endpoint := prefix
 	method, contentType := http.MethodPost, "application/json"
 	var body io.Reader
+	appendLoad := len(args) == 3 && args[0] == "load" && args[1] == "--append"
 	switch {
 	case len(args) == 1 && args[0] == "state":
 		method, endpoint = http.MethodGet, endpoint+"state"
-	case len(args) == 2 && args[0] == "load":
-		f, err := os.Open(args[1])
+	case appendLoad || len(args) == 2 && args[0] == "load":
+		path := args[len(args)-1]
+		f, err := os.Open(path)
 		if err != nil {
 			return err
 		}
@@ -55,7 +57,11 @@ func run(ctx context.Context, base, token, id string, args []string) error {
 		if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > remote.MaxAssetBytes {
 			return errors.New("load requires a nonempty regular file up to 32 MiB")
 		}
-		contentType, endpoint = "application/octet-stream", endpoint+"command?name="+url.QueryEscape(filepath.Base(args[1]))
+		query := url.Values{"name": {filepath.Base(path)}}
+		if appendLoad {
+			query.Set("append", "true")
+		}
+		contentType, endpoint = "application/octet-stream", endpoint+"command?"+query.Encode()
 		body = io.LimitReader(f, remote.MaxAssetBytes+1)
 	case len(args) == 1 || len(args) == 2:
 		raw := json.RawMessage("{}")
@@ -68,7 +74,7 @@ func run(ctx context.Context, base, token, id string, args []string) error {
 		}
 		endpoint, body = endpoint+"command", strings.NewReader(string(data))
 	default:
-		return errors.New("expected state, load FILE, or OP [JSON]")
+		return errors.New("expected state, load [--append] FILE, or OP [JSON]")
 	}
 	client := new(http.Client)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

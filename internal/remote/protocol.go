@@ -22,6 +22,7 @@ const (
 	MaxAssetBytes   = 32 << 20
 	MaxPNGBytes     = 8 << 20
 	MaxPixels       = 4_000_000
+	MaxBodies       = 128
 	MaxTriangles    = 200_000
 	RetryWindow     = 15 * time.Minute
 	KeyHeader       = "Idempotency-Key"
@@ -34,7 +35,8 @@ type Command struct {
 }
 
 type LoadArgs struct {
-	Name string `json:"name"`
+	Name   string `json:"name"`
+	Append bool   `json:"append,omitempty"`
 }
 type PresetArgs struct {
 	Name string `json:"name"`

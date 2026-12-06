@@ -26,7 +26,8 @@ type remoteState struct {
 	Online     bool   `json:"online"`
 	Generation string `json:"generation"`
 	State      struct {
-		Camera struct {
+		BodyCount int `json:"bodyCount"`
+		Camera    struct {
 			Eye [3]float64 `json:"eye"`
 		} `json:"camera"`
 		Bodies []struct {
@@ -191,6 +192,82 @@ func TestRemoteViewer(t *testing.T) {
 
 	generation = state().Generation
 	key := fmt.Sprintf("%s.%012x%020x", generation, time.Now().UnixMilli(), 1)
+
+	// The corpus supplies real bodywire frames. Repeating them isolates the
+	// body-count limit from the triangle and upload limits.
+	box := corpus(t, "box")
+	batch := func(count int) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "boxes.dcs")
+		require.NoError(t, os.WriteFile(path, bytes.Repeat(box, count), 0o600))
+		return path
+	}
+	upload := func(args ...string) ([]byte, error) {
+		t.Helper()
+		var output []byte
+		var uploadErr error
+		require.Eventually(t, func() bool {
+			output, uploadErr = invoke(args...)
+			return !strings.Contains(string(output), "429 Too Many Requests")
+		}, 10*time.Second, 200*time.Millisecond)
+		return output, uploadErr
+	}
+	loadBatch := func(args ...string) {
+		t.Helper()
+		output, err := upload(args...)
+		require.NoError(t, err, "%s", output)
+	}
+	loadBatch("load", batch(78))
+	require.Equal(t, 78, state().State.BodyCount)
+	loadBatch("load", "--append", batch(50))
+	require.Equal(t, 128, state().State.BodyCount)
+	var names []string
+	require.NoError(t, chromedp.Run(owner, chromedp.Evaluate(
+		`JSON.parse(decadViewer.state()).bodies.map(body => body.name)`, &names)))
+	require.Equal(t, 128, len(names))
+	require.Equal(t, "boxes.dcs #1", names[0])
+	require.Equal(t, "boxes.dcs #1 #2", names[78])
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		seen[name] = struct{}{}
+	}
+	require.Equal(t, 128, len(seen), "appended body names must be unique")
+	output, err = upload("load", "--append", batch(1))
+	require.Error(t, err, "%s", output)
+	require.Contains(t, string(output), "body limit")
+	require.Equal(t, 128, state().State.BodyCount)
+
+	loadBatch("load", batch(1))
+	ctl("camera.preset", `{"name":"front"}`)
+	var armed bool
+	require.NoError(t, chromedp.Run(owner, chromedp.Evaluate(`(() => {
+		const gl = document.querySelector("#view").getContext("webgl2");
+		const loss = gl.getExtension("WEBGL_lose_context");
+		if (!loss) return false;
+		const bufferData = gl.bufferData;
+		gl.bufferData = function(...args) {
+			gl.bufferData = bufferData;
+			const result = bufferData.apply(gl, args);
+			loss.loseContext();
+			return result;
+		};
+		return true;
+	})()`, &armed)))
+	require.True(t, armed)
+	beforeAppend := state().State.Camera.Eye
+	// WebGL reports CONTEXT_LOST_WEBGL only once. The second CLI call
+	// uses a fresh request ID against the same still-lost context.
+	for attempt, message := range []string{"webgl: error 0x9242 while drawing", "webgl: context lost"} {
+		output, err = upload("load", "--append", batch(1))
+		require.Error(t, err, "append attempt %d should fail", attempt+1)
+		require.Contains(t, string(output), message)
+		var live remoteState
+		require.NoError(t, chromedp.Run(owner, chromedp.Evaluate(
+			`({state: JSON.parse(decadViewer.remoteState())})`, &live)))
+		require.Equal(t, 1, live.State.BodyCount, "a rejected append must leave the live scene unchanged")
+		require.Equal(t, beforeAppend, live.State.Camera.Eye)
+	}
+
 	ctl("-id", key, "scene.clear")
 	require.Empty(t, state().State.Bodies)
 	standby, closeStandby := chromedp.NewContext(owner)

@@ -2342,7 +2342,7 @@ async function connectRemote(token, accepted, refused) {
         let png, error;
         try {
           if (cmd.op === "body.load") {
-            await api().remoteLoad(new Uint8Array(await incoming.arrayBuffer()), cmd.args.name);
+            await api().remoteLoad(new Uint8Array(await incoming.arrayBuffer()), cmd.args.name, cmd.args.append);
             noteFramed();
           } else if (cmd.op === "screenshot.capture") {
             const shot = api().remoteScreenshot();

@@ -18,12 +18,13 @@ import (
 // mesh decad allocates for a valid-looking frame.
 func fuzzLimits() load.Limits {
 	return load.Limits{
-		MaxInputBytes:   1 << 20,
-		MaxDecodedBytes: 1 << 20,
-		MaxTriangles:    20_000,
-		MaxBodies:       4,
-		ChordMM:         chordMM,
-		STEPChord:       chordMM,
+		MaxInputBytes:     1 << 20,
+		MaxDecodedBytes:   1 << 20,
+		MaxTriangles:      20_000,
+		MaxTotalTriangles: 0,
+		MaxBodies:         4,
+		ChordMM:           chordMM,
+		STEPChord:         chordMM,
 	}
 }
 
