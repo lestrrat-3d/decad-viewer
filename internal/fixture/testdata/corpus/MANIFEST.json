@@ -1,5 +1,5 @@
 {
-  "decad": "v0.0.0-20261201233222-398505cac61a",
+  "decad": "v0.0.0-20261205185824-3772b21f1fc7",
   "go": "1.27.4",
   "goarch": "amd64",
   "goamd64": "v1",
@@ -231,7 +231,7 @@
       "path": "current/cone.step",
       "fixture": "cone",
       "format": "step",
-      "sha256": "1cfc0add50716e28a2ca30710f496b0604f319e2dfe2ee48454c9d1e3fedf9e3",
+      "sha256": "dbadfc97e493206b9afdf5031a5407908f0920dd5c4b422f45c150871b6d61ae",
       "min": {
         "X": -10,
         "Y": 0,
