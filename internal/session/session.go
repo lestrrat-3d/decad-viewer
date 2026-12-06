@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/lestrrat-3d/decad"
@@ -174,7 +175,7 @@ var ErrNoBodies = errors.New("session: no bodies to load")
 // Load replaces the shown scene with the bodies and fits the camera to it,
 // keeping the projection. See Add for the rules.
 func (s *Session) Load(ctx context.Context, bodies []load.Body, names []string) error {
-	return s.add(ctx, bodies, names, false)
+	return s.add(ctx, bodies, names, false, nil)
 }
 
 // Add appends the bodies to the shown scene and fits the camera to the whole.
@@ -184,10 +185,15 @@ func (s *Session) Load(ctx context.Context, bodies []load.Body, names []string) 
 // body and a missing name is "body N". A body takes the colour it carries, or
 // else the next palette colour, and is visible.
 func (s *Session) Add(ctx context.Context, bodies []load.Body, names []string) error {
-	return s.add(ctx, bodies, names, true)
+	return s.add(ctx, bodies, names, true, nil)
 }
 
-func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, keep bool) error {
+// AddAndDraw appends bodies only if drawing the staged session succeeds.
+func (s *Session) AddAndDraw(ctx context.Context, bodies []load.Body, names []string, draw func(*Session) error) error {
+	return s.add(ctx, bodies, names, true, draw)
+}
+
+func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, keep bool, draw func(*Session) error) error {
 	if len(bodies) == 0 {
 		return ErrNoBodies
 	}
@@ -232,16 +238,34 @@ func (s *Session) add(ctx context.Context, bodies []load.Body, names []string, k
 			Color: col, Visible: true,
 		})
 	}
-	s.bodies = all
+	next := *s
+	next.bodies = all
 	if !keep {
-		s.selection = nil
+		next.selection = nil
 	}
-	s.hasHover, s.hasLast = false, false
-	s.measure.clearPoints()
+	if draw != nil {
+		// Staging the frame can adjust planes and populate caches.
+		next.section.planes = slices.Clone(s.section.planes)
+		next.clearance.readings = maps.Clone(s.clearance.readings)
+		next.cuts.entries = maps.Clone(s.cuts.entries)
+		next.cuts.order = slices.Clone(s.cuts.order)
+		for key, entry := range next.cuts.entries {
+			entryCopy := *entry
+			next.cuts.entries[key] = &entryCopy
+		}
+	}
+	next.hasHover, next.hasLast = false, false
+	next.measure.clearPoints()
+	next.rebuild()
+	next.sc = scene.Fit(next.allBounds(), next.vp.Aspect(), next.sc.Camera.Projection)
+	next.section.fit(next.restBounds())
+	if draw != nil {
+		if err := draw(&next); err != nil {
+			return err
+		}
+	}
+	*s = next
 	s.ClearHistory()
-	s.rebuild()
-	s.sc = scene.Fit(s.allBounds(), s.vp.Aspect(), s.sc.Camera.Projection)
-	s.section.fit(s.restBounds())
 	return nil
 }
 

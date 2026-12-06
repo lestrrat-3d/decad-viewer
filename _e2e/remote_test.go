@@ -186,6 +186,33 @@ func TestRemoteViewer(t *testing.T) {
 	require.Contains(t, string(output), "body limit")
 	require.Equal(t, 128, state().State.BodyCount)
 
+	loadBatch("load", batch(1))
+	ctl("camera.preset", `{"name":"front"}`)
+	var armed bool
+	require.NoError(t, chromedp.Run(owner, chromedp.Evaluate(`(() => {
+		const gl = document.querySelector("#view").getContext("webgl2");
+		const loss = gl.getExtension("WEBGL_lose_context");
+		if (!loss) return false;
+		const bufferData = gl.bufferData;
+		gl.bufferData = function(...args) {
+			gl.bufferData = bufferData;
+			const result = bufferData.apply(gl, args);
+			loss.loseContext();
+			return result;
+		};
+		return true;
+	})()`, &armed)))
+	require.True(t, armed)
+	beforeAppend := state().State.Camera.Eye
+	output, err = upload("load", "--append", batch(1))
+	require.Error(t, err)
+	require.Contains(t, string(output), "webgl: error 0x9242 while drawing")
+	var live remoteState
+	require.NoError(t, chromedp.Run(owner, chromedp.Evaluate(
+		`({state: JSON.parse(decadViewer.remoteState())})`, &live)))
+	require.Equal(t, 1, live.State.BodyCount, "a rejected append must leave the live scene unchanged")
+	require.Equal(t, beforeAppend, live.State.Camera.Eye)
+
 	ctl("-id", key, "scene.clear")
 	require.Empty(t, state().State.Bodies)
 	standby, closeStandby := chromedp.NewContext(owner)

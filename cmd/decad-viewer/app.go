@@ -107,15 +107,25 @@ func (a *app) render() error {
 	a.resize()
 	a.mu.Lock()
 	a.s.SetViewport(a.viewport())
-	err := a.r.Draw(a.s.Frame())
-	hover := a.s.HoverJSON()
-	changed := hover != a.lastHover
-	a.lastHover = hover
+	err := a.drawSession(a.s)
+	hover, changed := a.recordHover()
 	a.mu.Unlock()
 	if changed {
 		a.notifyHover(hover)
 	}
 	return err
+}
+
+func (a *app) drawSession(s *session.Session) error {
+	return a.r.Draw(s.Frame())
+}
+
+// recordHover updates the last emitted hover text while holding a.mu.
+func (a *app) recordHover() (string, bool) {
+	hover := a.s.HoverJSON()
+	changed := hover != a.lastHover
+	a.lastHover = hover
+	return hover, changed
 }
 
 // notifyHover calls decadViewer.onhover with the hover text. It must not be
@@ -183,7 +193,24 @@ func (a *app) loadBytes(data []byte, name string, add bool, chordMM float64, net
 			names[i] = fmt.Sprintf("%s #%d", name, i+1)
 		}
 	}
+	hover, changed, err := a.installBodies(ctx, bodies, names, add, network)
+	if err != nil {
+		return 0, err
+	}
+	if !add {
+		if err := a.render(); err != nil {
+			return 0, err
+		}
+	}
+	if changed {
+		a.notifyHover(hover)
+	}
+	return len(bodies), nil
+}
+
+func (a *app) installBodies(ctx context.Context, bodies []load.Body, names []string, add, network bool) (string, bool, error) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	if network {
 		count := len(bodies)
 		triangles := 0
@@ -194,31 +221,27 @@ func (a *app) loadBytes(data []byte, name string, add bool, chordMM float64, net
 			}
 		}
 		if count > remote.MaxBodies {
-			a.mu.Unlock()
-			return 0, fmt.Errorf("%w: remote scene exceeds the %d body limit", load.ErrLimit, remote.MaxBodies)
+			return "", false, fmt.Errorf("%w: remote scene exceeds the %d body limit", load.ErrLimit, remote.MaxBodies)
 		}
 		for _, body := range bodies {
 			triangles += body.Mesh.Report().Triangles
 		}
 		if triangles > remote.MaxTriangles {
-			a.mu.Unlock()
-			return 0, fmt.Errorf("%w: remote scene exceeds the %d triangle limit", load.ErrLimit, remote.MaxTriangles)
+			return "", false, fmt.Errorf("%w: remote scene exceeds the %d triangle limit", load.ErrLimit, remote.MaxTriangles)
 		}
 	}
-	a.s.SetViewport(a.viewport())
 	if add {
-		err = a.s.Add(ctx, bodies, names)
-	} else {
-		err = a.s.Load(ctx, bodies, names)
+		a.resize()
+		a.s.SetViewport(a.viewport())
+		if err := a.s.AddAndDraw(ctx, bodies, names, a.drawSession); err != nil {
+			a.schedule()
+			return "", false, err
+		}
+		hover, changed := a.recordHover()
+		return hover, changed, nil
 	}
-	a.mu.Unlock()
-	if err != nil {
-		return 0, err
-	}
-	if err := a.render(); err != nil {
-		return 0, err
-	}
-	return len(bodies), nil
+	a.s.SetViewport(a.viewport())
+	return "", false, a.s.Load(ctx, bodies, names)
 }
 
 // bytesFromJS copies a Uint8Array into Go memory, refusing one longer than limit
