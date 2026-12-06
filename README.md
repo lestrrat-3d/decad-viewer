@@ -59,8 +59,7 @@ The local file routes are `/bodies.json`, `/bodies/*`, `/samples.json` and `/sam
 
 Remote loads allow 32 MiB of input and 128 MiB of decoded data per upload. The resulting scene
 may have up to 128 bodies and 2,000,000 triangles. Each body may have up to 200,000 triangles.
-Use the browser's Open and Add actions for
-larger local files.
+Use the browser's Open and Add actions for larger local files.
 
 ## What it does
 

@@ -3,7 +3,7 @@ module github.com/lestrrat-3d/decad-viewer
 go 1.27.4
 
 require (
-	github.com/lestrrat-3d/decad v0.0.0-20261205185824-3772b21f1fc7
+	github.com/lestrrat-3d/decad v0.0.0-20261206082307-cd38d3e3c354
 	github.com/lestrrat-3d/r3 v0.0.0-20261202061919-67b4419dffb9
 	github.com/lestrrat-3d/sketch v0.0.0-20261202065011-43b61bc18004
 	github.com/lestrrat-3d/units v0.0.0-20261004210137-572d4a3c7f0a
