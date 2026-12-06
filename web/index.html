@@ -2219,12 +2219,13 @@ function wire() {
 }
 
 // ---- Startup -------------------------------------------------------------
+let remoteToken;
 async function connectRemote() {
   const settings = await fetch("remote-config.json");
   if (!settings.ok) return;
   const config = await settings.json();
   if (!config.enabled) return;
-  const token = config.tokenRequired ? window.prompt("Viewer access token") : "";
+  const token = config.tokenRequired ? (remoteToken ??= window.prompt("Viewer access token")) : "";
   if (config.tokenRequired && !token) return;
   let lease, posting, busy, timer, stopped, last;
   const request = async (path, options = {}) => {
@@ -2240,7 +2241,6 @@ async function connectRemote() {
     lease = "";
   };
   window.addEventListener("pagehide", () => { stopped = true; release(); }, { once: true });
-  document.addEventListener("wheel", () => postRemoteState(), { passive: true });
   postRemoteState = () => {
     if (busy || posting || timer || !lease) return;
     timer = setTimeout(() => {
@@ -2397,7 +2397,10 @@ async function start() {
   document.body.classList.add("ready");
   showTourOnce();
   globalThis.decadViewerStarted = true;
-  void connectRemote().catch((e) => say("Remote control: " + e.message, true));
+  const connect = () => { void connectRemote().catch((e) => say("Remote control: " + e.message, true)); };
+  document.addEventListener("wheel", () => postRemoteState(), { passive: true });
+  window.addEventListener("pageshow", (e) => { if (e.persisted) connect(); });
+  connect();
 }
 start().catch((e) => {
   $("loading").classList.add("failed");

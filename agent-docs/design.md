@@ -468,10 +468,11 @@ All controller routes use `/api/v1/`. If configured, send `Authorization: Bearer
   by 20 random hex digits. Prefix it with the `generation` from `GET state` and a dot.
   The CLI generates it and accepts `-id` for retries. Repeated mutating
   commands return the same result within the 15-minute window. A changed payload for an accepted
-  key returns HTTP 409. PNG bytes leave in the original response. A repeated screenshot key returns
-  HTTP 409 and does not capture again. Use a fresh key to take another screenshot.
+  key returns HTTP 409. A screenshot's PNG bytes leave in its original response. Reusing the key
+  returns HTTP 409, including after a lost response. A fresh key captures the frame currently shown.
 - `GET state` reports the camera, total body count, a bounded body list and whether a renderer is
-  connected. `GET events` sends coalesced snapshots over SSE. A reconnect starts with the current
+  connected. `GET events` sends only coalesced `state` snapshots over SSE. Read each command's
+  outcome from its HTTP response. A reconnect starts with the current
   snapshot. Mutations from a previous renderer generation are refused.
 - The command request returns JSON for successful changes or an `image/png` response for a capture.
   A busy renderer returns HTTP 409. A timeout can leave the outcome unknown. Use the original

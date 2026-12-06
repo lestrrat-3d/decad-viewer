@@ -53,7 +53,6 @@ type broker struct {
 	pending                    *call
 	receipts                   map[string]receipt
 	wake                       chan struct{}
-	event                      string
 	streams                    int
 }
 
@@ -144,8 +143,12 @@ func (b *broker) command(ctx context.Context, w http.ResponseWriter, r *http.Req
 		problem(w, http.StatusConflict, "viewer is busy")
 		return
 	}
-	c := b.admit(w, r)
+	c, cached := b.admit(w, r)
 	b.reading.Unlock()
+	if cached != nil {
+		cached.write(w)
+		return
+	}
 	if c == nil {
 		return
 	}
@@ -161,13 +164,13 @@ func (b *broker) command(ctx context.Context, w http.ResponseWriter, r *http.Req
 	}
 }
 
-func (b *broker) admit(w http.ResponseWriter, r *http.Request) *call {
+func (b *broker) admit(w http.ResponseWriter, r *http.Request) (*call, *reply) {
 	id := r.Header.Get(KeyHeader)
 	generation, stamp, _ := strings.Cut(id, ".")
 	now := time.Now()
 	if !freshID(stamp, now) {
 		problem(w, http.StatusBadRequest, "expected a fresh Idempotency-Key")
-		return nil
+		return nil, nil
 	}
 	b.mu.Lock()
 	b.expire(now)
@@ -181,10 +184,10 @@ func (b *broker) admit(w http.ResponseWriter, r *http.Request) *call {
 	switch {
 	case !current || busy:
 		problem(w, http.StatusConflict, "viewer is busy or renderer generation is stale")
-		return nil
+		return nil, nil
 	case limited:
 		problem(w, http.StatusTooManyRequests, "wait before uploading")
-		return nil
+		return nil, nil
 	}
 	c := new(call)
 	c.id, c.done = id, make(chan struct{})
@@ -194,12 +197,12 @@ func (b *broker) admit(w http.ResponseWriter, r *http.Request) *call {
 		name := r.URL.Query().Get("name")
 		if name == "" || len(name) > 200 || strings.ContainsAny(name, "/\\\r\n") {
 			problem(w, http.StatusBadRequest, "expected a display name without path separators")
-			return nil
+			return nil, nil
 		}
 		var args []byte
 		args, err = json.Marshal(LoadArgs{Name: name})
 		if readError(w, err) {
-			return nil
+			return nil, nil
 		}
 		cmd = Command{Op: "body.load", Args: args}
 		c.body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, MaxAssetBytes))
@@ -210,41 +213,48 @@ func (b *broker) admit(w http.ResponseWriter, r *http.Request) *call {
 		cmd, err = Parse(http.MaxBytesReader(w, r.Body, MaxCommandBytes))
 	}
 	if readError(w, err) {
-		return nil
+		return nil, nil
 	}
 	meta, err := json.Marshal(cmd)
 	if readError(w, err) {
-		return nil
+		return nil, nil
 	}
 	c.op, c.header = cmd.Op, url.QueryEscape(string(meta))
 	digest := sha256.Sum256(c.body)
 	c.hash = sha256.Sum256(append(meta, digest[:]...))
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	now = time.Now()
+	if !freshID(stamp, now) {
+		b.mu.Unlock()
+		problem(w, http.StatusBadRequest, "expected a fresh Idempotency-Key")
+		return nil, nil
+	}
 	b.expire(now)
 	if b.lease == "" || generation != b.generation {
+		b.mu.Unlock()
 		problem(w, http.StatusConflict, "renderer generation is stale")
-		return nil
+		return nil, nil
 	}
 	if previous, ok := b.receipts[id]; ok {
+		b.mu.Unlock()
 		if previous.hash != c.hash {
 			problem(w, http.StatusConflict, "request ID already used for a different command")
-		} else {
-			previous.reply.write(w)
+			return nil, nil
 		}
-		return nil
+		return nil, &previous.reply
 	}
 	if len(b.receipts) >= maxReceipts || c.op == "screenshot.capture" && now.Before(b.nextHeavy) {
+		b.mu.Unlock()
 		problem(w, http.StatusTooManyRequests, "command capacity reached; try again later")
-		return nil
+		return nil, nil
 	}
 	if c.op == "screenshot.capture" {
 		b.nextHeavy = now.Add(time.Second)
 	}
 	b.pending = c
-	b.publish("command.pending")
-	return c
+	b.publish()
+	b.mu.Unlock()
+	return c, nil
 }
 
 func (b *broker) expire(now time.Time) {
@@ -264,7 +274,7 @@ func (b *broker) disconnect() {
 	if b.pending != nil {
 		b.finish(trouble(http.StatusConflict, "renderer disconnected; command outcome unknown"))
 	}
-	b.publish("renderer.changed")
+	b.publish()
 }
 
 func (b *broker) finish(answer reply) {
@@ -276,16 +286,7 @@ func (b *broker) finish(answer reply) {
 	}
 	b.receipts[c.id] = receipt{hash: c.hash, reply: answer}
 	close(c.done)
-	switch {
-	case c.reply.code >= 400:
-		b.publish("command.error")
-	case c.op == "body.load":
-		b.publish("body.loaded")
-	case strings.HasPrefix(c.op, "camera."):
-		b.publish("camera.changed")
-	default:
-		b.publish("command.completed")
-	}
+	b.publish()
 }
 
 func (b *broker) tab(r *http.Request) bool {
@@ -306,7 +307,7 @@ func (b *broker) setState(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		b.state = &state
-		b.publish("state")
+		b.publish()
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -319,7 +320,7 @@ func (b *broker) setState(w http.ResponseWriter, r *http.Request) {
 	b.generation = rand.Text()
 	clear(b.receipts)
 	b.state = &state
-	b.publish("renderer.changed")
+	b.publish()
 	jsonReply(http.StatusOK, map[string]string{"lease": b.lease}).write(w)
 }
 
@@ -439,8 +440,7 @@ func (b *broker) snapshot(w http.ResponseWriter, _ *http.Request) {
 	state.write(w)
 }
 
-func (b *broker) publish(event string) {
-	b.event = event
+func (b *broker) publish() {
 	close(b.wake)
 	b.wake = make(chan struct{})
 }
@@ -459,16 +459,13 @@ func (b *broker) events(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	controller := http.NewResponseController(w)
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
-	for kind := "state"; ; {
+	for {
 		b.mu.Lock()
 		b.expire(time.Now())
-		if kind == "" {
-			kind = b.event
-		}
 		data, wake := b.stateReply().body, b.wake
 		b.mu.Unlock()
 		_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, data); err != nil || controller.Flush() != nil {
+		if _, err := fmt.Fprintf(w, "event: state\ndata: %s\n\n", data); err != nil || controller.Flush() != nil {
 			return
 		}
 		select {
@@ -477,9 +474,7 @@ func (b *broker) events(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		case <-r.Context().Done():
 			return
 		case <-wake:
-			kind = ""
 		case <-tick.C:
-			kind = "state"
 		}
 	}
 }

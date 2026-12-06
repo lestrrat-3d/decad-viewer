@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/remote"
 	"github.com/stretchr/testify/require"
@@ -190,4 +192,54 @@ func TestRemoteCommandResultAndDeduplication(t *testing.T) {
 	stale := submit(id, data)
 	require.Equal(t, http.StatusConflict, stale.Code)
 	require.Contains(t, stale.Body.String(), "generation is stale")
+}
+
+func TestReceiptExpiresWhileRepeatBodyIsRead(t *testing.T) {
+	handler := remote.Handler(t.Context(), "", true)
+	claim := request(t, handler, "POST", "tab", strings.NewReader(tabState), nil)
+	var owner struct {
+		Lease string `json:"lease"`
+	}
+	require.Equal(t, http.StatusOK, claim.Code)
+	require.NoError(t, json.Unmarshal(claim.Body.Bytes(), &owner))
+	generation, _, _ := strings.Cut(commandKey(t, handler, nil), ".")
+	expiry := time.Now().Add(2 * time.Second)
+	id := fmt.Sprintf("%s.%012x%020x", generation, expiry.Add(-remote.RetryWindow).UnixMilli(), 1)
+	tab := map[string]string{remote.TabHeader: owner.Lease, remote.KeyHeader: id}
+	defer request(t, handler, "DELETE", "tab", nil, tab)
+	const orbit = `{"op":"camera.orbit","args":{"azimuth":0.25}}`
+	send := func(body io.Reader) <-chan *httptest.ResponseRecorder {
+		result := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			result <- request(t, handler, "POST", "command", body, map[string]string{remote.KeyHeader: id})
+		}()
+		return result
+	}
+	first := send(strings.NewReader(orbit))
+	require.Equal(t, http.StatusOK, request(t, handler, "GET", "tab/next", nil, tab).Code)
+	answer := request(t, handler, "PUT", "tab/result", strings.NewReader(`{"state":`+tabState+`}`), tab)
+	require.Equal(t, http.StatusNoContent, answer.Code)
+	require.Equal(t, http.StatusOK, (<-first).Code)
+
+	body, writer := io.Pipe()
+	defer body.Close()
+	defer writer.Close()
+	started := make(chan struct{})
+	repeat := send(trackedReader{Reader: body, start: sync.OnceFunc(func() { close(started) })})
+	select {
+	case <-started:
+	case <-repeat:
+		t.Fatal("the repeat did not reach the body read before expiration")
+	}
+	<-time.After(time.Until(expiry))
+	_, err := io.WriteString(writer, orbit)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	select {
+	case reply := <-repeat:
+		require.Equal(t, http.StatusBadRequest, reply.Code)
+		require.Contains(t, reply.Body.String(), "fresh Idempotency-Key")
+	case <-time.After(time.Second):
+		t.Fatal("the expired repeat waited for the renderer instead of being rejected")
+	}
 }

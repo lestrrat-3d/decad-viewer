@@ -165,5 +165,12 @@ func TestRemoteViewer(t *testing.T) {
 	output, err = invoke("-id", key, "scene.clear")
 	require.Error(t, err)
 	require.Contains(t, string(output), "generation is stale")
+	generation = state().Generation
+	require.NoError(t, chromedp.Run(standby, chromedp.Evaluate(`
+		dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true}));
+		dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}));
+	`, nil)))
+	require.Eventually(t, func() bool { s := state(); return s.Online && s.Generation != generation },
+		10*time.Second, 200*time.Millisecond)
 	ctl("camera.fit")
 }

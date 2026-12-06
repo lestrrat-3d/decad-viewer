@@ -33,11 +33,11 @@ func TestRemoteEventsStartWithStateAndPublishRendererChange(t *testing.T) {
 	claim := request(t, handler, http.MethodPost, "tab", strings.NewReader(`{"camera":{},"bodies":[]}`), nil)
 	require.Equal(t, http.StatusOK, claim.Code)
 	for stream.Scan() {
-		if stream.Text() == "event: renderer.changed" {
+		if strings.HasPrefix(stream.Text(), `data: {"online":true,`) {
 			return
 		}
 	}
-	require.Fail(t, "renderer.changed was not delivered", "scanner error: %v", stream.Err())
+	require.Fail(t, "the connected state was not delivered", "scanner error: %v", stream.Err())
 }
 
 func TestEventSlotReleasedOnCancel(t *testing.T) {
