@@ -15,14 +15,14 @@ const (
 type Product struct {
 	VendorID, ProductID uint16
 	Name                string
-	// Buttons is the number of buttons the maker lists for the model.
+	// Buttons is the number of buttons the maker lists for the model, or zero
+	// if it depends on the paired device.
 	Buttons int
 }
 
 // products is the model table. Product ids come from vendor forum posts and
-// open-source drivers; a device that is not listed still decodes, with the
-// default layout. The Bluetooth id of a wireless model can differ from its
-// receiver's and is learned from the diagnostic block.
+// open-source drivers. The report descriptor determines the motion layout for
+// both listed and unlisted products.
 var products = []Product{
 	{VendorID: VendorLogitech, ProductID: 0xc621, Name: "Spaceball 5000", Buttons: 12},
 	{VendorID: VendorLogitech, ProductID: 0xc626, Name: "SpaceNavigator", Buttons: 2},
@@ -31,6 +31,7 @@ var products = []Product{
 	{VendorID: Vendor3Dconnexion, ProductID: 0xc632, Name: "SpaceMouse Pro Wireless (receiver)", Buttons: 15},
 	{VendorID: Vendor3Dconnexion, ProductID: 0xc633, Name: "SpaceMouse Enterprise", Buttons: 31},
 	{VendorID: Vendor3Dconnexion, ProductID: 0xc635, Name: "SpaceMouse Compact", Buttons: 2},
+	{VendorID: Vendor3Dconnexion, ProductID: 0xc652, Name: "3Dconnexion Universal Receiver", Buttons: 0},
 }
 
 // Products returns a copy of the model table.

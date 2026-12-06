@@ -24,6 +24,25 @@ func TestDecodeAxes(t *testing.T) {
 	require.Equal(t, [3]int16{-32768, 32767, 256}, rot.Axes)
 }
 
+// TestDecodeCombinedMotion catches dropped rotation, swapped axes and truncation.
+func TestDecodeCombinedMotion(t *testing.T) {
+	// Combined report 1 uses the Universal Receiver's six-axis layout.
+	payload := []byte{0x5e, 1, 0xf6, 0xff, 50, 0, 0x00, 0xff, 80, 0, 0x9c, 0xff}
+	r, err := spacemouse.DecodeWithLayout(1, payload, true)
+	require.NoError(t, err)
+	require.Equal(t, spacemouse.KindMotion, r.Kind)
+	require.Equal(t, [3]int16{350, -10, 50}, r.Axes)
+	require.Equal(t, [3]int16{-256, 80, -100}, r.Rotation)
+	require.Equal(t, "translation x=350 y=-10 z=50 rotation rx=-256 ry=80 rz=-100", r.String())
+	n := noDeadZone()
+	n.Apply(r)
+	want := noDeadZone()
+	feed(t, want, r.Axes, r.Rotation)
+	require.Equal(t, want.Motion(0.01), n.Motion(0.01))
+	_, err = spacemouse.DecodeWithLayout(1, payload[:11], true)
+	require.ErrorIs(t, err, spacemouse.ErrShort)
+}
+
 // TestDecodeButtons catches a wrong bit order or width in the button bitmask.
 func TestDecodeButtons(t *testing.T) {
 	b, err := spacemouse.Decode(spacemouse.ReportButtons, []byte{0x05, 0x80})
@@ -65,7 +84,10 @@ func TestLookup(t *testing.T) {
 	require.Equal(t, 15, p.Buttons)
 	_, ok = spacemouse.Lookup(0x046d, 0xc632)
 	require.False(t, ok)
-	require.Len(t, spacemouse.Products(), 7)
+	receiver, ok := spacemouse.Lookup(0x256f, 0xc652)
+	require.True(t, ok)
+	require.Equal(t, "3Dconnexion Universal Receiver", receiver.Name)
+	require.Len(t, spacemouse.Products(), 8)
 	require.Equal(t, []uint16{0x256f, 0x046d}, spacemouse.VendorIDs())
 }
 

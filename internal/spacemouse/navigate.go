@@ -131,6 +131,9 @@ func (n *Navigator) Apply(r Report) []int {
 		copy(n.axes[:AxisRx], r.Axes[:])
 	case KindRotation:
 		copy(n.axes[AxisRx:], r.Axes[:])
+	case KindMotion:
+		copy(n.axes[:AxisRx], r.Axes[:])
+		copy(n.axes[AxisRx:], r.Rotation[:])
 	case KindButtons:
 		fresh := r.Buttons &^ n.down
 		n.down = r.Buttons
