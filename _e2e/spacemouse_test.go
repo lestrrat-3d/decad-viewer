@@ -1,10 +1,12 @@
 package e2e_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
@@ -91,6 +93,30 @@ func TestSpaceMouseCombinedMotion(t *testing.T) {
 	  return c.target[0] < %v - 1 && Math.abs(c.eye[2] - c.target[2] - (%v)) > 1;
 	})()`, before.Target[0], before.Eye[2]-before.Target[2]))
 	a.send(t, 1, make([]int, 12)...)
+}
+
+// TestSpaceMouseReopensGrantedDevice catches a page that lists a granted
+// device but waits for another chooser interaction before reading reports.
+func TestSpaceMouseReopensGrantedDevice(t *testing.T) {
+	installHID := chromedp.ActionFunc(func(ctx context.Context) error {
+		_, err := page.AddScriptToEvaluateOnNewDocument(`
+		  globalThis.fakeHIDCombined = true;
+		  globalThis.fakeHIDPaired = true;
+		` + fakeHID + `;
+		  navigator.hid.requestDevice = () => {
+		    globalThis.unexpectedChooser = true;
+		    throw new Error("already granted");
+		  };
+		`).Do(ctx)
+		return err
+	})
+	a := openAppWith(t, []chromedp.Action{installHID}, nil)
+	a.waitText(t, "#sm-state", "Connected, waiting for data")
+	a.send(t, 1, 0x5e, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	a.waitText(t, "#sm-summary", "1 reports  (id 1: 1)")
+	var chooser bool
+	a.eval(t, `globalThis.unexpectedChooser === true`, &chooser)
+	require.False(t, chooser)
 }
 
 // TestSpaceMouseChoosesMotionInterface covers a receiver whose auxiliary

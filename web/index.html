@@ -161,6 +161,9 @@
   svg.i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7;
           stroke-linecap: round; stroke-linejoin: round; }
   [hidden] { display: none !important; }
+  #remote-dialog { color: var(--text); background: var(--surface-1); border: 1px solid var(--line);
+    border-radius: var(--r-4); padding: var(--sp-4); }
+  #remote-dialog::backdrop { background: rgb(0 0 0 / 50%); }
   h2, h3 { margin: 0; }
 
   /* ---- Controls ------------------------------------------------------ */
@@ -1147,6 +1150,7 @@
                 <button data-theme-pref="auto">Auto</button><button data-theme-pref="light">Light</button><button data-theme-pref="dark">Dark</button>
               </div>
             </div>
+            <div class="actions-row"><button id="remote-access" type="button" hidden>Remote access</button></div>
             <label for="background" class="label">Background · <span id="bg-name" class="bg-name"></span></label>
             <div class="row">
               <div class="swatches" id="bg-swatches" role="group" aria-label="Background presets">
@@ -1274,6 +1278,19 @@
   </div>
 </div>
 
+<dialog id="remote-dialog" aria-labelledby="remote-title">
+  <form id="remote-form" class="pgroup-body" autocomplete="off">
+    <label id="remote-title" for="remote-password">Viewer access token</label>
+    <input id="remote-password" type="password" required>
+    <div id="remote-error" role="status" hidden></div>
+    <div class="actions-row">
+      <button type="submit">Connect</button>
+      <button id="remote-forget" type="button">Forget</button>
+      <button id="remote-close" type="button">Close</button>
+    </div>
+  </form>
+</dialog>
+
 <script src="wasm_exec.js"></script>
 <script>
 "use strict";
@@ -1285,6 +1302,7 @@ const railMQ = matchMedia("(max-height: 520px) and (orientation: landscape)");
 const store = {
   get(key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
   set(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* storage blocked */ } },
+  remove(key) { try { localStorage.removeItem(key); } catch (e) { /* storage blocked */ } },
 };
 let lastState = null;
 let bodyCount = 0;
@@ -2219,28 +2237,74 @@ function wire() {
 }
 
 // ---- Startup -------------------------------------------------------------
-let remoteToken;
-async function connectRemote() {
+const REMOTE_TOKEN = "decad-viewer.remote-token";
+let stopRemote;
+
+async function initRemote() {
   const settings = await fetch("remote-config.json");
   if (!settings.ok) return;
   const config = await settings.json();
   if (!config.enabled) return;
-  const token = config.tokenRequired ? (remoteToken ??= window.prompt("Viewer access token")) : "";
-  if (config.tokenRequired && !token) return;
+  let token = config.tokenRequired ? store.get(REMOTE_TOKEN) || "" : "";
+  const dialog = $("remote-dialog"), field = $("remote-password"), error = $("remote-error");
+  const forget = () => {
+    stopRemote?.();
+    token = field.value = "";
+    store.remove(REMOTE_TOKEN);
+    error.hidden = true;
+  };
+  const connect = () => {
+    stopRemote?.();
+    if (config.tokenRequired && !token) return;
+    void connectRemote(token, () => {
+      forget();
+      error.textContent = "The server refused the token. Enter the current token.";
+      error.hidden = false;
+      if (!dialog.open) dialog.showModal();
+    }).catch((e) => say("Remote control: " + e.message, true));
+  };
+  if (config.tokenRequired) {
+    field.value = token;
+    $("remote-access").hidden = false;
+    $("remote-access").onclick = () => dialog.showModal();
+    $("remote-close").onclick = () => dialog.close();
+    $("remote-forget").onclick = forget;
+    $("remote-form").onsubmit = (event) => {
+      event.preventDefault();
+      token = field.value.trim();
+      if (!token) return;
+      error.hidden = true;
+      dialog.close();
+      connect();
+    };
+    if (!token) dialog.showModal();
+  }
+  window.addEventListener("pageshow", (e) => { if (e.persisted) connect(); });
+  connect();
+}
+
+async function connectRemote(token, refused) {
   let lease, posting, busy, timer, stopped, last;
   const request = async (path, options = {}) => {
     const headers = new Headers(options.headers);
     if (token) headers.set("Authorization", "Bearer " + token);
     if (lease) headers.set("X-Viewer-Tab", lease);
     const response = await fetch("api/v1/tab" + path, { ...options, headers, mode: "same-origin", redirect: "error" });
-    if (!response.ok) throw new Error((await response.json()).error || "HTTP " + response.status);
+    if (!response.ok) throw new Error("HTTP " + response.status, { cause: response.status });
     return response;
   };
   const release = () => {
     if (lease) void request("", { method: "DELETE", keepalive: true }).catch(() => {});
     lease = "";
   };
-  window.addEventListener("pagehide", () => { stopped = true; release(); }, { once: true });
+  const stop = () => {
+    stopped = true;
+    release();
+    window.removeEventListener("pagehide", stop);
+    if (stopRemote === stop) stopRemote = null;
+  };
+  stopRemote = stop;
+  window.addEventListener("pagehide", stop, { once: true });
   postRemoteState = () => {
     if (busy || posting || timer || !lease) return;
     timer = setTimeout(() => {
@@ -2256,6 +2320,8 @@ async function connectRemote() {
     try {
       last = api().remoteState();
       lease = (await (await request("", { method: "POST", body: last })).json()).lease;
+      if (stopped) { release(); return; }
+      if (token) store.set(REMOTE_TOKEN, token);
       while (!stopped) {
         const incoming = await request("/next");
         if (stopped) break;
@@ -2289,6 +2355,7 @@ async function connectRemote() {
       }
     } catch (e) {
       release();
+      if (!stopped && e.cause === 401) { refused(); return; }
       await posting;
       busy = false;
       if (!stopped) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -2397,10 +2464,8 @@ async function start() {
   document.body.classList.add("ready");
   showTourOnce();
   globalThis.decadViewerStarted = true;
-  const connect = () => { void connectRemote().catch((e) => say("Remote control: " + e.message, true)); };
   document.addEventListener("wheel", () => postRemoteState(), { passive: true });
-  window.addEventListener("pageshow", (e) => { if (e.persisted) connect(); });
-  connect();
+  void initRemote().catch((e) => say("Remote control: " + e.message, true));
 }
 start().catch((e) => {
   $("loading").classList.add("failed");
@@ -2450,6 +2515,8 @@ start().catch((e) => {
   const h4 = (n) => "0x" + n.toString(16).padStart(4, "0");
   const goApi = () => (globalThis.decadViewer && globalThis.decadViewer.spacemouse) || null;
   const isMultiAxis = (c) => c.usagePage === 1 && c.usage === 8;
+  const hasMotion = (dev) => dev.collections.some((c) => isMultiAxis(c) &&
+    c.inputReports.some((r) => r.reportId === 1));
 
   function hasCombinedMotion(dev) {
     // The top-level items are in wire order, including nested collection fields.
@@ -2588,6 +2655,7 @@ start().catch((e) => {
   }
 
   async function connect() {
+    sm.manual = true;
     if (!navigator.hid) {
       unsupported();
       return;
@@ -2612,8 +2680,7 @@ start().catch((e) => {
       return;
     }
     // The chooser may return several interfaces for one physical device.
-    const motion = picked.find((dev) => dev.collections.some((c) => isMultiAxis(c) &&
-      c.inputReports.some((r) => r.reportId === 1)));
+    const motion = picked.find(hasMotion);
     const device = motion || (picked.length === 1 ? picked[0] : null);
     if (!device) {
       const message = "The selected device has no multi-axis HID interface with input report 1.";
@@ -2855,6 +2922,14 @@ start().catch((e) => {
     for (const a of AXES) q("sm-inv-" + a).disabled = false;
   }
 
+  async function reopenPaired() {
+    const devices = (await listPaired()).filter(hasMotion);
+    if (sm.manual || devices.length !== 1) return;
+    q("sm-connect").disabled = true;
+    try { await open(devices[0]); }
+    finally { q("sm-connect").disabled = false; }
+  }
+
   function init() {
     initControls();
     q("sm-connect").addEventListener("click", connect);
@@ -2874,8 +2949,11 @@ start().catch((e) => {
   const wait = setInterval(() => {
     if (globalThis.decadViewerReady || ++tries > 100) {
       clearInterval(wait);
-      if (goApi()) { initSettings(); enableControls(); }
-      listPaired();
+      if (goApi()) {
+        initSettings();
+        enableControls();
+        void reopenPaired();
+      }
     }
   }, 100);
 })();
