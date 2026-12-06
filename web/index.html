@@ -2441,7 +2441,7 @@ start().catch((e) => {
   const q = (id) => document.getElementById(id);
   const sm = {
     device: null, opened: 0, count: 0, ids: new Map(), lines: [], dirty: false, timer: 0,
-    descriptor: "", info: "",
+    descriptor: "", info: "", combined: false,
   };
   const UNSUPPORTED = "This browser has no WebHID, so it cannot read a SpaceMouse. Phones and tablets never do. " +
     "Use Chrome or Edge on a desktop computer, on https or localhost.";
@@ -2449,6 +2449,26 @@ start().catch((e) => {
   const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, "0")).join(" ");
   const h4 = (n) => "0x" + n.toString(16).padStart(4, "0");
   const goApi = () => (globalThis.decadViewer && globalThis.decadViewer.spacemouse) || null;
+
+  function hasCombinedMotion(dev) {
+    // The top-level items are in wire order, including nested collection fields.
+    const axes = (report) => {
+      let usage = 0x00010030; // Generic Desktop X through Rz.
+      for (const item of report.items) {
+        if (usage === 0x00010036) return true;
+        if (item.isConstant || item.isArray || item.reportSize !== 16 || !(item.logicalMinimum < 0)) return false;
+        for (let i = 0; i < item.reportCount; i++) {
+          const actual = item.isRange && item.usageMinimum + i <= item.usageMaximum
+            ? item.usageMinimum + i : item.usages?.[i];
+          if (usage === 0x00010036 || actual !== usage) return false;
+          usage++;
+        }
+      }
+      return usage === 0x00010036;
+    };
+    return dev.collections.some((c) => c.usagePage === 1 && c.usage === 8 &&
+      c.inputReports.some((r) => r.reportId === 1 && axes(r)));
+  }
 
   function setState(state, text) {
     q("sm-state").dataset.state = state;
@@ -2537,7 +2557,7 @@ start().catch((e) => {
       setState("connected", "Connected: receiving data.");
     }
     const go = goApi();
-    const decoded = go ? go.report(ev.reportId, data) : "decoder not loaded";
+    const decoded = go ? go.report(ev.reportId, data, sm.combined) : "decoder not loaded";
     if (sm.learning && !go.learning()) endLearn();
     const t = ((performance.now() - sm.opened) / 1000).toFixed(3);
     sm.lines.push("+" + t + "s id=" + ev.reportId + " len=" + data.length + " " + hex(data) + "  " + decoded);
@@ -2600,6 +2620,7 @@ start().catch((e) => {
       return;
     }
     sm.device = dev;
+    sm.combined = hasCombinedMotion(dev);
     watchUnplug();
     dev.addEventListener("inputreport", onReport);
     q("sm-descriptor-text").textContent = collectionsText(dev);

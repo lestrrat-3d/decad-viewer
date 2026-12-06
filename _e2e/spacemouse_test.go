@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -13,10 +14,13 @@ import (
 // without hardware. The reports are the oracle: bytes written by hand.
 const fakeHID = `(() => {
   const dev = new EventTarget();
+  const combined = globalThis.fakeHIDCombined;
   Object.assign(dev, {
-    vendorId: 0x256f, productId: 0xc632, productName: "SpaceMouse Pro Wireless", opened: false,
+    vendorId: 0x256f, productId: combined ? 0xc652 : 0xc632,
+    productName: combined ? "3Dconnexion Universal Receiver" : "SpaceMouse Pro Wireless", opened: false,
     collections: [{ usagePage: 1, usage: 8, type: 1, children: [], outputReports: [], featureReports: [],
-      inputReports: [{ reportId: 1, items: [{ usagePage: 1, usages: [48, 49, 50], reportSize: 16, reportCount: 3,
+      inputReports: [{ reportId: 1, items: [{ usagePage: 1, reportSize: 16, reportCount: combined ? 6 : 3,
+        usages: (combined ? [48, 49, 50, 51, 52, 53] : [48, 49, 50]).map(u => 0x10000 + u),
         logicalMinimum: -350, logicalMaximum: 350, isRelative: true, isArray: false, hasNull: false }] }] }],
     open: async () => { dev.opened = true; },
     close: async () => { dev.opened = false; },
@@ -58,15 +62,34 @@ func TestSpaceMouseDiagnostics(t *testing.T) {
 	a.eval(t, fakeHID+`; true`, &ok)
 	a.click(t, "#sm-connect")
 	a.waitText(t, "#sm-state", "Connected, waiting for data")
-	a.eval(t, `fakeHIDSend(1, [1, 0, 255, 255, 94, 1]); fakeHIDSend(3, [5, 0]); true`, &ok)
+	a.eval(t, `fakeHIDSend(1, [1, 0, 255, 255, 94, 1, 120, 0, 0, 0, 0, 0]); fakeHIDSend(3, [5, 0]); true`, &ok)
 	a.waitText(t, "#sm-state", "receiving data")
-	a.waitText(t, "#sm-log", "id=1 len=6 01 00")
+	a.waitText(t, "#sm-log", "id=1 len=12 01 00")
 	a.waitText(t, "#sm-log", "5e 01")
 	a.waitText(t, "#sm-log", "translation x=1 y=-1 z=350")
 	a.waitText(t, "#sm-log", "id=3 len=2 05 00  buttons 0x5")
 	a.waitText(t, "#sm-summary", "2 reports  (id 1: 1  id 3: 1)")
 	require.Contains(t, a.text(t, "#sm-descriptor-text"), `"reportId": 1`)
 	require.Contains(t, a.text(t, "#sm-devices"), "SpaceMouse Pro Wireless (receiver), 15 buttons")
+}
+
+// TestSpaceMouseCombinedMotion catches a combined report dropping rotation or pan.
+func TestSpaceMouseCombinedMotion(t *testing.T) {
+	a := openApp(t, "box")
+	var ok bool
+	a.eval(t, `globalThis.fakeHIDCombined = true; `+fakeHID+`; true`, &ok)
+	a.click(t, `button[data-arg="front"]`)
+	a.click(t, "#sm-connect")
+	a.waitText(t, "#sm-state", "Connected")
+	a.waitText(t, "#sm-devices", "model table: 3Dconnexion Universal Receiver")
+	before := a.cam(t)
+	a.send(t, 1, 0x5e, 0x01, 0, 0, 0, 0, 0xa2, 0xfe, 0, 0, 0, 0)
+	a.waitText(t, "#sm-log", "translation x=350 y=0 z=0 rotation rx=-350 ry=0 rz=0")
+	a.waitJS(t, fmt.Sprintf(`(() => {
+	  const c = JSON.parse(decadViewer.run("save-view", "").result).camera;
+	  return c.target[0] < %v - 1 && Math.abs(c.eye[2] - c.target[2] - (%v)) > 1;
+	})()`, before.Target[0], before.Eye[2]-before.Target[2]))
+	a.send(t, 1, make([]int, 12)...)
 }
 
 // TestSpaceMouseNoData catches a silent failure: a device that opens and sends

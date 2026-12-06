@@ -60,8 +60,8 @@ func (sm *spaceMouse) onTick(ts float64) {
 }
 
 // report takes one input report. It returns the diagnostic line.
-func (sm *spaceMouse) report(id uint8, data []byte) string {
-	r, err := spacemouse.Decode(id, data)
+func (sm *spaceMouse) report(id uint8, data []byte, combined bool) string {
+	r, err := spacemouse.DecodeWithLayout(id, data, combined)
 	switch {
 	case errors.Is(err, spacemouse.ErrUnknown):
 		return "layout unknown"
@@ -117,8 +117,8 @@ func errText(err error) string {
 // spacemouseAPI is decadViewer.spacemouse: the Go side of the page's SpaceMouse
 // block. The page owns WebHID; Go decodes what it reads and moves the camera.
 //
-//	describe(reportId, Uint8Array) -> one line of text for the diagnostic log, no effect
-//	report(reportId, Uint8Array)   -> the same line; the report also drives the camera and buttons
+//	describe(reportId, Uint8Array, combined?) -> one line of text for the diagnostic log, no effect
+//	report(reportId, Uint8Array, combined?)   -> the same line; the report also drives the camera and buttons
 //	product(vendorId, productId)   -> the model name, or a note that it is unlisted
 //	vendorIds()                    -> the vendor ids to ask the browser for
 //	settings() / setSettings(text) -> the settings as JSON; set returns "" or the error
@@ -132,14 +132,14 @@ func spacemouseAPI(a *app) js.Value {
 	sm.tick = a.callback(func(_ js.Value, args []js.Value) { sm.onTick(args[0].Float()) })
 	api := js.Global().Get("Object").New()
 	api.Set("report", a.callbackValue(func(_ js.Value, args []js.Value) any {
-		if len(args) != 2 || args[0].Type() != js.TypeNumber {
-			return "report takes a report id and a Uint8Array"
+		if len(args) < 2 || len(args) > 3 || args[0].Type() != js.TypeNumber {
+			return "report takes a report id, a Uint8Array, and an optional combined flag"
 		}
 		data, err := bytesFromJS(args[1], maxReportBytes)
 		if err != nil {
 			return err.Error()
 		}
-		return sm.report(uint8(args[0].Int()&0xff), data)
+		return sm.report(uint8(args[0].Int()&0xff), data, len(args) == 3 && args[2].Equal(js.ValueOf(true)))
 	}))
 	api.Set("settings", a.callbackValue(func(js.Value, []js.Value) any {
 		a.mu.Lock()
@@ -211,14 +211,14 @@ func spacemouseAPI(a *app) js.Value {
 		return out
 	}))
 	api.Set("describe", a.callbackValue(func(_ js.Value, args []js.Value) any {
-		if len(args) != 2 || args[0].Type() != js.TypeNumber {
-			return "describe takes a report id and a Uint8Array"
+		if len(args) < 2 || len(args) > 3 || args[0].Type() != js.TypeNumber {
+			return "describe takes a report id, a Uint8Array, and an optional combined flag"
 		}
 		data, err := bytesFromJS(args[1], maxReportBytes)
 		if err != nil {
 			return err.Error()
 		}
-		r, err := spacemouse.Decode(uint8(args[0].Int()&0xff), data)
+		r, err := spacemouse.DecodeWithLayout(uint8(args[0].Int()&0xff), data, len(args) == 3 && args[2].Equal(js.ValueOf(true)))
 		switch {
 		case errors.Is(err, spacemouse.ErrUnknown):
 			return "layout unknown"
@@ -235,6 +235,9 @@ func spacemouseAPI(a *app) js.Value {
 		p, ok := spacemouse.Lookup(vid, pid)
 		if !ok {
 			return "not in the model table"
+		}
+		if p.Buttons == 0 {
+			return p.Name
 		}
 		return fmt.Sprintf("%s, %d buttons", p.Name, p.Buttons)
 	}))

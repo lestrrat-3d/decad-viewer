@@ -184,8 +184,8 @@ WebHID, with no helper program. It needs a Chromium-based browser (Chrome, Edge)
 - The Report descriptor and Live reports parts of the block stay available as diagnostics. Copy diagnostics copies
   the device ids, the report layout and the last reports as text.
 
-The signs and the report layout of each model are not checked against a device in CI. The report layout used is the
-one older devices document: report 1 translation, report 2 rotation, report 3 buttons.
+The viewer reads split motion reports (ID 1 translation and ID 2 rotation) and combined motion reports (ID 1
+with all six axes in the descriptor). ID 3 carries buttons. CI checks these layouts with simulated HID reports.
 
 If the 3DxWare driver holds the device, WebHID opens it but gets no reports. Exit 3DxWare from its tray icon, then click
 Connect again. If the driver has to stay on, 3Dconnexion's own web interface, 3DconnexionJS, works with the driver
