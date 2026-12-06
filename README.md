@@ -29,6 +29,16 @@ must run from inside the module.
 The committed corpus under `internal/fixture/testdata/corpus/current/` holds a `.dcs` and a `.step` file for each
 test body: `box`, `plate-hole`, `cylinder-rotated`, `cavity`, `cone` and the open sheet `sheet-open`.
 
+## Offline single-file viewer
+
+From the repository root, run `go run ./cmd/decad-viewer-build`. It writes `decad-viewer.html`; use `-o path.html`
+to choose another output path. Open the file directly in a browser, then open or drop local STEP and DCS files.
+Building requires Go. Opening the file needs no server or network connection.
+
+The generated file is about 5 MB and requires WebGL2 and a browser with `DecompressionStream`. It starts empty and
+does not provide server startup bodies, sample scenes, or remote control. WebHID needs a secure context and a
+supporting browser; opening via `file://` has not been tested with physical WebHID hardware.
+
 ## Remote control
 
 Run `go run ./cmd/decad-viewer-serve -remote` and open its address in a WebGL2 browser. The first connected
