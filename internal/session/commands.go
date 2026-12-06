@@ -266,13 +266,20 @@ func (s *Session) State() State {
 	if s.sc.Camera.Projection == scene.Orthographic {
 		st.Projection = "ortho"
 	}
+	st.Bodies = s.BodyInfo()
+	return st
+}
+
+// BodyInfo returns display information without computing selection or section readings.
+func (s *Session) BodyInfo() []BodyInfo {
+	bodies := make([]BodyInfo, 0, len(s.bodies))
 	for _, b := range s.bodies {
-		st.Bodies = append(st.Bodies, BodyInfo{
+		bodies = append(bodies, BodyInfo{
 			Name: b.Name, Sheet: b.Sheet, Format: b.Magic, ChordMM: b.ChordMM, Triangles: len(b.Mesh.Indices) / 3,
 			Color: HexColor(b.Color), Visible: b.Visible,
 		})
 	}
-	return st
+	return bodies
 }
 
 // StateJSON returns State as JSON.

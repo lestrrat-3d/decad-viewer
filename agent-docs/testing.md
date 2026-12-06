@@ -409,6 +409,11 @@ Page text from files reaches the DOM only as `textContent`; there is no `innerHT
 
 ## Serve command
 
+Remote control tests cover the versioned command schema, authorization, request limits and retry
+behavior in `internal/remote`. `TestRemoteViewer` starts the real server and page, uses the Go CLI to load
+a body, moves the camera, checks two PNGs and clears the scene. Run that test with
+`DECAD_VIEWER_E2E_BODY` pointing to a gallery export to exercise the same path with a gallery model.
+
 `internal/serve` and `cmd/decad-viewer-serve`, tested with plain `go test`.
 
 | Test class | Oracle | Catches |

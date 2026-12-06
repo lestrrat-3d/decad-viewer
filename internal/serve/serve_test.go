@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const indexPath = "index.html"
+
 func get(t testing.TB, url string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
@@ -27,7 +29,7 @@ func get(t testing.TB, url string) (int, string) {
 // the list at /bodies.json names them with relative URLs.
 func TestRoutes(t *testing.T) {
 	site := fstest.MapFS{
-		"index.html":        {Data: []byte("<html>page</html>"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil},
+		indexPath:           {Data: []byte("<html>page</html>"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil},
 		"decad-viewer.wasm": {Data: []byte("wasm-bytes"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil},
 	}
 	s, err := serve.New("127.0.0.1:0", site, []serve.Body{{Name: "a.dcs", Data: []byte("DCS1-body")}, {Name: "b.step", Data: []byte("STEP-body")}}, nil)
@@ -66,7 +68,7 @@ func TestRoutes(t *testing.T) {
 // TestNoBody catches a body route that answers when no body was given, and
 // body and sample lists that are not empty arrays.
 func TestNoBody(t *testing.T) {
-	site := fstest.MapFS{"index.html": {Data: []byte("x"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil}}
+	site := fstest.MapFS{indexPath: {Data: []byte("x"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil}}
 	s, err := serve.New("127.0.0.1:0", site, nil, nil)
 	require.NoError(t, err)
 	ctx, cancel := contextWithCancel(t)
@@ -90,10 +92,19 @@ func TestNeedsIndex(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestStartupBodiesRequireLoopback(t *testing.T) {
+	site := fstest.MapFS{indexPath: {Data: []byte("viewer"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil}}
+	s, err := serve.New("0.0.0.0:0", site, []serve.Body{{Name: "private.dcs", Data: []byte("body")}}, nil,
+		serve.WithRemote("test-token"))
+	require.NoError(t, err)
+	_, err = s.Run(t.Context())
+	require.ErrorContains(t, err, "startup body files require a loopback listener")
+}
+
 // TestBindError catches a bind failure reported through the controller
 // instead of Run: a malformed address fails Run itself.
 func TestBindError(t *testing.T) {
-	site := fstest.MapFS{"index.html": {Data: []byte("x"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil}}
+	site := fstest.MapFS{indexPath: {Data: []byte("x"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil}}
 	s, err := serve.New("not an address", site, nil, nil)
 	require.NoError(t, err)
 	ctrl, err := s.Run(t.Context())
@@ -106,7 +117,7 @@ func TestBindError(t *testing.T) {
 // lists the titles and relative URLs in order, a body past the end is absent,
 // and a caller changing its slice after New changes nothing served.
 func TestSamples(t *testing.T) {
-	site := fstest.MapFS{"index.html": {Data: []byte("x"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil}}
+	site := fstest.MapFS{indexPath: {Data: []byte("x"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil}}
 	samples := []serve.Sample{
 		{Title: "Two parts", Bodies: []serve.Body{{Name: "a.dcs", Data: []byte("A")}, {Name: "b.dcs", Data: []byte("B")}}},
 		{Title: "One part", Bodies: []serve.Body{{Name: "c.dcs", Data: []byte("C")}}},

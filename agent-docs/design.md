@@ -62,6 +62,7 @@ The viewer shows solids and sheets that decad wrote with `bodywire.Write`.
 | `cmd/decad-viewer-serve` | tooling | native command: builds the wasm program and serves the page, the `.dcs` and `.step` files named by `-body`, and the sample scenes |
 | `internal/spacemouse` | input device | decodes 3Dconnexion HID input reports and holds the model table; all GOOS, no `syscall/js` |
 | `internal/serve` | tooling | the HTTP server behind `decad-viewer-serve`, stopped by its context |
+| `internal/remote` | tooling | versioned command validation, the renderer lease, uploads, results, and HTTP event streams |
 | `web` | L5 | embedded `index.html`: the app bar, toolbar, panel or sheet, canvas and status line |
 | `internal/fixture`, `internal/vtest` | test support | producer fixtures, corpus, bounded comparison helpers |
 | `_e2e` | browser tests | nested module, headless Chrome |
@@ -451,6 +452,35 @@ A failed load leaves the previous meshes and camera in place.
 `web/index.html` is plain HTML, CSS and JavaScript with no dependencies. It talks to the program only through
 `globalThis.decadViewer`: `load`, `run`, `state`, `screenshot` and the `onchange` callback the program calls after a
 click, a key or a command.
+
+### Remote control
+
+`internal/serve` creates one broker per run. The first tab to connect receives a renderer lease and
+polls the broker for commands. The tab owns the session, camera and rendering. The broker keeps the
+last reported state and delivers one command at a time. The lease ends when the tab closes or has
+been silent for two minutes. Network listeners do not serve startup or sample files.
+
+All controller routes use `/api/v1/`. If configured, send `Authorization: Bearer <token>`.
+
+- `POST command` takes `{"op":"camera.fit","args":{}}` or other command JSON. To load a model, send
+  `application/octet-stream` with the bytes and set the `name` query parameter to a display name.
+- Send an `Idempotency-Key` with the current Unix millisecond timestamp as 12 hex digits, followed
+  by 20 random hex digits. The CLI generates it and accepts `-id` for retries. Repeated mutating
+  commands return the same result within the 15-minute window. A changed payload for an accepted
+  key returns HTTP 409. PNG bytes leave in the original response. A repeated screenshot key returns
+  HTTP 409 and does not capture again. Use a fresh key to take another screenshot.
+- `GET state` reports the camera, body list and whether a renderer is connected. `GET events` sends
+  updates over SSE. A reconnect starts with the current snapshot.
+- The command request returns JSON for successful changes or an `image/png` response for a capture.
+  A busy renderer returns HTTP 409. A timeout can leave the outcome unknown. Use the original
+  idempotency key when checking a mutation after a lost response.
+
+| Command | Arguments |
+|---|---|
+| `scene.clear`, `camera.fit`, `screenshot.capture` | Empty object |
+| `camera.preset` | `name` is front, back, left, right, top, bottom or iso |
+| `camera.orbit` | `azimuth` and `elevation` in radians |
+| `camera.set` | `projection`, three-element `eye`, `target` and `up` vectors, and `fovY` in radians for perspective or `halfHeightMM` for orthographic |
 
 Layouts. The page has three, named in `data-layout` on `<html>`, which the page sets after it has laid itself out:
 

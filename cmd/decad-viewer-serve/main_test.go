@@ -12,6 +12,20 @@ import (
 // corpusDir is the committed corpus seen from this package's directory.
 var corpusDir = filepath.Join("..", "..", defaultSampleDir)
 
+func TestNonLoopbackRemoteOptions(t *testing.T) {
+	_, err := remoteOptions("0.0.0.0:8080", false, "", false)
+	require.Error(t, err)
+	opts, err := remoteOptions("0.0.0.0:8080", false, "private-token", false)
+	require.NoError(t, err)
+	require.Len(t, opts, 1)
+	opts, err = remoteOptions("0.0.0.0:8080", false, "", true)
+	require.NoError(t, err)
+	require.Len(t, opts, 1)
+	opts, err = remoteOptions("127.0.0.1:8080", false, "", false)
+	require.NoError(t, err)
+	require.Empty(t, opts)
+}
+
 // TestLoadSamples catches sample scenes that do not match the corpus: the first
 // scene has four bodies so the exploded view is usable, every body carries the
 // bytes of the corpus file of its name, and the titles are the listed ones.

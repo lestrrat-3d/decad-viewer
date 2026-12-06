@@ -124,6 +124,11 @@ func openSiteWith(t *testing.T, page string, setup func(*http.ServeMux), ready s
 	mux.Handle("/", http.FileServer(http.Dir(siteDir)))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	return openURL(t, srv.URL+page, ready, before...)
+}
+
+func openURL(t *testing.T, url, ready string, before ...chromedp.Action) context.Context {
+	t.Helper()
 
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.Flag("headless", true),
@@ -147,7 +152,7 @@ func openSiteWith(t *testing.T, page string, setup func(*http.ServeMux), ready s
 
 	require.NoError(t, chromedp.Run(ctx, before...))
 	require.NoError(t, chromedp.Run(ctx,
-		chromedp.Navigate(srv.URL+page),
+		chromedp.Navigate(url),
 		chromedp.Poll(ready, nil, chromedp.WithPollingTimeout(30*time.Second)),
 	))
 

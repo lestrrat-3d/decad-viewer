@@ -2217,6 +2217,68 @@ function wire() {
 }
 
 // ---- Startup -------------------------------------------------------------
+async function connectRemote() {
+  const settings = await fetch("remote-config.json");
+  if (!settings.ok) return;
+  const config = await settings.json();
+  if (!config.enabled) return;
+  const token = config.tokenRequired ? window.prompt("Viewer access token") : "";
+  if (config.tokenRequired && !token) return;
+  let lease, posting, busy, timer;
+  let last = api().remoteState();
+  const request = async (path, options = {}) => {
+    const headers = new Headers(options.headers);
+    if (token) headers.set("Authorization", "Bearer " + token);
+    if (lease) headers.set("X-Viewer-Tab", lease);
+    const response = await fetch("api/v1/tab" + path, { ...options, headers, mode: "same-origin", redirect: "error" });
+    if (!response.ok) throw new Error((await response.json()).error || "HTTP " + response.status);
+    return response;
+  };
+  const release = () => { if (lease) void request("", { method: "DELETE", keepalive: true }).catch(() => {}); };
+  try {
+    lease = (await (await request("", { method: "POST", body: last })).json()).lease;
+    window.addEventListener("pagehide", release, { once: true });
+    timer = setInterval(() => {
+      if (busy || posting) return;
+      const state = api().remoteState();
+      if (state === last) return;
+      posting = request("/state", { method: "PUT", body: state }).then(() => { last = state; })
+        .catch(() => {}).finally(() => { posting = null; });
+    }, 200);
+    for (;;) {
+      const incoming = await request("/next");
+      if (incoming.status === 204) continue;
+      busy = true;
+      await posting;
+      const cmd = JSON.parse(decodeURIComponent(incoming.headers.get("X-Viewer-Command").replace(/\+/g, " ")));
+      const headers = { "Idempotency-Key": incoming.headers.get("Idempotency-Key") };
+      let png, error;
+      try {
+        if (cmd.op === "body.load") {
+          await api().remoteLoad(new Uint8Array(await incoming.arrayBuffer()), cmd.args.name);
+          noteFramed();
+        } else if (cmd.op === "screenshot.capture") {
+          const shot = api().remoteScreenshot();
+          if (shot.error) throw new Error(shot.error);
+          png = shot.png;
+        } else {
+          const error = api().remoteCommand(JSON.stringify(cmd));
+          if (error !== "") throw new Error(error || "viewer command failed");
+          if (cmd.op === "camera.fit" || cmd.op === "camera.preset") noteFramed();
+        }
+      } catch (e) { error = String(e).slice(0, 1024); }
+      if (png) headers["Content-Type"] = "image/png";
+      const state = api().remoteState();
+      await request("/result", { method: "PUT", headers, body: png ?? JSON.stringify({ state: JSON.parse(state), error }) });
+      if (!png) last = state;
+      busy = false;
+    }
+  } finally {
+    clearInterval(timer);
+    release();
+  }
+}
+
 function loading(title, sub, frac) {
   if (title) $("loading-title").textContent = title;
   if (sub !== undefined) $("loading-sub").textContent = sub;
@@ -2318,6 +2380,7 @@ async function start() {
   document.body.classList.add("ready");
   showTourOnce();
   globalThis.decadViewerStarted = true;
+  void connectRemote().catch((e) => say("Remote control: " + e.message, true));
 }
 start().catch((e) => {
   $("loading").classList.add("failed");
