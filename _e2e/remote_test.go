@@ -204,14 +204,18 @@ func TestRemoteViewer(t *testing.T) {
 	})()`, &armed)))
 	require.True(t, armed)
 	beforeAppend := state().State.Camera.Eye
-	output, err = upload("load", "--append", batch(1))
-	require.Error(t, err)
-	require.Contains(t, string(output), "webgl: error 0x9242 while drawing")
-	var live remoteState
-	require.NoError(t, chromedp.Run(owner, chromedp.Evaluate(
-		`({state: JSON.parse(decadViewer.remoteState())})`, &live)))
-	require.Equal(t, 1, live.State.BodyCount, "a rejected append must leave the live scene unchanged")
-	require.Equal(t, beforeAppend, live.State.Camera.Eye)
+	// WebGL reports CONTEXT_LOST_WEBGL only once. The second CLI call
+	// uses a fresh request ID against the same still-lost context.
+	for attempt, message := range []string{"webgl: error 0x9242 while drawing", "webgl: context lost"} {
+		output, err = upload("load", "--append", batch(1))
+		require.Error(t, err, "append attempt %d should fail", attempt+1)
+		require.Contains(t, string(output), message)
+		var live remoteState
+		require.NoError(t, chromedp.Run(owner, chromedp.Evaluate(
+			`({state: JSON.parse(decadViewer.remoteState())})`, &live)))
+		require.Equal(t, 1, live.State.BodyCount, "a rejected append must leave the live scene unchanged")
+		require.Equal(t, beforeAppend, live.State.Camera.Eye)
+	}
 
 	ctl("-id", key, "scene.clear")
 	require.Empty(t, state().State.Bodies)
