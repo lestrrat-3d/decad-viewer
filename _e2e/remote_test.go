@@ -59,10 +59,10 @@ func TestRemoteViewer(t *testing.T) {
 		require.NoError(t, err)
 		require.NotContains(t, string(output), "dummy-not-for-help")
 	}
-	start := func(addr string) (string, func()) {
+	start := func(addr, credential string) (string, func()) {
 		t.Helper()
 		ctx, cancel := context.WithCancel(t.Context())
-		server := exec.CommandContext(ctx, filepath.Join(dir, "decad-viewer-serve"+suffix), "-remote-token", token,
+		server := exec.CommandContext(ctx, filepath.Join(dir, "decad-viewer-serve"+suffix), "-remote-token", credential,
 			"-addr", addr, "-remote", "-samples", "")
 		server.Dir = root
 		server.Stderr = os.Stderr
@@ -77,7 +77,7 @@ func TestRemoteViewer(t *testing.T) {
 		require.True(t, ok, "unexpected server startup message %q", scan.Text())
 		return address, stop
 	}
-	address, stop := start("127.0.0.1:0")
+	address, stop := start("127.0.0.1:0", "")
 	owner := openURL(t, address, "globalThis.decadViewerStarted === true")
 	submit := func(value string) {
 		t.Helper()
@@ -86,11 +86,6 @@ func TestRemoteViewer(t *testing.T) {
 			chromedp.SendKeys("#remote-password", value),
 			chromedp.Click("#remote-form button[type=submit]", chromedp.ByQuery)))
 	}
-	submit("wrong-token")
-	require.NoError(t, chromedp.Run(owner, chromedp.WaitVisible("#remote-error")))
-	require.NoError(t, chromedp.Run(owner, chromedp.Poll(
-		`localStorage.getItem("decad-viewer.remote-token") === null && !document.querySelector("#remote-password").value`, nil)))
-	submit(token)
 	invoke := func(args ...string) ([]byte, error) {
 		command := exec.CommandContext(t.Context(), filepath.Join(dir, "decad-viewer-ctl"+suffix),
 			append([]string{"-url", address, "-token", token}, args...)...)
@@ -109,6 +104,40 @@ func TestRemoteViewer(t *testing.T) {
 		return state
 	}
 	require.Eventually(t, func() bool { return state().Online }, 5*time.Second, 100*time.Millisecond)
+	target, err := url.Parse(address)
+	require.NoError(t, err)
+	stop()
+	_, stop = start(target.Host, token)
+	require.NoError(t, chromedp.Run(owner,
+		chromedp.WaitVisible("#remote-password"),
+		chromedp.Click("#remote-close", chromedp.ByID),
+		chromedp.WaitNotVisible("#remote-dialog"),
+		chromedp.Evaluate(`document.querySelector("#remote-access").click()`, nil)))
+	submit("wrong-token")
+	require.NoError(t, chromedp.Run(owner, chromedp.Poll(
+		`localStorage.getItem("decad-viewer.remote-token") === null && !document.querySelector("#remote-password").value`, nil)))
+	// Hold the successful registration response after the server has granted
+	// the lease. The dialog must stay open until the browser saves the token.
+	require.NoError(t, chromedp.Run(owner, chromedp.Evaluate(`{
+		const fetchRemote = window.fetch;
+		window.fetch = async (path, options) => {
+			const response = await fetchRemote(path, options);
+			if (path === "api/v1/tab" && options?.method === "POST" && response.ok) {
+				await new Promise(resolve => { window.finishRegistration = resolve; });
+			}
+			return response;
+		};
+	}`, nil)))
+	submit(token)
+	require.NoError(t, chromedp.Run(owner, chromedp.Poll(`typeof window.finishRegistration === "function"`, nil)))
+	var waiting bool
+	require.NoError(t, chromedp.Run(owner, chromedp.Evaluate(
+		`document.querySelector("#remote-dialog").open && localStorage.getItem("decad-viewer.remote-token") === null`, &waiting)))
+	require.True(t, waiting, "the dialog should stay open until the token is saved")
+	require.NoError(t, chromedp.Run(owner,
+		chromedp.Evaluate(`window.finishRegistration()`, nil),
+		chromedp.Poll(fmt.Sprintf(`localStorage.getItem("decad-viewer.remote-token") === %q &&
+		  !document.querySelector("#remote-dialog").open`, token), nil)))
 	generation := state().Generation
 	require.NoError(t, chromedp.Run(owner, chromedp.Reload()))
 	require.Eventually(t, func() bool { s := state(); return s.Online && s.Generation != generation },
@@ -178,11 +207,9 @@ func TestRemoteViewer(t *testing.T) {
 	generation = state().Generation
 	key = fmt.Sprintf("%s.%012x%020x", generation, time.Now().UnixMilli(), 1)
 	ctl("-id", key, "scene.clear")
-	target, err := url.Parse(address)
-	require.NoError(t, err)
 	require.NoError(t, chromedp.Run(standby, chromedp.Evaluate(`globalThis.remoteRestartProbe = true`, nil)))
 	stop()
-	start(target.Host)
+	start(target.Host, token)
 	require.Eventually(t, func() bool { s := state(); return s.Online && s.Generation != generation },
 		10*time.Second, 200*time.Millisecond)
 	require.NoError(t, chromedp.Run(standby, chromedp.Poll(`globalThis.remoteRestartProbe === true`, nil)))

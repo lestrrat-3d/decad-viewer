@@ -2245,45 +2245,52 @@ async function initRemote() {
   if (!settings.ok) return;
   const config = await settings.json();
   if (!config.enabled) return;
-  let token = config.tokenRequired ? store.get(REMOTE_TOKEN) || "" : "";
-  const dialog = $("remote-dialog"), field = $("remote-password"), error = $("remote-error");
+  let tokenRequired = config.tokenRequired;
+  let token = tokenRequired ? store.get(REMOTE_TOKEN) || "" : "";
+  const dialog = $("remote-dialog"), field = $("remote-password"), status = $("remote-error");
   const forget = (rejected = false) => {
     stopRemote?.();
     if (!rejected || store.get(REMOTE_TOKEN) === token) store.remove(REMOTE_TOKEN);
     token = field.value = "";
-    error.hidden = true;
+    status.hidden = true;
   };
   const connect = (remember = false) => {
     stopRemote?.();
-    if (config.tokenRequired && !token) return;
-    void connectRemote(token, remember, () => {
+    if (tokenRequired && !token) return;
+    const accepted = remember ? () => {
+      store.set(REMOTE_TOKEN, token);
+      status.hidden = true;
+      if (dialog.open) dialog.close();
+    } : null;
+    void connectRemote(token, accepted, () => {
       forget(true);
-      error.textContent = "The server refused the token. Enter the current token.";
-      error.hidden = false;
+      tokenRequired = true;
+      $("remote-access").hidden = false;
+      status.textContent = "Enter the current viewer access token.";
+      status.hidden = false;
       if (!dialog.open) dialog.showModal();
     }).catch((e) => say("Remote control: " + e.message, true));
   };
-  if (config.tokenRequired) {
-    field.value = token;
-    $("remote-access").hidden = false;
-    $("remote-access").onclick = () => dialog.showModal();
-    $("remote-close").onclick = () => dialog.close();
-    $("remote-forget").onclick = () => forget();
-    $("remote-form").onsubmit = (event) => {
-      event.preventDefault();
-      token = field.value.trim();
-      if (!token) return;
-      error.hidden = true;
-      dialog.close();
-      connect(true);
-    };
-    if (!token) dialog.showModal();
-  }
+  field.value = token;
+  $("remote-access").hidden = !tokenRequired;
+  $("remote-access").onclick = () => dialog.showModal();
+  $("remote-close").onclick = () => dialog.close();
+  $("remote-forget").onclick = () => forget();
+  $("remote-form").onsubmit = (event) => {
+    event.preventDefault();
+    const entered = field.value.trim();
+    if (!entered) return;
+    token = entered;
+    status.textContent = "Connecting…";
+    status.hidden = false;
+    connect(true);
+  };
+  if (tokenRequired && !token) dialog.showModal();
   window.addEventListener("pageshow", (e) => { if (e.persisted) connect(); });
   connect();
 }
 
-async function connectRemote(token, remember, refused) {
+async function connectRemote(token, accepted, refused) {
   let lease, posting, busy, timer, stopped, last;
   const request = async (path, options = {}) => {
     const headers = new Headers(options.headers);
@@ -2321,10 +2328,8 @@ async function connectRemote(token, remember, refused) {
       last = api().remoteState();
       lease = (await (await request("", { method: "POST", body: last })).json()).lease;
       if (stopped) { release(); return; }
-      if (remember) {
-        store.set(REMOTE_TOKEN, token);
-        remember = false;
-      }
+      accepted?.();
+      accepted = null;
       while (!stopped) {
         const incoming = await request("/next");
         if (stopped) break;
