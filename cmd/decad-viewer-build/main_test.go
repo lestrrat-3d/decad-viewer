@@ -18,3 +18,21 @@ func TestMakePageChecksMarkers(t *testing.T) {
 	_, err = makePage(string(web.Index), "</script>", "wasm")
 	require.ErrorContains(t, err, "closing script tag")
 }
+
+func TestMakePageRemovesSampleHelp(t *testing.T) {
+	const help = " With nothing open, Load sample opens a sample scene."
+	served := string(web.Index)
+	require.Contains(t, served, help)
+	page, err := makePage(served, "runtime", "wasm")
+	require.NoError(t, err)
+	require.NotContains(t, page, help)
+	require.Contains(t, page, "Dropping files works too; Shift adds.")
+
+	for _, input := range []string{
+		strings.Replace(served, help, "", 1),
+		served + help,
+	} {
+		_, err := makePage(input, "runtime", "wasm")
+		require.ErrorContains(t, err, "must occur exactly once")
+	}
+}
