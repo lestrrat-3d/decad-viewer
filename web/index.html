@@ -2269,9 +2269,13 @@ function report(event, detail = "") {
 function flushReports() {
   if (diag.token === null) return;
   while (diag.queue.length) {
+    const item = diag.queue.shift();
     const headers = { "Content-Type": "application/json" };
-    if (diag.token) headers.Authorization = "Bearer " + diag.token;
-    void fetch("api/v1/tab/log", { method: "POST", headers, body: JSON.stringify(diag.queue.shift()),
+    if (diag.token) {
+      headers.Authorization = "Bearer " + diag.token;
+      item.detail = item.detail.split(diag.token).join("[redacted]");
+    }
+    void fetch("api/v1/tab/log", { method: "POST", headers, body: JSON.stringify(item),
       keepalive: true, mode: "same-origin", redirect: "error" }).catch(() => {});
   }
 }
@@ -2310,6 +2314,7 @@ async function initRemote() {
     stopRemote?.();
     if (!rejected || store.get(REMOTE_TOKEN) === token) store.remove(REMOTE_TOKEN);
     token = field.value = "";
+    diag.token = null;
     status.hidden = true;
   };
   const connect = (remember = false) => {

@@ -97,6 +97,9 @@ func Handler(ctx context.Context, token string, loopback bool, log *slog.Logger)
 			problem(w, http.StatusForbidden, "invalid viewer host or origin")
 			return
 		}
+		// Without a token every route, tab/log included, is open. The server runs that way only on
+		// a loopback address or with the explicit -remote-no-token flag, which already gives anyone
+		// who reaches it full control, so unauthenticated report logging opens nothing more.
 		if token != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			problem(w, http.StatusUnauthorized, "viewer token required")
@@ -367,7 +370,7 @@ func (b *broker) setState(w http.ResponseWriter, r *http.Request) {
 	clear(b.receipts)
 	b.state = &state
 	b.publish()
-	b.log.Info("renderer connected", "generation", short(b.generation), "userAgent", clip(r.UserAgent(), 160))
+	b.log.Info("renderer connected", "generation", short(b.generation), "userAgent", b.clean(r.UserAgent(), 160))
 	jsonReply(http.StatusOK, map[string]string{"lease": b.lease}).write(w)
 }
 

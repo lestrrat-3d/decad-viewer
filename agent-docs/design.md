@@ -484,17 +484,19 @@ All controller routes use `/api/v1/`. If configured, send `Authorization: Bearer
   rest with HTTP 429.
 
 The broker logs to the logger `serve.WithLog` gives it; `decad-viewer-serve` writes text lines to
-stderr. It logs renderer connections with the user agent, disconnections with their reason (lease
-released or expired) and the command they cut short, and each command when it is admitted,
-delivered and finished, with its op, size, status and duration. It logs each page report with the
-detail cut to 4 KiB and the token replaced. No line carries the token or the lease.
+stderr. It logs renderer connections with the user agent (token replaced), disconnections with their
+reason (lease released or expired) and the command they cut short, and each command when it is
+admitted, delivered and finished, with its op, size, status and duration. It logs each page report
+with the detail cut to 4 KiB and the token replaced. No line carries the token or the lease.
 
 With remote control on, the page reports its start (user agent, viewport, GPU), window errors and
 unhandled rejections, WebGL context loss and restore, visibility, freeze, resume and pagehide, each
 remote command's receipt and end with its duration, a failure of the renderer loop, and the Go
 program's exit with the last 40 lines of its output. Each report carries the wasm memory size, the
-JS heap size and the visibility. Reports queue until the page knows the token. When the program
-exits, the status line asks for a reload and the renderer loop stops.
+JS heap size and the visibility. Reports queue until the page knows the token, and the page replaces
+the token in a report's text before it sends it. Forgetting or refusing the token stops reports until
+the next connection. When the program exits, the status line asks for a reload and the renderer loop
+stops.
 
 | Command | Arguments |
 |---|---|

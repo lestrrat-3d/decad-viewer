@@ -56,7 +56,7 @@ func line(lines []string, parts ...string) string {
 func TestRemoteLogsRendererAndCommands(t *testing.T) {
 	var sink syncBuffer
 	handler := remote.Handler(t.Context(), token, true, slog.New(slog.NewTextHandler(&sink, nil)))
-	auth := map[string]string{authHeader: "Bearer " + token, "User-Agent": "test-phone/1"}
+	auth := map[string]string{authHeader: "Bearer " + token, "User-Agent": "test-phone/1 " + token}
 	claim := request(t, handler, "POST", "tab", strings.NewReader(tabState), auth)
 	require.Equal(t, http.StatusOK, claim.Code)
 	var owner struct {
@@ -79,7 +79,7 @@ func TestRemoteLogsRendererAndCommands(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, request(t, handler, "DELETE", "tab", nil, tab).Code)
 
 	lines := sink.lines()
-	require.NotEmpty(t, line(lines, `msg="renderer connected"`, `userAgent=test-phone/1`), "%d log lines", len(lines))
+	require.NotEmpty(t, line(lines, `msg="renderer connected"`, `userAgent="test-phone/1 [redacted]"`), "%d log lines", len(lines))
 	require.NotEmpty(t, line(lines, `msg="command admitted"`, "op=body.load", "bytes=5"))
 	require.NotEmpty(t, line(lines, `msg="command delivered"`, "op=body.load", "bytes=5"))
 	require.NotEmpty(t, line(lines, `msg="command finished"`, "op=body.load", "bytes=5", "status=422"))
