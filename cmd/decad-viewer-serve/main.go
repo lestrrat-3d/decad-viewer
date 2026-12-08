@@ -18,6 +18,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -80,6 +81,7 @@ func run() error {
 		return err
 	}
 
+	opts = append(opts, serve.WithLog(slog.New(slog.NewTextHandler(os.Stderr, nil))))
 	srv, err := serve.New(*addr, os.DirFS(dir), bodies, samples, opts...)
 	if err != nil {
 		return err

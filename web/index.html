@@ -2240,6 +2240,67 @@ function wire() {
   new ResizeObserver(() => window.dispatchEvent(new Event("resize"))).observe($("viewbox"));
 }
 
+// ---- Diagnostics ---------------------------------------------------------
+// With remote control on, the page sends its errors, WebGL context loss, the
+// Go program's exit, lifecycle changes and remote command stages to the server
+// log (POST api/v1/tab/log), so a failing phone explains itself. Reports wait
+// in a short queue until remote control knows the token. They never carry it.
+const diag = { tab: Math.random().toString(16).slice(2, 10), queue: [], token: null, lines: [], mem: null };
+
+// The Go runtime writes its output, a fatal error's stack included, through
+// console.log; keep the last lines for the exit report.
+for (const level of ["log", "error"]) {
+  const write = console[level].bind(console);
+  console[level] = (...args) => {
+    diag.lines.push(args.map(String).join(" ").slice(0, 300));
+    if (diag.lines.length > 40) diag.lines.shift();
+    write(...args);
+  };
+}
+
+function report(event, detail = "") {
+  const wasm = diag.mem ? Math.round(diag.mem.buffer.byteLength / 1048576) + " MB wasm, " : "";
+  const heap = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) + " MB js, " : "";
+  diag.queue.push({ tab: diag.tab, event, detail: String(detail).slice(0, 3800) + " [" + wasm + heap + document.visibilityState + "]" });
+  if (diag.queue.length > 30) diag.queue.shift();
+  flushReports();
+}
+
+function flushReports() {
+  if (diag.token === null) return;
+  while (diag.queue.length) {
+    const item = diag.queue.shift();
+    const headers = { "Content-Type": "application/json" };
+    if (diag.token) {
+      headers.Authorization = "Bearer " + diag.token;
+      // A last guard only: page code never puts the token in report text, and reports go only to
+      // the server that issued it, so a token cut by the length limit or replaced while queued
+      // needs no further handling.
+      item.detail = item.detail.split(diag.token).join("[redacted]");
+    }
+    void fetch("api/v1/tab/log", { method: "POST", headers, body: JSON.stringify(item),
+      keepalive: true, mode: "same-origin", redirect: "error" }).catch(() => {});
+  }
+}
+
+window.addEventListener("error", (e) => report("error", e.message + " at " + e.filename + ":" + e.lineno + ":" + e.colno));
+window.addEventListener("unhandledrejection", (e) => report("rejection", e.reason && e.reason.stack || String(e.reason)));
+$("view").addEventListener("webglcontextlost", (e) => report("webgl-context-lost", e.statusMessage || ""));
+$("view").addEventListener("webglcontextrestored", () => report("webgl-context-restored"));
+document.addEventListener("visibilitychange", () => report("visibility", document.visibilityState));
+document.addEventListener("freeze", () => report("freeze"));
+document.addEventListener("resume", () => report("resume"));
+window.addEventListener("pagehide", (e) => report("pagehide", e.persisted ? "kept in the page cache" : "unloading"));
+
+// gpuName returns the WebGL renderer string of the program's own context.
+function gpuName() {
+  try {
+    const gl = $("view").getContext("webgl2");
+    const info = gl && gl.getExtension("WEBGL_debug_renderer_info");
+    return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl ? gl.getParameter(gl.RENDERER) : "no webgl2";
+  } catch (e) { return String(e); }
+}
+
 // ---- Startup -------------------------------------------------------------
 const REMOTE_TOKEN = "decad-viewer.remote-token";
 let stopRemote;
@@ -2256,6 +2317,7 @@ async function initRemote() {
     stopRemote?.();
     if (!rejected || store.get(REMOTE_TOKEN) === token) store.remove(REMOTE_TOKEN);
     token = field.value = "";
+    diag.token = null;
     status.hidden = true;
   };
   const connect = (remember = false) => {
@@ -2316,6 +2378,8 @@ async function connectRemote(token, accepted, refused) {
   };
   stopRemote = stop;
   window.addEventListener("pagehide", stop, { once: true });
+  diag.token = token;
+  flushReports();
   postRemoteState = () => {
     if (busy || posting || timer || !lease) return;
     timer = setTimeout(() => {
@@ -2343,10 +2407,13 @@ async function connectRemote(token, accepted, refused) {
         await posting;
         const cmd = JSON.parse(decodeURIComponent(incoming.headers.get("X-Viewer-Command").replace(/\+/g, " ")));
         const headers = { "Idempotency-Key": incoming.headers.get("Idempotency-Key") };
+        const began = performance.now();
         let png, error;
         try {
           if (cmd.op === "body.load") {
-            await api().remoteLoad(new Uint8Array(await incoming.arrayBuffer()), cmd.args.name, cmd.args.append);
+            const bytes = new Uint8Array(await incoming.arrayBuffer());
+            report("command", "body.load received, " + bytes.length + " bytes, append " + Boolean(cmd.args.append));
+            await api().remoteLoad(bytes, cmd.args.name, cmd.args.append);
             noteFramed();
           } else if (cmd.op === "screenshot.capture") {
             const shot = api().remoteScreenshot();
@@ -2358,6 +2425,7 @@ async function connectRemote(token, accepted, refused) {
             if (cmd.op === "camera.fit" || cmd.op === "camera.preset") noteFramed();
           }
         } catch (e) { error = String(e).slice(0, 1024); }
+        report("command", cmd.op + " done in " + Math.round(performance.now() - began) + " ms" + (error ? ", error: " + error : ""));
         if (png) headers["Content-Type"] = "image/png";
         const state = api().remoteState();
         await request("/result", { method: "PUT", headers, body: png ?? JSON.stringify({ state: JSON.parse(state), error }) });
@@ -2366,8 +2434,10 @@ async function connectRemote(token, accepted, refused) {
         postRemoteState();
       }
     } catch (e) {
+      report("remote-loop", "the renderer loop failed and releases its lease: " + (e && e.stack || e));
       release();
       if (!stopped && e.cause === 401) { refused(); return; }
+      if (globalThis.decadViewerExited) { stop(); return; }
       await posting;
       busy = false;
       if (!stopped) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -2465,7 +2535,13 @@ async function start() {
   wire();
   const go = new Go();
   const result = await instantiate(go);
-  go.run(result.instance);
+  diag.mem = result.instance.exports.mem;
+  void go.run(result.instance).then(() => {
+    globalThis.decadViewerExited = true;
+    report("go-exit", "the viewer program exited with code " + go.exitCode + "; its last output:\n" + diag.lines.join("\n"));
+    say("The viewer program stopped. Reload the page.", true);
+  });
+  report("page-start", navigator.userAgent + "; " + innerWidth + "x" + innerHeight + " css px at " + devicePixelRatio + "; " + gpuName());
   api().onchange = refresh;
   restoreDensity();
   initHover();
