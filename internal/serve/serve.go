@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"slices"
@@ -49,6 +50,7 @@ type Server struct {
 	bodies      []Body
 	samples     []Sample
 	remoteToken *string
+	log         *slog.Logger
 }
 
 // bodyEntry is one item of /bodies.json and of a sample's bodies.
@@ -77,7 +79,7 @@ func New(addr string, site fs.FS, bodies []Body, samples []Sample, opts ...func(
 	for i, sm := range samples {
 		own[i] = Sample{Title: sm.Title, Bodies: slices.Clone(sm.Bodies)}
 	}
-	s := &Server{addr: addr, site: site, bodies: slices.Clone(bodies), samples: own, remoteToken: nil}
+	s := &Server{addr: addr, site: site, bodies: slices.Clone(bodies), samples: own, remoteToken: nil, log: slog.New(slog.DiscardHandler)}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -87,6 +89,12 @@ func New(addr string, site fs.FS, bodies []Body, samples []Sample, opts ...func(
 // WithRemote enables the control API.
 func WithRemote(token string) func(*Server) {
 	return func(s *Server) { s.remoteToken = &token }
+}
+
+// WithLog sends the control API's log lines to log. Without it they are
+// discarded. log must not be nil.
+func WithLog(log *slog.Logger) func(*Server) {
+	return func(s *Server) { s.log = log }
 }
 
 // serveBody serves one body file at path.
@@ -158,7 +166,7 @@ func (s *Server) Run(ctx context.Context) (*Controller, error) {
 	}
 	if s.remoteToken != nil {
 		token = *s.remoteToken
-		mux.Handle(remote.Prefix, remote.Handler(ctx, token, loopback))
+		mux.Handle(remote.Prefix, remote.Handler(ctx, token, loopback, s.log))
 	}
 	list := make([]bodyEntry, len(s.bodies))
 	for i, b := range s.bodies {

@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,7 +18,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const token = "test-token"
+const (
+	token      = "test-token"
+	authHeader = "Authorization"
+)
 
 func TestTokenFlagPrecedence(t *testing.T) {
 	t.Setenv("DECAD_VIEWER_TOKEN", token)
@@ -88,8 +92,8 @@ func TestRemoteAuthAndLimits(t *testing.T) {
 		{"network path", "POST", "command?name=%2Fmodel.step", "Bearer " + token, "", strings.NewReader("data"), http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			handler := remote.Handler(t.Context(), token, true)
-			headers := map[string]string{"Authorization": tc.auth, "Origin": tc.origin}
+			handler := remote.Handler(t.Context(), token, true, slog.New(slog.DiscardHandler))
+			headers := map[string]string{authHeader: tc.auth, "Origin": tc.origin}
 			if tc.method == http.MethodPost {
 				request(t, handler, "POST", "tab", strings.NewReader(tabState), headers)
 				headers[remote.KeyHeader] = commandKey(t, handler, headers)
@@ -140,7 +144,7 @@ func (r trackedReader) Read(p []byte) (int, error) {
 }
 
 func TestRemoteCommandResultAndDeduplication(t *testing.T) {
-	handler := remote.Handler(t.Context(), "", true)
+	handler := remote.Handler(t.Context(), "", true, slog.New(slog.DiscardHandler))
 	claim := request(t, handler, "POST", "tab", strings.NewReader(tabState), nil)
 	require.Equal(t, http.StatusOK, claim.Code)
 	var owner struct {
@@ -195,7 +199,7 @@ func TestRemoteCommandResultAndDeduplication(t *testing.T) {
 }
 
 func TestReceiptExpiresWhileRepeatBodyIsRead(t *testing.T) {
-	handler := remote.Handler(t.Context(), "", true)
+	handler := remote.Handler(t.Context(), "", true, slog.New(slog.DiscardHandler))
 	claim := request(t, handler, "POST", "tab", strings.NewReader(tabState), nil)
 	var owner struct {
 		Lease string `json:"lease"`

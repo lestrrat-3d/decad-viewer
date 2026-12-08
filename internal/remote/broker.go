@@ -9,17 +9,25 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
 	leaseTime   = 2 * time.Minute
 	maxReceipts = 2048
+	// reportWindow and maxReports bound how many page reports reach the log.
+	reportWindow = time.Minute
+	maxReports   = 60
+	// maxReportBytes bounds one page report's request body.
+	maxReportBytes = 8 << 10
 )
 
 type reply struct {
@@ -32,8 +40,10 @@ type call struct {
 	id         string
 	op, header string
 	body       []byte
+	size       int
 	hash       [32]byte
 	sent       bool
+	admitted   time.Time
 	done       chan struct{}
 	reply      reply
 }
@@ -47,6 +57,7 @@ type broker struct {
 	mu, reading, resultReading sync.Mutex
 	lease                      string
 	generation                 string
+	connected                  time.Time
 	until                      time.Time
 	nextHeavy                  time.Time
 	state                      *State
@@ -54,13 +65,21 @@ type broker struct {
 	receipts                   map[string]receipt
 	wake                       chan struct{}
 	streams                    int
+	log                        *slog.Logger
+	token                      string
+	reportsFrom                time.Time
+	reports, dropped           int
 }
 
-// Handler creates one broker for the lifetime of a server run.
-func Handler(ctx context.Context, token string, loopback bool) http.Handler {
+// Handler creates one broker for the lifetime of a server run. It logs renderer
+// connections and disconnections with their reason, each command's size,
+// status and duration, and the reports the page sends to POST tab/log. Log
+// lines never carry the token or the renderer lease. log must not be nil.
+func Handler(ctx context.Context, token string, loopback bool, log *slog.Logger) http.Handler {
 	b := new(broker)
 	b.wake = make(chan struct{})
 	b.receipts = make(map[string]receipt)
+	b.log, b.token = log, token
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+Prefix+"command", func(w http.ResponseWriter, r *http.Request) { b.command(ctx, w, r) })
 	mux.HandleFunc("GET "+Prefix+"state", b.snapshot)
@@ -70,6 +89,7 @@ func Handler(ctx context.Context, token string, loopback bool) http.Handler {
 	mux.HandleFunc("DELETE "+Prefix+"tab", b.release)
 	mux.HandleFunc("GET "+Prefix+"tab/next", func(w http.ResponseWriter, r *http.Request) { b.next(ctx, w, r) })
 	mux.HandleFunc("PUT "+Prefix+"tab/result", b.complete)
+	mux.HandleFunc("POST "+Prefix+"tab/log", b.report)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -158,11 +178,23 @@ func (b *broker) command(ctx context.Context, w http.ResponseWriter, r *http.Req
 	case <-c.done:
 		c.reply.write(w)
 	case <-r.Context().Done():
+		b.log.Warn("controller went away before the command finished", "op", c.op, "after", since(c.admitted))
 	case <-ctx.Done():
 	case <-timer.C:
+		b.log.Warn("command timed out", "op", c.op, "after", since(c.admitted), "delivered", b.delivered(c))
 		problem(w, http.StatusGatewayTimeout, "renderer did not reply; command outcome unknown")
 	}
 }
+
+// delivered reports whether the renderer has taken c.
+func (b *broker) delivered(c *call) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return c.sent
+}
+
+// since rounds the time since t to milliseconds for the log.
+func since(t time.Time) time.Duration { return time.Since(t).Round(time.Millisecond) }
 
 func (b *broker) admit(w http.ResponseWriter, r *http.Request) (*call, *reply) {
 	id := r.Header.Get(KeyHeader)
@@ -257,15 +289,17 @@ func (b *broker) admit(w http.ResponseWriter, r *http.Request) (*call, *reply) {
 	if c.op == "screenshot.capture" {
 		b.nextHeavy = now.Add(time.Second)
 	}
+	c.size, c.admitted = len(c.body), now
 	b.pending = c
 	b.publish()
 	b.mu.Unlock()
+	b.log.Info("command admitted", "op", c.op, "bytes", c.size)
 	return c, nil
 }
 
 func (b *broker) expire(now time.Time) {
 	if b.lease != "" && now.After(b.until) {
-		b.disconnect()
+		b.disconnect("lease expired: the renderer did not poll for " + leaseTime.String())
 	}
 	for id := range b.receipts {
 		_, stamp, _ := strings.Cut(id, ".")
@@ -275,7 +309,12 @@ func (b *broker) expire(now time.Time) {
 	}
 }
 
-func (b *broker) disconnect() {
+func (b *broker) disconnect(reason string) {
+	attrs := []any{"reason", reason, "generation", short(b.generation), "connectedFor", since(b.connected)}
+	if b.pending != nil {
+		attrs = append(attrs, "pendingOp", b.pending.op, "pendingDelivered", b.pending.sent)
+	}
+	b.log.Warn("renderer disconnected", attrs...)
 	b.lease = ""
 	if b.pending != nil {
 		b.finish(trouble(http.StatusConflict, "renderer disconnected; command outcome unknown"))
@@ -286,6 +325,7 @@ func (b *broker) disconnect() {
 func (b *broker) finish(answer reply) {
 	c := b.pending
 	b.pending = nil
+	b.log.Info("command finished", "op", c.op, "bytes", c.size, "status", answer.code, "took", since(c.admitted))
 	c.reply = answer
 	if answer.png {
 		answer = trouble(http.StatusConflict, "screenshot already captured; use a new request ID")
@@ -323,10 +363,11 @@ func (b *broker) setState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.lease, b.until = rand.Text(), time.Now().Add(leaseTime)
-	b.generation = rand.Text()
+	b.generation, b.connected = rand.Text(), time.Now()
 	clear(b.receipts)
 	b.state = &state
 	b.publish()
+	b.log.Info("renderer connected", "generation", short(b.generation), "userAgent", clip(r.UserAgent(), 160))
 	jsonReply(http.StatusOK, map[string]string{"lease": b.lease}).write(w)
 }
 
@@ -334,7 +375,7 @@ func (b *broker) release(w http.ResponseWriter, r *http.Request) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.tab(r) {
-		b.disconnect()
+		b.disconnect("the tab released the lease")
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -355,6 +396,7 @@ func (b *broker) next(ctx context.Context, w http.ResponseWriter, r *http.Reques
 			payload := c.body
 			c.body = nil
 			b.mu.Unlock()
+			b.log.Info("command delivered", "op", c.op, "bytes", c.size, "waited", since(c.admitted))
 			w.Header().Set("X-Viewer-Command", c.header)
 			w.Header().Set(KeyHeader, c.id)
 			w.Header().Set("Content-Type", "application/octet-stream")
@@ -484,3 +526,78 @@ func (b *broker) events(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 	}
 }
+
+// pageReport is one line the page sends to POST tab/log.
+type pageReport struct {
+	Tab    string `json:"tab"`
+	Event  string `json:"event"`
+	Detail string `json:"detail"`
+}
+
+// report logs one page report: the page's errors, WebGL context loss, the Go
+// program's exit and load stages. It needs no lease, so a page whose program
+// has stopped can still explain itself. At most maxReports reach the log per
+// reportWindow; the rest are counted and the count is logged with the next
+// accepted report.
+func (b *broker) report(w http.ResponseWriter, r *http.Request) {
+	var rep pageReport
+	if readError(w, Decode(http.MaxBytesReader(w, r.Body, maxReportBytes), &rep)) {
+		return
+	}
+	b.mu.Lock()
+	now := time.Now()
+	if now.Sub(b.reportsFrom) > reportWindow {
+		b.reportsFrom, b.reports = now, 0
+	}
+	accept := b.reports < maxReports
+	dropped := 0
+	if accept {
+		b.reports++
+		dropped, b.dropped = b.dropped, 0
+	} else {
+		b.dropped++
+	}
+	b.mu.Unlock()
+	if !accept {
+		problem(w, http.StatusTooManyRequests, "too many page reports")
+		return
+	}
+	attrs := []any{"tab", b.clean(rep.Tab, 16), "event", b.clean(rep.Event, 48), "detail", b.clean(rep.Detail, 4096)}
+	if dropped != 0 {
+		attrs = append(attrs, "droppedBefore", dropped)
+	}
+	b.log.Info("page report", attrs...)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// clean bounds page text for the log and removes the token, in case a page
+// echoes it.
+func (b *broker) clean(s string, limit int) string {
+	if b.token != "" {
+		s = strings.ReplaceAll(s, b.token, "[redacted]")
+	}
+	return clip(s, limit)
+}
+
+// clip cuts s to at most limit bytes on a rune boundary and replaces control
+// characters other than newline and tab, so one report cannot forge log lines.
+func clip(s string, limit int) string {
+	s = strings.ToValidUTF8(s, "?")
+	if len(s) > limit {
+		cut := limit
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut] + "…"
+	}
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, s)
+}
+
+// short is the first six characters of a generation, enough to tell
+// renderer connections apart in the log.
+func short(generation string) string { return generation[:min(6, len(generation))] }
