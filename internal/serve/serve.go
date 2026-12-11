@@ -81,7 +81,7 @@ func New(addr string, site fs.FS, bodies []Body, samples []Sample, opts ...func(
 	for i, sm := range samples {
 		own[i] = Sample{Title: sm.Title, Bodies: slices.Clone(sm.Bodies)}
 	}
-	s := &Server{addr: addr, site: site, bodies: slices.Clone(bodies), samples: own, remoteToken: nil, log: slog.New(slog.DiscardHandler)}
+	s := &Server{addr: addr, site: site, bodies: slices.Clone(bodies), samples: own, remoteToken: nil, tailscale: remote.Tailscale{Users: nil, Hosts: nil}, log: slog.New(slog.DiscardHandler)}
 	for _, opt := range opts {
 		opt(s)
 	}

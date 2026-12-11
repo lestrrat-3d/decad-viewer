@@ -14,15 +14,15 @@ import (
 var corpusDir = filepath.Join("..", "..", defaultSampleDir)
 
 func TestNonLoopbackRemoteOptions(t *testing.T) {
-	_, err := remoteOptions("0.0.0.0:8080", false, "", false, remote.Tailscale{})
+	_, err := remoteOptions("0.0.0.0:8080", false, "", false, remote.Tailscale{Users: nil, Hosts: nil})
 	require.Error(t, err)
-	opts, err := remoteOptions("0.0.0.0:8080", false, "private-token", false, remote.Tailscale{})
+	opts, err := remoteOptions("0.0.0.0:8080", false, "private-token", false, remote.Tailscale{Users: nil, Hosts: nil})
 	require.NoError(t, err)
 	require.Len(t, opts, 1)
-	opts, err = remoteOptions("0.0.0.0:8080", false, "", true, remote.Tailscale{})
+	opts, err = remoteOptions("0.0.0.0:8080", false, "", true, remote.Tailscale{Users: nil, Hosts: nil})
 	require.NoError(t, err)
 	require.Len(t, opts, 1)
-	opts, err = remoteOptions("127.0.0.1:8080", false, "", false, remote.Tailscale{})
+	opts, err = remoteOptions("127.0.0.1:8080", false, "", false, remote.Tailscale{Users: nil, Hosts: nil})
 	require.NoError(t, err)
 	require.Empty(t, opts)
 }
@@ -41,8 +41,8 @@ func TestTailscaleOptions(t *testing.T) {
 		ts     remote.Tailscale
 	}{
 		"network address": {"0.0.0.0:8080", true, both},
-		"no host":         {"127.0.0.1:8080", true, remote.Tailscale{Users: both.Users}},
-		"no login":        {"127.0.0.1:8080", true, remote.Tailscale{Hosts: both.Hosts}},
+		"no host":         {"127.0.0.1:8080", true, remote.Tailscale{Users: both.Users, Hosts: nil}},
+		"no login":        {"127.0.0.1:8080", true, remote.Tailscale{Users: nil, Hosts: both.Hosts}},
 		"empty login":     {"127.0.0.1:8080", true, remote.Tailscale{Users: []string{""}, Hosts: both.Hosts}},
 		"no remote":       {"127.0.0.1:8080", false, both},
 	} {

@@ -92,7 +92,7 @@ func TestRemoteAuthAndLimits(t *testing.T) {
 		{"network path", "POST", "command?name=%2Fmodel.step", "Bearer " + token, "", strings.NewReader("data"), http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			handler := remote.Handler(t.Context(), token, true, remote.Tailscale{}, slog.New(slog.DiscardHandler))
+			handler := remote.Handler(t.Context(), token, true, remote.Tailscale{Users: nil, Hosts: nil}, slog.New(slog.DiscardHandler))
 			headers := map[string]string{authHeader: tc.auth, "Origin": tc.origin}
 			if tc.method == http.MethodPost {
 				request(t, handler, "POST", "tab", strings.NewReader(tabState), headers)
@@ -144,7 +144,7 @@ func (r trackedReader) Read(p []byte) (int, error) {
 }
 
 func TestRemoteCommandResultAndDeduplication(t *testing.T) {
-	handler := remote.Handler(t.Context(), "", true, remote.Tailscale{}, slog.New(slog.DiscardHandler))
+	handler := remote.Handler(t.Context(), "", true, remote.Tailscale{Users: nil, Hosts: nil}, slog.New(slog.DiscardHandler))
 	claim := request(t, handler, "POST", "tab", strings.NewReader(tabState), nil)
 	require.Equal(t, http.StatusOK, claim.Code)
 	var owner struct {
@@ -199,7 +199,7 @@ func TestRemoteCommandResultAndDeduplication(t *testing.T) {
 }
 
 func TestReceiptExpiresWhileRepeatBodyIsRead(t *testing.T) {
-	handler := remote.Handler(t.Context(), "", true, remote.Tailscale{}, slog.New(slog.DiscardHandler))
+	handler := remote.Handler(t.Context(), "", true, remote.Tailscale{Users: nil, Hosts: nil}, slog.New(slog.DiscardHandler))
 	claim := request(t, handler, "POST", "tab", strings.NewReader(tabState), nil)
 	var owner struct {
 		Lease string `json:"lease"`
