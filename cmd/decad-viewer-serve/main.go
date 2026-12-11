@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lestrrat-3d/decad-viewer/internal/remote"
@@ -43,6 +44,11 @@ func run() error {
 	online := flag.Bool("remote", false, "enable the remote control API")
 	flag.String("remote-token", "", "remote control bearer token")
 	noToken := flag.Bool("remote-no-token", false, "allow remote control without a token")
+	var ts remote.Tailscale
+	flag.Func("tailscale-user", "a Tailscale `login` that tailscale serve signs in without the token; may be repeated",
+		func(v string) error { ts.Users = append(ts.Users, v); return nil })
+	flag.Func("tailscale-host", "the `name` tailscale serve proxies from, such as box.example.ts.net; may be repeated",
+		func(v string) error { ts.Hosts = append(ts.Hosts, v); return nil })
 	var paths []string
 	flag.Func("body", "a .dcs or .step file the page opens at start; may be repeated", func(v string) error {
 		paths = append(paths, v)
@@ -50,7 +56,7 @@ func run() error {
 	})
 	sampleDir := flag.String("samples", defaultSampleDir, "directory of the corpus files the sample scenes use; empty for none")
 	flag.Parse()
-	opts, err := remoteOptions(*addr, *online, remote.Token(flag.CommandLine, "remote-token"), *noToken)
+	opts, err := remoteOptions(*addr, *online, remote.Token(flag.CommandLine, "remote-token"), *noToken, ts)
 	if err != nil {
 		return err
 	}
@@ -97,12 +103,20 @@ func run() error {
 	return nil
 }
 
-func remoteOptions(addr string, enabled bool, token string, noToken bool) ([]func(*serve.Server), error) {
+func remoteOptions(addr string, enabled bool, token string, noToken bool, ts remote.Tailscale) ([]func(*serve.Server), error) {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
 	}
 	loopback := strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
+	if len(ts.Users) != 0 || len(ts.Hosts) != 0 {
+		if !loopback || len(ts.Users) == 0 || len(ts.Hosts) == 0 || slices.Contains(ts.Users, "") || slices.Contains(ts.Hosts, "") {
+			return nil, errors.New("-tailscale-user needs a loopback listen address and -tailscale-host, and each needs the other")
+		}
+		if !enabled && token == "" && !noToken {
+			return nil, errors.New("-tailscale-user needs -remote")
+		}
+	}
 	if token != "" && !noToken && strings.ContainsAny(token, " \t\r\n") {
 		return nil, errors.New("the viewer bearer token cannot contain whitespace")
 	}
@@ -113,10 +127,14 @@ func remoteOptions(addr string, enabled bool, token string, noToken bool) ([]fun
 		fmt.Fprintln(os.Stderr, "WARNING: viewer remote control is open to anyone who can reach the server")
 		token = ""
 	}
-	if enabled || token != "" || noToken {
-		return []func(*serve.Server){serve.WithRemote(token)}, nil
+	if !enabled && token == "" && !noToken {
+		return nil, nil
 	}
-	return nil, nil
+	opts := []func(*serve.Server){serve.WithRemote(token)}
+	if len(ts.Users) != 0 {
+		opts = append(opts, serve.WithTailscale(ts))
+	}
+	return opts, nil
 }
 
 // buildSite compiles the wasm program into dir and writes the page and

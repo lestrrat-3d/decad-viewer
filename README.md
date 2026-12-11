@@ -67,6 +67,21 @@ server's private Tailscale address. An explicit `-remote-no-token` prints a warn
 and lets anyone who can reach the server use its control API. Startup and sample files are loopback-only.
 The local file routes are `/bodies.json`, `/bodies/*`, `/samples.json` and `/samples/*`. Keep them private.
 
+Behind `tailscale serve`, the page signs in by Tailscale login instead of a token. Listen on loopback and name
+each login allowed in and the serve host:
+
+```sh
+go run ./cmd/decad-viewer-serve -remote -tailscale-user alice@example.com -tailscale-host box.example.ts.net
+tailscale serve --bg 8080
+```
+
+Serve proxies `https://box.example.ts.net/` to port 8080 and adds the `Tailscale-User-Login` header after removing
+any the browser sent. The viewer trusts that header only on a request from loopback, where serve connects from, to a
+loopback listener, sent to a `-tailscale-host` name, for a `-tailscale-user` login. Such a request needs no token, and
+the page does not ask for one. Other requests still need the token when one is set; a request to the serve host
+without a listed login is refused. Any program on this machine can send the header too, so use it only on a machine
+whose local users you trust. Both flags may be repeated. Each needs the other and remote control on (`-remote` or a token).
+
 Remote loads allow 32 MiB of input and 128 MiB of decoded data per upload. The resulting scene
 may have up to 128 bodies and 2,000,000 triangles. Each body may have up to 200,000 triangles.
 Use the browser's Open and Add actions for larger local files.

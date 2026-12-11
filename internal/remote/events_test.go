@@ -17,7 +17,7 @@ import (
 )
 
 func TestRemoteEventsStartWithStateAndPublishRendererChange(t *testing.T) {
-	handler := remote.Handler(t.Context(), "", true, slog.New(slog.DiscardHandler))
+	handler := remote.Handler(t.Context(), "", true, remote.Tailscale{Users: nil, Hosts: nil}, slog.New(slog.DiscardHandler))
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -42,7 +42,7 @@ func TestRemoteEventsStartWithStateAndPublishRendererChange(t *testing.T) {
 }
 
 func TestEventSlotReleasedOnCancel(t *testing.T) {
-	broker := remote.Handler(t.Context(), "", true, slog.New(slog.DiscardHandler))
+	broker := remote.Handler(t.Context(), "", true, remote.Tailscale{Users: nil, Hosts: nil}, slog.New(slog.DiscardHandler))
 	server := httptest.NewServer(broker)
 	t.Cleanup(server.Close)
 	open := func(ctx context.Context) *http.Response {

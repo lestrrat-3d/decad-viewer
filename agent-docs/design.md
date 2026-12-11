@@ -462,6 +462,10 @@ last reported state and delivers one command at a time. The lease ends when the 
 been silent for two minutes. Network listeners do not serve startup or sample files.
 
 All controller routes use `/api/v1/`. If configured, send `Authorization: Bearer <token>`.
+`serve.WithTailscale(remote.Tailscale{Users, Hosts})` (the `-tailscale-user` and `-tailscale-host` flags) lets a
+request skip the token and the loopback Host check when `Tailscale.SignedIn` holds: a loopback listener, a loopback
+peer, a listed `Tailscale-User-Login` and a listed Host. Its Origin must still be its own. `/remote-config.json`
+reports `tokenRequired: false` to such a request.
 
 - `POST command` takes `{"op":"camera.fit","args":{}}` or other command JSON. To load a model, send
   `application/octet-stream` with the bytes and set the `name` query parameter to a display name.

@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -50,6 +51,7 @@ type Server struct {
 	bodies      []Body
 	samples     []Sample
 	remoteToken *string
+	tailscale   remote.Tailscale
 	log         *slog.Logger
 }
 
@@ -79,7 +81,7 @@ func New(addr string, site fs.FS, bodies []Body, samples []Sample, opts ...func(
 	for i, sm := range samples {
 		own[i] = Sample{Title: sm.Title, Bodies: slices.Clone(sm.Bodies)}
 	}
-	s := &Server{addr: addr, site: site, bodies: slices.Clone(bodies), samples: own, remoteToken: nil, log: slog.New(slog.DiscardHandler)}
+	s := &Server{addr: addr, site: site, bodies: slices.Clone(bodies), samples: own, remoteToken: nil, tailscale: remote.Tailscale{Users: nil, Hosts: nil}, log: slog.New(slog.DiscardHandler)}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -89,6 +91,14 @@ func New(addr string, site fs.FS, bodies []Body, samples []Sample, opts ...func(
 // WithRemote enables the control API.
 func WithRemote(token string) func(*Server) {
 	return func(s *Server) { s.remoteToken = &token }
+}
+
+// WithTailscale signs in the requests ts lists to the control API without the
+// token. It has an effect only with WithRemote and on a loopback listener.
+func WithTailscale(ts remote.Tailscale) func(*Server) {
+	return func(s *Server) {
+		s.tailscale = remote.Tailscale{Users: slices.Clone(ts.Users), Hosts: slices.Clone(ts.Hosts)}
+	}
 }
 
 // WithLog sends the control API's log lines to log. Without it they are
@@ -166,7 +176,7 @@ func (s *Server) Run(ctx context.Context) (*Controller, error) {
 	}
 	if s.remoteToken != nil {
 		token = *s.remoteToken
-		mux.Handle(remote.Prefix, remote.Handler(ctx, token, loopback, s.log))
+		mux.Handle(remote.Prefix, remote.Handler(ctx, token, loopback, s.tailscale, s.log))
 	}
 	list := make([]bodyEntry, len(s.bodies))
 	for i, b := range s.bodies {
@@ -185,13 +195,17 @@ func (s *Server) Run(ctx context.Context) (*Controller, error) {
 			serveBody(mux, "/"+samples[i].Bodies[j].URL, b)
 		}
 	}
-	if err := errors.Join(
-		serveJSON(mux, "/bodies.json", list), serveJSON(mux, "/samples.json", samples),
-		serveJSON(mux, "/remote-config.json", map[string]bool{"enabled": s.remoteToken != nil, "tokenRequired": token != ""}),
-	); err != nil {
+	if err := errors.Join(serveJSON(mux, "/bodies.json", list), serveJSON(mux, "/samples.json", samples)); err != nil {
 		_ = ln.Close()
 		return nil, err
 	}
+	// A request the Tailscale list signs in is told it needs no token.
+	enabled := s.remoteToken != nil
+	mux.HandleFunc("/remote-config.json", func(w http.ResponseWriter, r *http.Request) {
+		required := token != "" && !s.tailscale.SignedIn(r, loopback)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"enabled":%t,"tokenRequired":%t}`, enabled, required)
+	})
 	srv := new(http.Server)
 	srv.Handler = mux
 	srv.ReadHeaderTimeout = 10 * time.Second
