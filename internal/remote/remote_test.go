@@ -92,7 +92,7 @@ func TestRemoteAuthAndLimits(t *testing.T) {
 		{"network path", "POST", "command?name=%2Fmodel.step", "Bearer " + token, "", strings.NewReader("data"), http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			handler := remote.Handler(t.Context(), token, true, slog.New(slog.DiscardHandler))
+			handler := remote.Handler(t.Context(), token, true, remote.Tailscale{}, slog.New(slog.DiscardHandler))
 			headers := map[string]string{authHeader: tc.auth, "Origin": tc.origin}
 			if tc.method == http.MethodPost {
 				request(t, handler, "POST", "tab", strings.NewReader(tabState), headers)
@@ -144,7 +144,7 @@ func (r trackedReader) Read(p []byte) (int, error) {
 }
 
 func TestRemoteCommandResultAndDeduplication(t *testing.T) {
-	handler := remote.Handler(t.Context(), "", true, slog.New(slog.DiscardHandler))
+	handler := remote.Handler(t.Context(), "", true, remote.Tailscale{}, slog.New(slog.DiscardHandler))
 	claim := request(t, handler, "POST", "tab", strings.NewReader(tabState), nil)
 	require.Equal(t, http.StatusOK, claim.Code)
 	var owner struct {
@@ -199,7 +199,7 @@ func TestRemoteCommandResultAndDeduplication(t *testing.T) {
 }
 
 func TestReceiptExpiresWhileRepeatBodyIsRead(t *testing.T) {
-	handler := remote.Handler(t.Context(), "", true, slog.New(slog.DiscardHandler))
+	handler := remote.Handler(t.Context(), "", true, remote.Tailscale{}, slog.New(slog.DiscardHandler))
 	claim := request(t, handler, "POST", "tab", strings.NewReader(tabState), nil)
 	var owner struct {
 		Lease string `json:"lease"`
@@ -245,5 +245,46 @@ func TestReceiptExpiresWhileRepeatBodyIsRead(t *testing.T) {
 		require.Contains(t, reply.Body.String(), "fresh Idempotency-Key")
 	case <-time.After(time.Second):
 		t.Fatal("the expired repeat waited for the renderer instead of being rejected")
+	}
+}
+
+// TestTailscaleSignIn catches the Tailscale-User-Login header trusted from
+// outside tailscale serve: only a listed login, sent to a listed host from a
+// loopback peer to a loopback listener, skips the token, and a cross-site
+// origin or an unlisted host is still refused.
+func TestTailscaleSignIn(t *testing.T) {
+	const (
+		served = "box.example.ts.net"
+		login  = "alice@example.com"
+		local  = "127.0.0.1:41000"
+	)
+	ts := remote.Tailscale{Users: []string{login}, Hosts: []string{served}}
+	for _, tc := range []struct {
+		name, peer, host, login, origin string
+		loopback                        bool
+		want                            int
+	}{
+		{"signed in", local, served, login, "", true, http.StatusOK},
+		{"signed in from the page", local, served, login, "https://" + served, true, http.StatusOK},
+		{"mapped loopback peer", "[::ffff:127.0.0.1]:41000", served, login, "", true, http.StatusOK},
+		{"host case", local, "BOX.example.ts.net", login, "", true, http.StatusOK},
+		{"cross-site origin", local, served, login, "https://other.test", true, http.StatusForbidden},
+		{"unlisted login", local, served, "bob@example.com", "", true, http.StatusForbidden},
+		{"no login", local, served, "", "", true, http.StatusForbidden},
+		{"unlisted host", local, "other.test", login, "", true, http.StatusForbidden},
+		{"local host without token", local, "127.0.0.1", login, "", true, http.StatusUnauthorized},
+		{"network peer", "192.0.2.1:41000", served, login, "", true, http.StatusForbidden},
+		{"network listener", local, served, login, "", false, http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := remote.Handler(t.Context(), token, tc.loopback, ts, slog.New(slog.DiscardHandler))
+			req := httptest.NewRequestWithContext(t.Context(), "GET", "http://"+tc.host+remote.Prefix+"state", nil)
+			req.RemoteAddr = tc.peer
+			req.Header.Set("Tailscale-User-Login", tc.login)
+			req.Header.Set("Origin", tc.origin)
+			res := httptest.NewRecorder()
+			handler.ServeHTTP(res, req)
+			require.Equal(t, tc.want, res.Code, "%s", res.Body.String())
+		})
 	}
 }

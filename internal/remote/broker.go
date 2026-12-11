@@ -12,7 +12,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -71,11 +73,35 @@ type broker struct {
 	reports, dropped           int
 }
 
-// Handler creates one broker for the lifetime of a server run. It logs renderer
-// connections and disconnections with their reason, each command's size,
-// status and duration, and the reports the page sends to POST tab/log. Log
-// lines never carry the token or the renderer lease. log must not be nil.
-func Handler(ctx context.Context, token string, loopback bool, log *slog.Logger) http.Handler {
+// Tailscale lists who tailscale serve's identity header signs in without the
+// token. Both lists must match; empty lists sign in no one.
+type Tailscale struct {
+	// Users are the Tailscale logins, such as alice@example.com.
+	Users []string
+	// Hosts are the names tailscale serve sends as Host, such as box.example.ts.net.
+	Hosts []string
+}
+
+// SignedIn reports whether tailscale serve proxied r for a listed login to a
+// listed host. Serve replaces any Tailscale-User-Login header the browser sent
+// and connects from loopback, so the header is trusted only on a loopback
+// listener and from a loopback peer.
+func (ts Tailscale) SignedIn(r *http.Request, loopback bool) bool {
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if !loopback || err != nil || !peer.Addr().Unmap().IsLoopback() {
+		return false
+	}
+	return slices.Contains(ts.Users, r.Header.Get("Tailscale-User-Login")) &&
+		slices.ContainsFunc(ts.Hosts, func(h string) bool { return strings.EqualFold(h, r.Host) })
+}
+
+// Handler creates one broker for the lifetime of a server run. A request that
+// ts signs in needs no token and may use a listed host on a loopback listener.
+// It logs renderer connections and disconnections with their reason, each
+// command's size, status and duration, and the reports the page sends to POST
+// tab/log. Log lines never carry the token or the renderer lease. log must not
+// be nil.
+func Handler(ctx context.Context, token string, loopback bool, ts Tailscale, log *slog.Logger) http.Handler {
 	b := new(broker)
 	b.wake = make(chan struct{})
 	b.receipts = make(map[string]receipt)
@@ -93,14 +119,15 @@ func Handler(ctx context.Context, token string, loopback bool, log *slog.Logger)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if !allowedOrigin(r, loopback) {
+		signed := ts.SignedIn(r, loopback)
+		if !allowedOrigin(r, loopback && !signed) {
 			problem(w, http.StatusForbidden, "invalid viewer host or origin")
 			return
 		}
 		// Without a token every route, tab/log included, is open. The server runs that way only on
 		// a loopback address or with the explicit -remote-no-token flag, which already gives anyone
 		// who reaches it full control, so unauthenticated report logging opens nothing more.
-		if token != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+		if token != "" && !signed && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			problem(w, http.StatusUnauthorized, "viewer token required")
 			return
@@ -113,8 +140,10 @@ func Handler(ctx context.Context, token string, loopback bool, log *slog.Logger)
 	})
 }
 
-func allowedOrigin(r *http.Request, loopback bool) bool {
-	if loopback {
+// allowedOrigin accepts the request's own origin, or none. With localHost it
+// also requires a loopback Host, against DNS rebinding.
+func allowedOrigin(r *http.Request, localHost bool) bool {
+	if localHost {
 		host, _, err := net.SplitHostPort(r.Host)
 		if err != nil {
 			host = strings.Trim(r.Host, "[]")

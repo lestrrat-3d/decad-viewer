@@ -55,7 +55,7 @@ func line(lines []string, parts ...string) string {
 // neither the token nor the lease may appear.
 func TestRemoteLogsRendererAndCommands(t *testing.T) {
 	var sink syncBuffer
-	handler := remote.Handler(t.Context(), token, true, slog.New(slog.NewTextHandler(&sink, nil)))
+	handler := remote.Handler(t.Context(), token, true, remote.Tailscale{}, slog.New(slog.NewTextHandler(&sink, nil)))
 	auth := map[string]string{authHeader: "Bearer " + token, "User-Agent": "test-phone/1 " + token}
 	claim := request(t, handler, "POST", "tab", strings.NewReader(tabState), auth)
 	require.Equal(t, http.StatusOK, claim.Code)
@@ -92,7 +92,7 @@ func TestRemoteLogsRendererAndCommands(t *testing.T) {
 // which command it cut short.
 func TestRemoteLogsPendingCommandOnDisconnect(t *testing.T) {
 	var sink syncBuffer
-	handler := remote.Handler(t.Context(), "", true, slog.New(slog.NewTextHandler(&sink, nil)))
+	handler := remote.Handler(t.Context(), "", true, remote.Tailscale{}, slog.New(slog.NewTextHandler(&sink, nil)))
 	claim := request(t, handler, "POST", "tab", strings.NewReader(tabState), nil)
 	var owner struct {
 		Lease string `json:"lease"`
@@ -118,7 +118,7 @@ func TestRemoteLogsPendingCommandOnDisconnect(t *testing.T) {
 // token into the log, or that flood it.
 func TestRemotePageReport(t *testing.T) {
 	var sink syncBuffer
-	handler := remote.Handler(t.Context(), token, true, slog.New(slog.NewTextHandler(&sink, nil)))
+	handler := remote.Handler(t.Context(), token, true, remote.Tailscale{}, slog.New(slog.NewTextHandler(&sink, nil)))
 	auth := map[string]string{authHeader: "Bearer " + token}
 	send := func(body string, headers map[string]string) int {
 		return request(t, handler, "POST", "tab/log", strings.NewReader(body), headers).Code

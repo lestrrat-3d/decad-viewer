@@ -409,7 +409,7 @@ Page text from files reaches the DOM only as `textContent`; there is no `innerHT
 
 ## Serve command
 
-Remote control tests cover the versioned command schema, authorization, request limits, retry
+Remote control tests cover the versioned command schema, authorization (with Tailscale sign-in), request limits, retry
 behavior and the log lines (renderer lifecycle, command stages, page reports with the token
 replaced and the report limit) in `internal/remote`. `TestRemoteViewer` starts the real server and page, uses the Go CLI to load
 a body, moves the camera, checks two PNGs and clears the scene. Run that test with
@@ -420,6 +420,7 @@ a body, moves the camera, checks two PNGs and clears the scene. Run that test wi
 | Test class | Oracle | Catches |
 |---|---|---|
 | Routes and samples | site files at their paths; bodies at `/bodies/<i>` and samples at `/samples/<i>/<j>` with their bytes; `/bodies.json` and `/samples.json` list them in order, empty arrays for none; the caller's slices changed after `New` change nothing served | files served from the wrong path; lists out of order |
+| Tailscale options | `-tailscale-user` without `-tailscale-host`, without `-remote`, with an empty login or on a network address is an error; `/remote-config.json` drops `tokenRequired` only for a listed login | a half-configured sign-in accepted; the page asked for a token it does not need |
 | Sample scenes | each scene's bodies are the bytes of the corpus file of their name; the first scene has four bodies; an empty `-samples` gives none and a directory without the files is an error | samples drifting from the corpus; a demo with one body |
 
 ## Fixtures from the real producer

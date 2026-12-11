@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lestrrat-3d/decad-viewer/internal/remote"
 	"github.com/stretchr/testify/require"
 )
 
@@ -13,17 +14,41 @@ import (
 var corpusDir = filepath.Join("..", "..", defaultSampleDir)
 
 func TestNonLoopbackRemoteOptions(t *testing.T) {
-	_, err := remoteOptions("0.0.0.0:8080", false, "", false)
+	_, err := remoteOptions("0.0.0.0:8080", false, "", false, remote.Tailscale{})
 	require.Error(t, err)
-	opts, err := remoteOptions("0.0.0.0:8080", false, "private-token", false)
+	opts, err := remoteOptions("0.0.0.0:8080", false, "private-token", false, remote.Tailscale{})
 	require.NoError(t, err)
 	require.Len(t, opts, 1)
-	opts, err = remoteOptions("0.0.0.0:8080", false, "", true)
+	opts, err = remoteOptions("0.0.0.0:8080", false, "", true, remote.Tailscale{})
 	require.NoError(t, err)
 	require.Len(t, opts, 1)
-	opts, err = remoteOptions("127.0.0.1:8080", false, "", false)
+	opts, err = remoteOptions("127.0.0.1:8080", false, "", false, remote.Tailscale{})
 	require.NoError(t, err)
 	require.Empty(t, opts)
+}
+
+// TestTailscaleOptions catches Tailscale sign-in accepted where it cannot work
+// or with half its configuration: it needs a loopback address, both a login
+// and a host, and remote control.
+func TestTailscaleOptions(t *testing.T) {
+	both := remote.Tailscale{Users: []string{"alice@example.com"}, Hosts: []string{"box.example.ts.net"}}
+	opts, err := remoteOptions("127.0.0.1:8080", true, "", false, both)
+	require.NoError(t, err)
+	require.Len(t, opts, 2)
+	for name, tc := range map[string]struct {
+		addr   string
+		remote bool
+		ts     remote.Tailscale
+	}{
+		"network address": {"0.0.0.0:8080", true, both},
+		"no host":         {"127.0.0.1:8080", true, remote.Tailscale{Users: both.Users}},
+		"no login":        {"127.0.0.1:8080", true, remote.Tailscale{Hosts: both.Hosts}},
+		"empty login":     {"127.0.0.1:8080", true, remote.Tailscale{Users: []string{""}, Hosts: both.Hosts}},
+		"no remote":       {"127.0.0.1:8080", false, both},
+	} {
+		_, err := remoteOptions(tc.addr, tc.remote, "", false, tc.ts)
+		require.Error(t, err, name)
+	}
 }
 
 // TestLoadSamples catches sample scenes that do not match the corpus: the first

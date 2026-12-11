@@ -6,6 +6,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/lestrrat-3d/decad-viewer/internal/remote"
 	"github.com/lestrrat-3d/decad-viewer/internal/serve"
 	"github.com/stretchr/testify/require"
 )
@@ -142,6 +143,36 @@ func TestSamples(t *testing.T) {
 	}
 	code, _ = get(t, base+"/samples/1/1")
 	require.Equal(t, http.StatusNotFound, code)
+	cancel()
+	require.ErrorIs(t, ctrl.Wait(), serve.ErrServerClosed)
+}
+
+// TestRemoteConfigTailscale catches the page asked for a token that Tailscale
+// sign-in replaces, or told it needs none when the request is not signed in.
+func TestRemoteConfigTailscale(t *testing.T) {
+	site := fstest.MapFS{indexPath: {Data: []byte("x"), Mode: 0o644, ModTime: fstestEpoch, Sys: nil}}
+	s, err := serve.New("127.0.0.1:0", site, nil, nil, serve.WithRemote("test-token"),
+		serve.WithTailscale(remote.Tailscale{Users: []string{"alice@example.com"}, Hosts: []string{"box.example.ts.net"}}))
+	require.NoError(t, err)
+	ctx, cancel := contextWithCancel(t)
+	ctrl, err := s.Run(ctx)
+	require.NoError(t, err)
+	for login, want := range map[string]string{
+		"alice@example.com": `{"enabled":true,"tokenRequired":false}`,
+		"bob@example.com":   `{"enabled":true,"tokenRequired":true}`,
+		"":                  `{"enabled":true,"tokenRequired":true}`,
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+ctrl.Addr().String()+"/remote-config.json", nil)
+		require.NoError(t, err)
+		req.Host = "box.example.ts.net"
+		req.Header.Set("Tailscale-User-Login", login)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		data, err := io.ReadAll(resp.Body)
+		require.NoError(t, resp.Body.Close())
+		require.NoError(t, err)
+		require.JSONEq(t, want, string(data), login)
+	}
 	cancel()
 	require.ErrorIs(t, ctrl.Wait(), serve.ErrServerClosed)
 }
