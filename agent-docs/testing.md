@@ -348,6 +348,7 @@ no device in CI.
 | Buttons | `05 80` is bits 0, 2 and 15; bytes past the eighth are ignored | bit order or width |
 | Refusals | 5-byte axis report, empty button report: `ErrShort`; id 9: `ErrUnknown` | short or unknown reports read as zeros |
 | Motion axes | full deflection of each axis for 1/16 s gives the hand-worked pan, zoom and orbit of the documented rates, in the documented direction; beyond full scale is full scale; tilt and twist add and cap | wrong axis, sign or rate |
+| Zoom without pan | a zoom push with some lift and side push, then the spring-back, pans nothing; after rest, after reset and with zoom locked, lifting pans; from rest, a tie zooms only and a stronger lift or side push pans only | zooming moves the view off its centre |
 | Sensitivity, step | sensitivity 2 doubles; a frame time over `MaxStep` counts as `MaxStep`; zero, negative and NaN give no motion | unbounded or invalid frame times |
 | Dead zone | 87 of 350 is inside a 0.25 zone and moves nothing; full scale moves fully; 89 is the stretched value | jump at the zone edge; motion inside it |
 | Locks, invert | each of pan, orbit and zoom off silences exactly its axes; dominant keeps the first strongest axis; invert flips only its axis; disabled or reset gives no motion | a lock that leaks; invert on the wrong axis |
