@@ -156,8 +156,8 @@ func (n *Navigator) Apply(r Report) []int {
 // trackZoom notes a zoom gesture. A hand pushing the cap to zoom also lifts or
 // presses it, and tilts it, so Tx and Tz pass the dead zone during the push and
 // while the cap springs back; as pan they would move the view off its centre.
-// The gesture starts when Ty is the strongest translation and lasts until all
-// three are back inside the dead zone.
+// The gesture starts when no other translation is stronger than Ty and lasts
+// until all three are back inside the dead zone.
 func (n *Navigator) trackZoom() {
 	c := n.cfg.Clamp()
 	var a [AxisRx]float64
@@ -167,7 +167,7 @@ func (n *Navigator) trackZoom() {
 	switch {
 	case max(a[AxisTx], a[AxisTy], a[AxisTz]) <= c.DeadZone:
 		n.zooming = false
-	case c.Zoom && a[AxisTy] > c.DeadZone && a[AxisTy] > max(a[AxisTx], a[AxisTz]):
+	case c.Zoom && a[AxisTy] > c.DeadZone && a[AxisTy] >= max(a[AxisTx], a[AxisTz]):
 		n.zooming = true
 	}
 }
@@ -187,6 +187,14 @@ func (n *Navigator) level() [numAxes]float64 {
 		}
 		out[i] = math.Copysign((a-c.DeadZone)/(1-c.DeadZone), v)
 	}
+	// A report zooms or pans, never both: the zoom gesture if one is on, else
+	// the pan if the cap is pushed that way.
+	switch {
+	case n.zooming && c.Zoom:
+		out[AxisTx], out[AxisTz] = 0, 0
+	case c.Pan && (out[AxisTx] != 0 || out[AxisTz] != 0):
+		out[AxisTy] = 0
+	}
 	if c.Dominant {
 		best := -1
 		for i, v := range out {
@@ -200,7 +208,7 @@ func (n *Navigator) level() [numAxes]float64 {
 			}
 		}
 	}
-	if !c.Pan || n.zooming && c.Zoom {
+	if !c.Pan {
 		out[AxisTx], out[AxisTz] = 0, 0
 	}
 	if !c.Zoom {

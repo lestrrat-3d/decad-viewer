@@ -131,15 +131,16 @@ func TestAxisLocks(t *testing.T) {
 		return n.Motion(dt)
 	}
 	full := all(func(*spacemouse.Config) {})
-	require.Equal(t, mot(orbit, orbit, pan, pan, zoom), full)
+	// Ty ties the pan axes, so the report zooms and does not pan.
+	require.Equal(t, mot(orbit, orbit, 0, 0, zoom), full)
 	require.Equal(t, mot(orbit, orbit, 0, 0, zoom),
 		all(func(c *spacemouse.Config) { c.Pan = false }))
-	require.Equal(t, mot(0, 0, pan, pan, zoom),
+	require.Equal(t, mot(0, 0, 0, 0, zoom),
 		all(func(c *spacemouse.Config) { c.Orbit = false }))
 	require.Equal(t, mot(orbit, orbit, pan, pan, 0),
 		all(func(c *spacemouse.Config) { c.Zoom = false }))
-	// Dominant: the first of equal axes wins, here Tx.
-	require.Equal(t, mot(0, 0, pan, 0, 0), all(func(c *spacemouse.Config) { c.Dominant = true }))
+	// Dominant: the first of the equal axes left wins, here Ty.
+	require.Equal(t, mot(0, 0, 0, 0, zoom), all(func(c *spacemouse.Config) { c.Dominant = true }))
 	n := noDeadZone()
 	c := n.Config()
 	c.Dominant = true
@@ -150,14 +151,17 @@ func TestAxisLocks(t *testing.T) {
 }
 
 // TestInvert catches an invert flag on the wrong axis: flipping Ty flips the
-// zoom and leaves the pan alone.
+// zoom and not the pan.
 func TestInvert(t *testing.T) {
 	n := noDeadZone()
 	c := n.Config()
 	c.Invert[spacemouse.AxisTy] = true
 	n.SetConfig(c)
-	feed(t, n, [3]int16{spacemouse.FullScale, -spacemouse.FullScale, 0}, [3]int16{})
-	require.Equal(t, mot(0, 0, pan, 0, -zoom), n.Motion(dt))
+	feed(t, n, [3]int16{spacemouse.FullScale, 0, 0}, [3]int16{})
+	require.Equal(t, mot(0, 0, pan, 0, 0), n.Motion(dt))
+	feed(t, n, [3]int16{}, [3]int16{})
+	feed(t, n, [3]int16{0, -spacemouse.FullScale, 0}, [3]int16{})
+	require.Equal(t, mot(0, 0, 0, 0, -zoom), n.Motion(dt))
 }
 
 // TestEnabledOffAndReset catches motion while navigation is off, and motion left
@@ -267,4 +271,33 @@ func TestZoomDoesNotPan(t *testing.T) {
 	n.SetConfig(c)
 	feed(t, n, [3]int16{0, -300, -90}, [3]int16{})
 	require.Positive(t, n.Motion(dt).PanY, "with zoom locked, the push does not hold back the pan")
+}
+
+// TestMixedReportFromRest catches one report that both zooms and moves the view
+// off its centre, before any zoom gesture has started.
+func TestMixedReportFromRest(t *testing.T) {
+	from := func(tr [3]int16, mut func(*spacemouse.Config)) spacemouse.Motion {
+		n := spacemouse.NewNavigator()
+		c := n.Config()
+		mut(&c)
+		n.SetConfig(c)
+		feed(t, n, tr, [3]int16{})
+		return n.Motion(dt)
+	}
+	keep := func(*spacemouse.Config) {}
+
+	tie := from([3]int16{0, -300, -300}, keep)
+	require.Positive(t, tie.Zoom, "a tie is a zoom")
+	require.Zero(t, tie.PanY)
+
+	lift := from([3]int16{0, -300, -330}, keep)
+	require.Zero(t, lift.Zoom, "a stronger lift is a pan")
+	require.Positive(t, lift.PanY)
+
+	side := from([3]int16{330, -300, 0}, keep)
+	require.Zero(t, side.Zoom)
+	require.Positive(t, side.PanX)
+
+	locked := from([3]int16{0, -300, -330}, func(c *spacemouse.Config) { c.Pan = false })
+	require.Positive(t, locked.Zoom, "with pan locked, the lift does not hold back the zoom")
 }
