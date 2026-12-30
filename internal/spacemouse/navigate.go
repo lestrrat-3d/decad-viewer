@@ -99,12 +99,14 @@ type Navigator struct {
 	buttons ButtonMap
 	axes    [numAxes]int16
 	down    uint64
+	// zooming holds the pan back from a zoom push until the cap is at rest.
+	zooming bool
 }
 
 // NewNavigator returns a navigator with the default configuration and
 // buttons.
 func NewNavigator() *Navigator {
-	return &Navigator{cfg: DefaultConfig(), buttons: DefaultButtons(), axes: [numAxes]int16{}, down: 0}
+	return &Navigator{cfg: DefaultConfig(), buttons: DefaultButtons(), axes: [numAxes]int16{}, down: 0, zooming: false}
 }
 
 // Config returns the configuration.
@@ -121,6 +123,7 @@ func (n *Navigator) Buttons() *ButtonMap { return &n.buttons }
 func (n *Navigator) Reset() {
 	n.axes = [numAxes]int16{}
 	n.down = 0
+	n.zooming = false
 }
 
 // Apply takes one decoded report into the state. For a button report it
@@ -146,7 +149,27 @@ func (n *Navigator) Apply(r Report) []int {
 		return out
 	case KindUnknown:
 	}
+	n.trackZoom()
 	return nil
+}
+
+// trackZoom notes a zoom gesture. A hand pushing the cap to zoom also lifts or
+// presses it, and tilts it, so Tx and Tz pass the dead zone during the push and
+// while the cap springs back; as pan they would move the view off its centre.
+// The gesture starts when Ty is the strongest translation and lasts until all
+// three are back inside the dead zone.
+func (n *Navigator) trackZoom() {
+	c := n.cfg.Clamp()
+	var a [AxisRx]float64
+	for i := range a {
+		a[i] = min(1, math.Abs(float64(n.axes[i]))/FullScale)
+	}
+	switch {
+	case max(a[AxisTx], a[AxisTy], a[AxisTz]) <= c.DeadZone:
+		n.zooming = false
+	case c.Zoom && a[AxisTy] > c.DeadZone && a[AxisTy] > max(a[AxisTx], a[AxisTz]):
+		n.zooming = true
+	}
 }
 
 // level returns the six axes after inversion and dead zone, each in [-1, 1].
@@ -177,7 +200,7 @@ func (n *Navigator) level() [numAxes]float64 {
 			}
 		}
 	}
-	if !c.Pan {
+	if !c.Pan || n.zooming && c.Zoom {
 		out[AxisTx], out[AxisTz] = 0, 0
 	}
 	if !c.Zoom {

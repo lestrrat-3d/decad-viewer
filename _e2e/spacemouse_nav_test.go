@@ -156,3 +156,17 @@ func TestSpaceMouseButtons(t *testing.T) {
 	// Front looks along +Y: the eye is at smaller y than the target.
 	a.waitJS(t, `(() => { const c = JSON.parse(decadViewer.run("save-view", "").result).camera; return c.eye[1] < c.target[1] - 1; })()`)
 }
+
+// TestSpaceMouseZoomKeepsCentre catches a zoom push that also carries some lift
+// moving the camera target off the model.
+func TestSpaceMouseZoomKeepsCentre(t *testing.T) {
+	a := connectedApp(t)
+	before := a.cam(t)
+	// Tx 0, Ty -300 (pushed away), Tz -100 (lifted).
+	a.send(t, 1, 0, 0, 0xd4, 0xfe, 0x9c, 0xff)
+	// In the top view the eye is straight above the target.
+	a.waitJS(t, fmt.Sprintf(`JSON.parse(decadViewer.run("save-view", "").result).camera.eye[2] < %v`,
+		before.Target[2]+(before.Eye[2]-before.Target[2])*0.8))
+	a.send(t, 1, zero6...)
+	require.Equal(t, before.Target, a.cam(t).Target)
+}

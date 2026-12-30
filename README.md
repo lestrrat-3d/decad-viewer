@@ -206,6 +206,8 @@ WebHID, with no helper program. It needs a Chromium-based browser (Chrome, Edge)
 
 - Pan: push the cap right, and lift it to pan up. Zoom: push it away to zoom in, pull to zoom out. Orbit: tilt
   it forward or back to tip the eye, tilt or twist it sideways to turn the model about the vertical axis.
+- Zooming keeps the centre of the view in place. Once a push away or pull is the strongest of the three push
+  directions, the cap does not pan until you let it come to rest.
 - Settings: sensitivity, dead zone, locks for pan, orbit and zoom (uncheck to lock), "one axis at a time" (only the
   strongest axis acts), and a sign flip for each of the six axes. They are kept in the browser's local storage.
 - Buttons: button 0 fits the scene and button 1 shows the iso view. Button numbers differ between models, so pick an

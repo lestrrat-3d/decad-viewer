@@ -234,3 +234,37 @@ func TestButtonMap(t *testing.T) {
 	_, ok := b.Action(0)
 	require.False(t, ok)
 }
+
+// TestZoomDoesNotPan catches a zoom push moving the view off its centre: a hand
+// pushing the cap also presses or lifts it, during the push and while the cap
+// springs back. That must not pan until the cap has been at rest.
+func TestZoomDoesNotPan(t *testing.T) {
+	n := spacemouse.NewNavigator()
+	still := func(tr [3]int16, why string) {
+		t.Helper()
+		feed(t, n, tr, [3]int16{})
+		m := n.Motion(dt)
+		require.Zero(t, m.PanX, why)
+		require.Zero(t, m.PanY, why)
+	}
+	still([3]int16{50, -300, 90}, "pushing in")
+	require.Positive(t, n.Motion(dt).Zoom)
+	still([3]int16{50, -300, -90}, "pushing in, cap lifted")
+	still([3]int16{0, -20, -90}, "springing back, zoom already inside the dead zone")
+	require.False(t, n.Active(), "nothing else to move")
+
+	feed(t, n, [3]int16{}, [3]int16{})
+	feed(t, n, [3]int16{0, 0, -300}, [3]int16{})
+	require.Positive(t, n.Motion(dt).PanY, "after rest, lifting pans")
+
+	feed(t, n, [3]int16{0, -300, 0}, [3]int16{})
+	n.Reset()
+	feed(t, n, [3]int16{0, 0, -300}, [3]int16{})
+	require.Positive(t, n.Motion(dt).PanY, "a reset forgets the zoom")
+
+	c := n.Config()
+	c.Zoom = false
+	n.SetConfig(c)
+	feed(t, n, [3]int16{0, -300, -90}, [3]int16{})
+	require.Positive(t, n.Motion(dt).PanY, "with zoom locked, the push does not hold back the pan")
+}

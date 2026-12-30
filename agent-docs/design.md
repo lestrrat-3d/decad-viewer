@@ -317,6 +317,9 @@ A failed load leaves the previous meshes and camera in place.
   is locked, or when it is not the strongest while `Dominant` is set. Pan is Tx and Tz, zoom is Ty, orbit is Rx
   (elevation) and Ry plus Rz (azimuth). Rates at full deflection and sensitivity 1 are `PanRate` (0.5 view heights per
   second), `OrbitRate` (2 rad/s) and `ZoomRate` (1 octave/s); a frame time over `MaxStep` counts as `MaxStep`.
+  Once Ty is the strongest translation past the dead zone (a zoom gesture, unless zoom is locked), Tx and Tz do not
+  pan until all three translations are back inside the dead zone, so the lift of a zoom push and of the cap springing
+  back leaves the view centre in place.
 - `ButtonMap` maps a button number (0 to 63) to one of `Actions()`, each a session command: the seven views, `fit`,
   `fit-selection` and `projection toggle`. Buttons 0 and 1 start as fit and iso.
 - `Navigator.MarshalSettings` and `LoadSettings` read and write the settings as JSON (`format`
